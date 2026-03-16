@@ -1,0 +1,439 @@
+/**
+ * Copyright (C) 2020 Hari Saksena <antiquete@proton.me>
+ *
+ * This file is part of StreamDL.
+ *
+ * StreamDL is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * StreamDL is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with StreamDL.  If not, see <http://www.gnu.org/licenses/>.
+ *
+ * @format
+ */
+
+// Fontawesome
+import "@fortawesome/fontawesome-free/js/fontawesome";
+import "@fortawesome/fontawesome-free/js/solid";
+import "@fortawesome/fontawesome-free/js/regular";
+import "@fortawesome/fontawesome-free/js/brands";
+
+// Style
+import "./style.sass";
+
+// Template
+import T from "../../../templates/entry.html?raw";
+
+import prettyBytes from "pretty-bytes";
+import prettyMiliseconds from "pretty-ms";
+
+import { FileTypes } from "../../FileTypes";
+import { DownloadStates } from "../../DownloadStates";
+import { sizeToString } from "../../common";
+
+// Global variables
+var panel = document.querySelector("#dl-entries");
+
+const Category = Object.freeze({
+  STREAM: "streams",
+  SUBTITLE: "subtitles",
+  VIDEO: "videos",
+});
+
+const Filter = Object.freeze({
+  ACTIVE: "active",
+  IDLE: "idle",
+  COMPLETED: "completed",
+  EMPTY: "empty"
+});
+
+// HTMLElement prototype hooks
+declare global {
+  interface HTMLElement {
+    setCategory(category: any): HTMLElement;
+    setFilter(filter: any): void;
+    isTabActive(): Promise<boolean>;
+    isCategorySet(): Promise<boolean>;
+    isFilterSet(): boolean;
+    updateVisiblity(): void;
+    entry(): HTMLElement;
+  }
+}
+
+HTMLElement.prototype.setCategory = function (category) {
+  this.dataset.category = category;
+  return this;
+};
+HTMLElement.prototype.setFilter = function (filter) {
+  this.dataset.filter = filter;
+};
+HTMLElement.prototype.isTabActive = async function () {
+  let tab = await browser.tabs.query({ currentWindow: true, active: true });
+  return this.dataset.tab == tab[0].id;
+}
+HTMLElement.prototype.isCategorySet = async function () {
+  if (document.querySelector("#category-all")?.className.includes("is-active"))
+    return true;
+
+  if (document.querySelector("#category-activeTab")?.className.includes("is-active") && (await this.isTabActive()))
+    return true;
+
+  if (document.querySelector(`#category-${this.dataset.category}`)?.className.includes("is-active"))
+    return true;
+
+  return false;
+};
+HTMLElement.prototype.isFilterSet = function () {
+  return (document.querySelector(`#filter-${this.dataset.filter}`) as HTMLInputElement | null)?.checked ?? false;
+};
+HTMLElement.prototype.updateVisiblity = async function () {
+  if ((await this.isCategorySet()) && this.isFilterSet())
+    this.style.display = "block";
+  else
+    this.style.display = "none";
+};
+HTMLElement.prototype.entry = function () {
+  return this.closest(".entry")!;
+};
+
+// Functions
+function findContainer(id: string) {
+  return document.querySelector<HTMLElement>(`#dl-${id}`);
+}
+
+function addEntry(entry: any) {
+  // Set icon
+  let category = "";
+  let icon = "";
+  let startable = true;
+  switch (entry.type) {
+    case FileTypes.Stream:
+      category = Category.STREAM;
+      icon = "broadcast-tower";
+      break;
+    case FileTypes.Subtitle:
+      category = Category.SUBTITLE;
+      icon = "closed-captioning";
+      break;
+    case FileTypes.Video:
+      category = Category.VIDEO;
+      icon = "film";
+      break;
+    case FileTypes.Audio:
+      category = Category.VIDEO;
+      icon = "headphones";
+      break;
+    case FileTypes.ENC1FROMURL:
+    case FileTypes.ENC1FROMREF:
+      startable = false;
+      icon = "anchor-lock";
+      break;
+    default:
+      icon = "file";
+      break;
+  }
+
+  console.log(entry);
+
+
+  // Set html
+  let vars: any = {
+    id: entry.id,
+    containerId: `dl-${entry.id}`,
+    icon: icon,
+    name: entry.fileName,
+    url: entry.url,
+    progress: entry.progress.percent,
+    total: startable ? (entry.fetched ? sizeToString(entry.progress.total, entry.progressMode) : "Fetching...") : "ENCRYPTED",
+    done: prettyBytes(entry.progress.done),
+    speed: prettyBytes(entry.progress.avgSpeed) + "/s",
+    eta: prettyMiliseconds(Math.round(entry.progress.eta)),
+  };
+  let html = T;
+  Object.keys(vars).forEach(v => { html = html.replace("${" + v + "}", vars[v]); });
+
+  // Append
+  panel?.insertAdjacentHTML("afterbegin", html);
+
+  let e = document.getElementById(`dl-${entry.id}`)!;
+
+  // Add type class
+  e.dataset.id = entry.id;
+  e.dataset.name = entry.fileName;
+  e.dataset.url = entry.url;
+  e.dataset.category = category;
+  e.dataset.filter = Filter.IDLE;
+  e.dataset.tab = entry.tabId;
+  e.dataset.size = entry.progress.total;
+
+  if (!startable)
+    e.querySelector("#startButton")?.remove();
+
+
+  // Attach event handlers
+  e.querySelector("#startButton")?.addEventListener("click", startButtonAction);
+  e.querySelector("#pauseButton")?.addEventListener("click", pauseButtonAction);
+  e.querySelector("#deleteButton")?.addEventListener("click", deleteButtonAction);
+  e.querySelector("#copyButton")?.addEventListener("click", copyButtonAction);
+  e.querySelector("#name")?.addEventListener("click", toggleNameEdit);
+  e.querySelector("#closeEdit")?.addEventListener("click", toggleNameEdit);
+  e.querySelector("#saveEdit")?.addEventListener("click", saveEditAction);
+
+  updateState(entry.id, entry.state);
+}
+
+function startButtonAction(this: HTMLElement) {
+  // Start download
+  port.postMessage({
+    type: "start",
+    data: {
+      downloadId: this.entry().dataset.id
+    }
+  })
+}
+
+function pauseButtonAction(this: HTMLElement) {
+  // Pause download
+  port.postMessage({
+    type: "pause",
+    data: {
+      downloadId: this.entry().dataset.id,
+    }
+  })
+}
+
+function deleteButtonAction(this: HTMLElement) {
+  // Remove download
+  port.postMessage({
+    type: "remove",
+    data: {
+      downloadId: this.entry().dataset.id,
+    }
+  })
+  this.entry().remove();
+}
+
+function copyButtonAction(this: HTMLElement) {
+  navigator.clipboard.writeText(this.entry().dataset.url ?? "");
+
+  let el = document.querySelector<HTMLElement>("#notify");
+  if (el) {
+    el.getAnimations().forEach(a => a.cancel()),
+      el.style.display = "block",
+      el.textContent = "· Copied",
+      el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 2000, fill: "forwards" })
+        .onfinish = () => el.style.display = "none";
+  }
+}
+
+function toggleNameEdit(this: HTMLElement) {
+  // Find entry
+  let entry = this.entry();
+
+  // Reset name to saved name
+  entry.querySelector<HTMLInputElement>("#name-input")?.setAttribute("value", entry.dataset.name!);
+
+  // Toggle name display and input
+  entry.querySelectorAll(".name-edit").forEach(e => e.classList.toggle("is-hidden"));
+}
+
+function saveEditAction(this: HTMLElement) {
+  let entry = this.entry();
+  let id = entry.dataset.id;
+  let fileName = entry.querySelector<HTMLInputElement>("#name-input")?.value ?? entry.dataset.name;
+  entry.dataset.name = fileName;
+
+  entry.querySelector("#closeEdit")?.dispatchEvent(new MouseEvent("click", {}));
+
+  port.postMessage({
+    type: "rename", data: {
+      downloadId: id,
+      fileName: fileName,
+    }
+  });
+
+  changeName(id!, fileName!);
+}
+
+function changeName(id: string, fileName: string) {
+  let entry = findContainer(id);
+  if (entry) {
+    entry.querySelector("#name")!.textContent = fileName;
+    entry.querySelector<HTMLInputElement>("#name-input")?.setAttribute("value", fileName);
+  }
+}
+
+function updateState(id: string, state: DownloadStates) {
+  let entry = findContainer(id);
+  if (!entry)
+    return;
+
+  let progressBar = entry.querySelector("progress");
+
+  entry.querySelectorAll(".ui-dynamic").forEach(e => e.classList.add("is-hidden"));
+
+  switch (state) {
+    case DownloadStates.FETCHING:
+      entry.setFilter(Filter.IDLE);
+      entry.querySelectorAll(".show-on-fetching").forEach(e => e.classList.remove("is-hidden"));
+      break;
+    case DownloadStates.IDLE:
+      entry.setFilter(Number(entry.dataset.size) > 0 ? Filter.IDLE : Filter.EMPTY);
+      entry.querySelectorAll(".show-on-idle").forEach(e => e.classList.remove("is-hidden"));
+      progressBar?.setAttribute("value", "0");
+      break;
+    case DownloadStates.INITIALIZING:
+      entry.setFilter(Filter.ACTIVE);
+      entry.querySelectorAll(".show-on-initializing").forEach(e => e.classList.remove("is-hidden"));
+      progressBar?.removeAttribute("value");
+      break;
+    case DownloadStates.STARTED:
+      entry.setFilter(Filter.ACTIVE);
+      entry.querySelectorAll(".show-on-started").forEach(e => e.classList.remove("is-hidden"));
+      break;
+    case DownloadStates.PAUSED:
+      entry.setFilter(Filter.IDLE);
+      entry.querySelectorAll(".show-on-paused").forEach(e => e.classList.remove("is-hidden"));
+      break;
+    case DownloadStates.FAILED:
+      entry.setFilter(Filter.IDLE);
+      entry.querySelectorAll(".show-on-failed").forEach(e => e.classList.remove("is-hidden"));
+      progressBar?.setAttribute("value", "0");
+      break;
+    case DownloadStates.COMPLETED:
+      entry.setFilter(Filter.COMPLETED);
+      entry.querySelectorAll(".show-on-completed").forEach(e => e.classList.remove("is-hidden"));
+      break;
+  }
+
+  entry.updateVisiblity();
+}
+
+function updateProgress(id: string, progress: any) {
+  let entry = findContainer(id);
+  if (!entry)
+    return;
+
+  if (progress.percent > 0) {
+    let timeRemaining =
+      progress.eta == "Infinity"
+        ? "--"
+        : prettyMiliseconds(progress.eta * 1000);
+
+    const progerssEntry = entry?.querySelector("progress");
+    if (progerssEntry) {
+      progerssEntry.setAttribute("value", progress.percent);
+      progerssEntry.textContent = Math.round(progress.percent * 100) + "%";
+    }
+
+    entry.querySelector(".progress-value")!.textContent = Math.round(progress.percent * 100) + "%";
+    entry.querySelector("#done")!.textContent = prettyBytes(progress.done);
+    entry.querySelector("#speed")!.textContent = prettyBytes(progress.avgSpeed) + "/s";
+    entry.querySelector("#eta")!.textContent = timeRemaining;
+  }
+}
+
+function updateSize(id: string, size: number) {
+  let entry = findContainer(id);
+  if (!entry)
+    return;
+
+  entry.dataset.size = size.toString();
+  if (entry.querySelector("#total")!.textContent != "ENCRYPTED")
+    entry.querySelector("#total")!.textContent = sizeToString(size, 0);
+}
+
+function onDownloadComplete(id: string, filename: string) { }
+
+function onDownloadFail(id: string) {
+  console.log(
+    "Error encountered while downloading:",
+    findContainer(id)?.querySelector("#name")?.textContent);
+}
+
+function refreshUI() {
+  document.querySelectorAll<HTMLElement>(".entry").forEach(e => e.updateVisiblity());
+}
+
+function fill() {
+  panel?.querySelectorAll("*").forEach(e => e.classList.contains(".is-persistent") && e.remove());
+
+  document.querySelectorAll(".tabs li").forEach(e => e.addEventListener("click", function (this: HTMLElement) {
+    document.querySelector(".tabs li.is-active")?.classList.remove("is-active");
+    this.classList.add("is-active");
+  }));
+
+  document.querySelectorAll(".category").forEach(e => addEventListener("click", refreshUI));
+
+  document.querySelector("#clearButton")?.addEventListener("click", () => {
+    port.postMessage({ type: "clear" });
+    document.querySelectorAll(".entry").forEach(e => e.remove());
+  });
+
+  document.querySelector("#logButton")?.addEventListener("click", () => {
+    port.postMessage({ type: "sendLogs" });
+  });
+
+  document.querySelectorAll(".filter").forEach(e => addEventListener("click", refreshUI));
+
+  // Start receiving signals on load
+  port = browser.runtime.connect({ name: "popup" });
+
+  // Attach signal handlers
+  port.onMessage.addListener(signalListener);
+}
+
+function showLogs(logs: string[]) {
+  navigator.clipboard.writeText(logs.join("\n").toString());
+}
+
+document.addEventListener("DOMContentLoaded", fill); // fill on ready
+
+var port: Browser.runtime.Port;
+
+let signalListener = (signal: any) => {
+  switch (signal.type) {
+    case "entryAdded":
+      addEntry(signal.data.entry);
+      break;
+    case "entryFetched":
+      changeName(signal.data.downloadId, signal.data.name);
+      updateSize(signal.data.downloadId, signal.data.size);
+      break;
+    case "stateChanged":
+      updateState(signal.data.downloadId, signal.data.state);
+      break;
+    case "sizeChanged":
+      updateSize(signal.data.downloadId, signal.data.size);
+      break;
+    case "progressChanged":
+      updateProgress(signal.data.downloadId, signal.data.progress);
+      break;
+    case "downloadCompleted":
+      onDownloadComplete(
+        signal.data.downloadId,
+        signal.data.filename,
+      );
+    case "downloadFailed":
+      onDownloadFail(signal.data.downloadId);
+      break;
+    case "refresh":
+      fill();
+      break;
+    case "logs":
+      showLogs(signal.data);
+      break;
+  }
+}
+
+// Stop receiving signals on unload
+window.addEventListener("unload", () => port.disconnect());
+
+

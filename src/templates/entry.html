@@ -1,0 +1,116 @@
+<div
+  class="entry card is-shadowless has-border"
+  id="${containerId}"
+  data-id="${id}"
+>
+  <header class="card-header">
+    <div class="card-header-title is-flex-grow-0">
+      <i class="fas fa-${icon}"></i>
+    </div>
+    <div class="card-header-title column">
+      <span class="name-edit" id="name">${name}</span>
+      <p class="is-size-7" id="total">${total}</p>
+    </div>
+    <div
+      class="card-header-title field has-addons m-0 name-edit is-hidden"
+      id="name-edit"
+    >
+      <p class="control m-0">
+        <input class="input is-small" id="name-input" value="${name}" />
+      </p>
+      <p class="control m-0">
+        <button class="button is-primary is-small" id="saveEdit">
+          <i class="fas fa-save"></i>
+        </button>
+      </p>
+      <p class="control m-0">
+        <button class="button is-danger is-small" id="closeEdit">
+          <i class="fas fa-times"></i>
+        </button>
+      </p>
+    </div>
+    <a class="card-header-icon"
+      ><span
+        class="tag is-dark ui-dynamic show-on-fetching show-on-initializing"
+        id="loadingTag"
+      >
+        <div class="lds-ring mr-2">
+          <div></div>
+          <div></div>
+          <div></div>
+          <div></div>
+        </div>
+        <span>Loading</span>
+        <div class="lds-ellipsis ml-1">
+          <div></div>
+          <div></div>
+          <div></div>
+          <div></div></div></span
+      ><span
+        class="tag is-primary is-hidden ui-dynamic show-on-started"
+        id="downloadingTag"
+        >Downloading</span
+      ><span
+        class="tag is-success is-hidden ui-dynamic show-on-completed"
+        id="completedTag"
+        >Completed</span
+      ><span
+        class="tag is-warning is-hidden ui-dynamic show-on-paused"
+        id="pausedTag"
+        >Paused</span
+      ><span
+        class="tag is-danger is-hidden ui-dynamic show-on-failed"
+        id="failedTag"
+      >
+        Failed</span
+      ><span
+        class="icon has-text-primary has-tooltip-left is-hidden ui-dynamic show-on-idle show-on-paused"
+        data-tooltip="Start Download"
+        id="startButton"
+        ><i class="fas fa-play" aria-hidden="true"></i></span
+      ><span
+        class="icon has-text-link has-tooltip-left is-hidden ui-dynamic show-on-started"
+        data-tooltip="Pause Download"
+        id="pauseButton"
+        ><i class="fas fa-pause" aria-hidden="true"></i></span
+      ><span
+        class="icon has-text-warning has-tooltip-left ui"
+        data-tooltip="Copy URL"
+        id="copyButton"
+        data-url="${url}"
+        ><i class="fas fa-copy" aria-hidden="true"></i></span
+      ><span
+        class="icon has-text-danger has-tooltip-left ui"
+        data-tooltip="Remove Download"
+        id="deleteButton"
+        ><i class="fas fa-times-circle" aria-hidden="true"></i></span
+    ></a>
+  </header>
+  <div
+    class="card-content has-text-grey is-hidden ui-dynamic show-on-initializing show-on-started show-on-paused"
+    id="info"
+  >
+    <div class="level is-mobile mb-1">
+      <div class="level-left">Time Remaining:</div>
+      <div class="level-right" id="eta">${eta}</div>
+    </div>
+    <div class="progress-wrapper">
+      <progress
+        class="progress is-info"
+        min="0"
+        max="1"
+        style="margin: 0"
+        value="${progress}"
+      >
+        ${progress}%
+      </progress>
+      <p class="progress-value">${progress}%</p>
+    </div>
+    <div class="level is-mobile mt-1">
+      <div class="level-left">
+        <div class="level-item" id="done">${done}</div>
+      </div>
+      <div class="level-right" id="speed">${speed}</div>
+    </div>
+  </div>
+</div>

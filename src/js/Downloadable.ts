@@ -1,0 +1,173 @@
+/**
+ * Copyright (C) 2020 Hari Saksena <antiquete@proton.me>
+ *
+ * This file is part of StreamDL.
+ *
+ * StreamDL is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * StreamDL is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with StreamDL.  If not, see <http://www.gnu.org/licenses/>.
+ *
+ * @format
+ */
+
+import { M3U8Loader } from "./loaders/m3u8";
+import { FileLoader } from "./loaders/file";
+import { FileTypes } from "./FileTypes";
+import { DownloadStates } from "./DownloadStates";
+import { Loader } from "./loaders/Loader";
+import { M3U8ELoader } from "./loaders/m3u8e";
+
+export class Downloadable {
+  id: number;
+  source: string;
+  tabId: number;
+  type: FileTypes;
+  loader: Loader;
+
+  private _state: any;
+  private _signalSender: (signalType: string, signalData: any) => void;
+
+  constructor(id: number, source: string, tabId: number, type: FileTypes, referer: string | undefined, signalSender: (signalType: string, signalData: any) => void) {
+    this.id = id;
+    this.source = source;
+    this.tabId = tabId;
+    this.type = type;
+    this._signalSender = signalSender;
+
+    // Set loader
+    switch (this.type) {
+      case FileTypes.Stream:
+        this.loader = new M3U8Loader(this.source, referer);
+        break;
+      case FileTypes.EmbededStream:
+        this.loader = new M3U8ELoader(this.source, referer);
+        break;
+      case FileTypes.Video:
+      case FileTypes.Audio:
+      case FileTypes.Subtitle:
+        this.loader = new FileLoader(this.source, referer);
+        break;
+      default:
+        this.loader = new Loader(this.source, referer);
+        break;
+    }
+
+    // Fetch download info
+    this.state = DownloadStates.FETCHING;
+    this.loader.fetch(this.tabId);
+
+    // Attach event handlers
+    this.loader.emitter.on("fetched", this.onFetched.bind(this));
+    this.loader.emitter.on("started", this.onStarted.bind(this));
+    this.loader.emitter.on("completed", this.onCompleted.bind(this));
+    this.loader.emitter.on("error", this.onError.bind(this));
+    this.loader.emitter.on("progress", this.onProgress.bind(this));
+    this.loader.emitter.on("size", this.onSize.bind(this));
+    this.loader.emitter.on("paused", this.onPaused.bind(this));
+  }
+
+  get state() {
+    if (typeof this._state == "undefined") {
+      this._state = DownloadStates.FETCHING;
+    }
+    return this._state;
+  }
+
+  set state(state) {
+    this._state = state;
+    this._signalSender("stateChanged", {
+      downloadId: this.id,
+      state: state,
+    });
+  }
+
+  // Event handlers
+  onFetched() {
+    this.state = DownloadStates.IDLE;
+    this.loader.fetched = true;
+    this._signalSender("entryFetched", {
+      downloadId: this.id,
+      name: this.loader.fileName,
+      size: this.loader.size
+    });
+  }
+  onStarted() {
+    this.state = DownloadStates.STARTED;
+  }
+  onCompleted() {
+    this.state = DownloadStates.COMPLETED;
+    this._signalSender("downloadCompleted", {
+      downloadId: this.id,
+      filename: this.loader.fileName,
+    });
+  }
+  onError() {
+    this.state = DownloadStates.FAILED;
+    this._signalSender("downloadFailed", {
+      downloadId: this.id,
+    });
+  }
+  onProgress(progress: any) {
+    this._signalSender("progressChanged", {
+      downloadId: this.id,
+      progress: progress,
+    });
+  }
+  onSize(size: any) {
+    this._signalSender("sizeChanged", {
+      downloadId: this.id,
+      size: size,
+    });
+  }
+  onPaused() {
+    this.state = DownloadStates.PAUSED;
+  }
+
+  startDownload() {
+    let state = this.state;
+
+    // Set state to initializing
+    this.state = DownloadStates.INITIALIZING;
+
+    // Resume or start download depending on state
+    if (state == DownloadStates.PAUSED) {
+      // Resume download
+      this.loader.resume();
+    } else {
+      // Start download
+      this.loader.start();
+    }
+  }
+
+  pauseDownload() {
+    this.loader.pause();
+  }
+
+  serialize() {
+    let serializedObject = {
+      id: this.id,
+      type: this.type,
+      url: this.source,
+      fileName: this.loader.fileName,
+      progress: this.loader.progress,
+      progressMode: this.loader.progressMode,
+      state: this.state,
+      tabId: this.tabId,
+      fetched: this.loader.fetched
+    };
+    return serializedObject;
+  }
+
+  destroy() {
+    this.loader.pause();
+  }
+}

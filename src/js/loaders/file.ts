@@ -1,0 +1,59 @@
+/**
+ * Copyright (C) 2020 Hari Saksena <hari.mail@protonmail.ch>
+ *
+ * This file is part of StreamDL.
+ *
+ * StreamDL is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * StreamDL is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with StreamDL.  If not, see <http://www.gnu.org/licenses/>.
+ *
+ * @format
+ */
+
+import { safeFetch } from "../common";
+import { Loader } from "./Loader";
+
+export class FileLoader extends Loader {
+  constructor(source: string, referer: string | undefined) {
+    super(source, referer);
+    this.sources.push({
+      url: source
+    });
+  }
+
+  async fetch(tabId: number) {
+    try {
+      // Fetch
+      const response = await safeFetch(this.sources[0].url, this.referer, { method: "HEAD" });
+
+      // File Size
+      if (response.headers.has("Content-Length"))
+        this.size = response.headers.get("Content-Length");
+
+      // File Name
+      const contentDisposition = response.headers.get("Content-Disposition")?.match(/[A-Za-z0-9._+-]+\.[A-Za-z0-9]{2,5}/g)?.pop() || null;
+      if (contentDisposition)
+        this.fileName = contentDisposition;
+      else
+        this.fileName = "video.mp4";
+
+      // Signal
+      await super.fetch(tabId);
+    } catch (error: any) {
+      console.error("Error fetching size:", error.message);
+    }
+  }
+
+  percentDone() {
+    return this.progress.done / this.progress.total;
+  }
+}
