@@ -44,7 +44,7 @@ export default defineConfig({
     manifest: {
         description: "A full fledged downloader for videos and streams alike.",
         name: "StreamDL",
-        version: "1.0.3",
+        version: "1.1.0",
         author: "Antiquete",
         developer: {
             name: "Antiquete"
