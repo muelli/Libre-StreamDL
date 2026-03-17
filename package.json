@@ -2,7 +2,7 @@
   "name": "streamdl",
   "description": "A full fledged downloader for videos and streams alike.",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.1.1",
   "type": "module",
   "scripts": {
     "dev": "wxt -b firefox",
