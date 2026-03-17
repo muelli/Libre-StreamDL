@@ -299,7 +299,7 @@ function updateState(id: string, state: DownloadStates) {
       entry.querySelectorAll(".show-on-started").forEach(e => e.classList.remove("is-hidden"));
       break;
     case DownloadStates.PAUSED:
-      entry.setFilter(Filter.IDLE);
+      entry.setFilter(Filter.ACTIVE);
       entry.querySelectorAll(".show-on-paused").forEach(e => e.classList.remove("is-hidden"));
       break;
     case DownloadStates.FAILED:
@@ -373,8 +373,17 @@ function fill() {
   document.querySelectorAll(".category").forEach(e => addEventListener("click", refreshUI));
 
   document.querySelector("#clearButton")?.addEventListener("click", () => {
-    port.postMessage({ type: "clear" });
-    document.querySelectorAll(".entry").forEach(e => e.remove());
+    document.querySelectorAll<HTMLElement>(".entry").forEach(e => {
+      if (e.dataset.filter != Filter.ACTIVE) {
+        port.postMessage({
+          type: "remove",
+          data: {
+            downloadId: e.dataset.id
+          }
+        });
+        e.remove();
+      }
+    });
   });
 
   document.querySelector("#logButton")?.addEventListener("click", () => {

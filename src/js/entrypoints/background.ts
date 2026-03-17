@@ -157,12 +157,6 @@ export default defineBackground(() => {
         case "remove":
           removeDownloadable(signal.data.downloadId);
           break;
-        case "clear":
-          Downloadables.forEach((e) => {
-            removeDownloadable(e.id);
-          });
-          Logs.length = 0;
-          break;
         case "rename":
           Downloadables[signal.data.downloadId].loader.fileName =
             signal.data.fileName;
