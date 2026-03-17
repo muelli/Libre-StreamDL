@@ -22,11 +22,13 @@ import { FileTypes } from './FileTypes';
 
 export enum FileTypes {
   Stream = 0,
-  Subtitle = 1,
+  VTT = 1,
   Video = 2,
   DASH = 3,
   ENC1FROMURL = 4,
   ENC1FROMREF = 5,
   Audio = 6,
-  EmbededStream = 7
+  EmbededStream = 7,
+  Subs = 8,
+  TTML = 9
 };

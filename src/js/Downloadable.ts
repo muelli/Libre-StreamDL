@@ -44,6 +44,7 @@ export class Downloadable {
     this._signalSender = signalSender;
 
     // Set loader
+    let ext = "";
     switch (this.type) {
       case FileTypes.Stream:
         this.loader = new M3U8Loader(this.source, referer);
@@ -52,9 +53,24 @@ export class Downloadable {
         this.loader = new M3U8ELoader(this.source, referer);
         break;
       case FileTypes.Video:
+        ext = "mp4";
+        this.loader = new FileLoader(this.source, referer, ext);
+        break;
       case FileTypes.Audio:
-      case FileTypes.Subtitle:
-        this.loader = new FileLoader(this.source, referer);
+        ext = "mp3";
+        this.loader = new FileLoader(this.source, referer, ext);
+        break;
+      case FileTypes.VTT:
+        ext = "vtt";
+        this.loader = new FileLoader(this.source, referer, ext);
+        break;
+      case FileTypes.Subs:
+        ext = "srt";
+        this.loader = new FileLoader(this.source, referer, ext);
+        break;
+      case FileTypes.TTML:
+        ext = "ttml";
+        this.loader = new FileLoader(this.source, referer, ext);
         break;
       default:
         this.loader = new Loader(this.source, referer);

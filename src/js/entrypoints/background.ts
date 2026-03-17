@@ -92,9 +92,17 @@ function detectFiletype(contentType: string | undefined, req: iReq) {
     Log(LogType.TRACE, req.id, "DETECT: dash+xml");
     return FileTypes.DASH;
   }
-  else if (contentType.includes("vtt") || contentType.includes("subrip") || contentType.includes("ttml")) {
-    Log(LogType.TRACE, req.id, "DETECT: vtt or subrip or ttml");
-    return FileTypes.Subtitle;
+  else if (contentType.includes("vtt")) {
+    Log(LogType.TRACE, req.id, "DETECT: vtt");
+    return FileTypes.VTT;
+  }
+  else if (contentType.includes("subrip")) {
+    Log(LogType.TRACE, req.id, "DETECT: subrip");
+    return FileTypes.Subs;
+  }
+  else if (contentType.includes("ttml")) {
+    Log(LogType.TRACE, req.id, "DETECT: ttml");
+    return FileTypes.TTML;
   }
   else if (EncStreamPatterns.some(e => req.source.includes(e))) {
     Log(LogType.TRACE, req.id, "DETECT: ENC1 in URL");

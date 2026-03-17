@@ -118,7 +118,9 @@ function addEntry(entry: any) {
       category = Category.STREAM;
       icon = "broadcast-tower";
       break;
-    case FileTypes.Subtitle:
+    case FileTypes.VTT:
+    case FileTypes.Subs:
+    case FileTypes.TTML:
       category = Category.SUBTITLE;
       icon = "closed-captioning";
       break;

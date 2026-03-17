@@ -23,8 +23,8 @@ import { safeFetch } from "../common";
 import { Loader } from "./Loader";
 
 export class FileLoader extends Loader {
-  constructor(source: string, referer: string | undefined) {
-    super(source, referer);
+  constructor(source: string, referer: string | undefined, ext?: string) {
+    super(source, referer, ext);
     this.sources.push({
       url: source
     });
@@ -44,7 +44,7 @@ export class FileLoader extends Loader {
       if (contentDisposition)
         this.fileName = contentDisposition;
       else
-        this.fileName = "video.mp4";
+        this.fileName = "video." + (this.ext ?? "mp4");
 
       // Signal
       await super.fetch(tabId);

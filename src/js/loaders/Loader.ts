@@ -49,6 +49,7 @@ export class Loader {
   referer: string;
   fileName: string;
   fetched: boolean;
+  ext?: string;
 
   get size() {
     return this.progress.total;
@@ -59,7 +60,7 @@ export class Loader {
     this.emit("size", { size: this.size, progressMode: this.progressMode });
   }
 
-  constructor(source: string, referer: string | undefined) {
+  constructor(source: string, referer: string | undefined, ext?: string) {
     this.emitter = new EventEmitter();
 
     this.bytes = [];
@@ -87,6 +88,7 @@ export class Loader {
     this.fileName = "stream.mp4";
     this.size = -1;
     this.fetched = false;
+    this.ext = ext;
   }
 
   emit(event: string, args?: any) {
