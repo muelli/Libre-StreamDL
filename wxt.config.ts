@@ -66,9 +66,7 @@ export default defineConfig({
         permissions: [
             "webRequest",
             "tabs",
-            "storage",
             "downloads",
-            "notifications"
         ],
         host_permissions: ["<all_urls>"],
         browser_specific_settings: {
