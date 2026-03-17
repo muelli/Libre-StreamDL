@@ -64,21 +64,12 @@
 ### Requirements
 
 - **PNPM**
-- **Waterfox** (Used for testing: Can be overwritten in `wxt.config.ts` if needed)
+- **Waterfox** (Used for testing: Can be set with `FIREFOX_BIN` enviroment variable)
 - **Vscode** (Optional)
 
 #### Setting testing browser
 
-Change `wxt.config.ts` for browser and profile folder to be used.
-In `binaries` set `firefox` to binary used (firefox|librewolf|waterfox).
-In `firefoxProfile` set folder path. Make sure folder exists and create it if not before running `pnpm dev`.
-
-    webExt: {
-        binaries: {
-            firefox: '<binary>'
-        },
-        firefoxProfile: ".wxt/<folder-name>",
-    }
+Defaults to firefox. Set `FIREFOX_BIN` enviroment variable to set browser to a specific browser.
 
 #### Strarting Live Server
 
