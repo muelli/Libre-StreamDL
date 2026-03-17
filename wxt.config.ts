@@ -21,6 +21,7 @@ import fs from "fs"
 import { defineConfig } from 'wxt';
 import { nodePolyfills } from 'vite-plugin-node-polyfills'
 import path from "path";
+import pkg from './package.json';
 
 const browser = process.env.WXT_BROWSER || "firefox";
 const profilePath = ".wxt/profile";
@@ -44,7 +45,7 @@ export default defineConfig({
     manifest: {
         description: "A full fledged downloader for videos and streams alike.",
         name: "StreamDL",
-        version: "1.1.0",
+        version: pkg.version,
         author: "Antiquete",
         developer: {
             name: "Antiquete"
