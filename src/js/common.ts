@@ -66,6 +66,9 @@ export enum LogType {
   ERROR
 }
 export function Log(type: LogType, num: string, log: string, attach?: any) {
+  if (import.meta.env.PROD)
+    return;
+
   if (log.includes("api/debug/client-logs"))
     return;
 
