@@ -38,7 +38,7 @@ export default defineConfig({
         binaries: {
             firefox: browser
         },
-        firefoxArgs: ["-jsconsole"],
+        // firefoxArgs: ["-jsconsole"],
         firefoxProfile: profilePath,
         keepProfileChanges: true
     },
