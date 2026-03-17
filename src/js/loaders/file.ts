@@ -52,8 +52,4 @@ export class FileLoader extends Loader {
       console.error("Error fetching size:", error.message);
     }
   }
-
-  percentDone() {
-    return this.progress.done / this.progress.total;
-  }
 }

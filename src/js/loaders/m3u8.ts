@@ -22,7 +22,7 @@
 import { Manifest, Parser } from "m3u8-parser";
 
 import { Loader } from "./Loader";
-import { safeFetch } from "../common";
+import { safeFetch, safeFetchSize } from "../common";
 
 export class M3U8Loader extends Loader {
   playlistUrl: string;
@@ -46,6 +46,9 @@ export class M3U8Loader extends Loader {
       parser.push(manifest);
       parser.end();
       this.manifest = parser.manifest;
+
+      // Trigger requests for all playlist urls
+      this.manifest.playlists?.forEach(p => safeFetchSize(p.uri, this.referer));
 
       // Approximate size from first segment size
       let previousOffset = 0;
@@ -87,9 +90,5 @@ export class M3U8Loader extends Loader {
     } catch (error: any) {
       console.error("Error fetching playlist:", error.message);
     }
-  }
-
-  percentDone() {
-    return this.segmentsDone / this.progress.total;
   }
 }

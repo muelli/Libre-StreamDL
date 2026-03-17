@@ -22,6 +22,7 @@
 import { Manifest, Parser } from "m3u8-parser";
 
 import { Loader } from "./Loader";
+import { safeFetchSize } from "../common";
 
 export class M3U8ELoader extends Loader {
   manifest?: Manifest;
@@ -38,6 +39,9 @@ export class M3U8ELoader extends Loader {
     parser.push(source);
     this.manifest = parser.manifest;
     parser.end();
+
+    // Trigger requests for all playlist urls
+    this.manifest.playlists?.forEach(p => safeFetchSize(p.uri, this.referer));
 
     // Set segment urls
     let previousOffset = 0;
@@ -67,9 +71,5 @@ export class M3U8ELoader extends Loader {
     });
 
     this.progressMode = 1;
-  }
-
-  percentDone() {
-    return this.segmentsDone / this.progress.total;
   }
 }
