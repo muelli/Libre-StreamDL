@@ -340,14 +340,14 @@ function updateProgress(id: string, progress: any) {
   }
 }
 
-function updateSize(id: string, size: number) {
+function updateSize(id: string, size: number, progressMode: number) {
   let entry = findContainer(id);
   if (!entry)
     return;
 
   entry.dataset.size = size.toString();
   if (entry.querySelector("#total")!.textContent != "ENCRYPTED")
-    entry.querySelector("#total")!.textContent = sizeToString(size, 0);
+    entry.querySelector("#total")!.textContent = sizeToString(size, progressMode);
 }
 
 function onDownloadComplete(id: string, filename: string) { }
@@ -405,13 +405,13 @@ let signalListener = (signal: any) => {
       break;
     case "entryFetched":
       changeName(signal.data.downloadId, signal.data.name);
-      updateSize(signal.data.downloadId, signal.data.size);
+      updateSize(signal.data.downloadId, signal.data.size, signal.data.progressMode);
       break;
     case "stateChanged":
       updateState(signal.data.downloadId, signal.data.state);
       break;
     case "sizeChanged":
-      updateSize(signal.data.downloadId, signal.data.size);
+      updateSize(signal.data.downloadId, signal.data.size, signal.data.progressMode);
       break;
     case "progressChanged":
       updateProgress(signal.data.downloadId, signal.data.progress);

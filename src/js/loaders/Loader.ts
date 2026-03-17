@@ -55,11 +55,8 @@ export class Loader {
   }
 
   set size(size: any) {
-    size = Math.round(Number(size || 0));
-    if (this.progress.total != size) {
-      this.progress.total = size;
-      this.emit("size", this.size);
-    }
+    this.progress.total = size;
+    this.emit("size", { size: this.size, progressMode: this.progressMode });
   }
 
   constructor(source: string, referer: string | undefined) {
@@ -225,8 +222,10 @@ export class Loader {
     // Calc size
     if (this.transferred > 0)
       this.progressMode = 0;
-    let segmentSize = (this.transferred - this.chunkProgress) / this.segmentsDone;
-    this.progress.total = segmentSize * this.sources.length;
+
+    // Approximate segment size
+    let segmentSize = this.segmentsDone > 0 ? (this.transferred - this.chunkProgress) / this.segmentsDone : this.chunkProgress;
+    this.size = segmentSize * this.sources.length;
 
     // Calc bytes
     let deltaDone = this.transferred - this.progress.done;

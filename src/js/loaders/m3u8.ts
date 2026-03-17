@@ -25,21 +25,21 @@ import { Loader } from "./Loader";
 import { safeFetch } from "../common";
 
 export class M3U8Loader extends Loader {
-  source: string;
+  playlistUrl: string;
   manifest?: Manifest;
 
   constructor(source: string, referer: string | undefined) {
     super(source, referer);
 
-    this.source = source;
+    this.playlistUrl = source;
 
-    // this.progressMode = 1;
+    this.progressMode = 1;
   }
 
   async fetch(tabId: number) {
     try {
       // Fetch manifest
-      let res = await safeFetch(this.source, this.referer);
+      let res = await safeFetch(this.playlistUrl, this.referer);
       let manifest = await res.text();
 
       const parser = new Parser();
@@ -54,6 +54,8 @@ export class M3U8Loader extends Loader {
         // Set segment ranges
         let range = undefined;
         if (s.byterange) {
+          this.progressMode = 0;
+
           let length = s.byterange!.length;
           let offset = s.byterange?.offset ?? previousOffset;
           previousOffset = offset + length;
@@ -76,7 +78,7 @@ export class M3U8Loader extends Loader {
 
       // Approximate file name from url
       this.fileName = (
-        decodeURIComponent(this.sources[0].url).match(/([^\/]+\.m3u8)/)?.[1] ||
+        decodeURIComponent(this.playlistUrl).match(/([^\/]+\.m3u8)/)?.[1] ||
         "stream.m3u8"
       ).replace(".m3u8", ".mp4");
 

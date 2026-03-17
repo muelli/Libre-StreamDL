@@ -122,10 +122,11 @@ export class Downloadable {
       progress: progress,
     });
   }
-  onSize(size: any) {
+  onSize(sizeMeta: any) {
     this._signalSender("sizeChanged", {
       downloadId: this.id,
-      size: size,
+      size: sizeMeta.size,
+      progressMode: sizeMeta.progressMode
     });
   }
   onPaused() {
