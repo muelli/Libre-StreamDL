@@ -36,7 +36,7 @@ import prettyMiliseconds from "pretty-ms";
 
 import { FileTypes } from "../../FileTypes";
 import { DownloadStates } from "../../DownloadStates";
-import { sizeToString } from "../../common";
+import { Log, LogType, sizeToString } from "../../common";
 
 // Global variables
 var panel = document.querySelector("#dl-entries");
@@ -142,8 +142,7 @@ function addEntry(entry: any) {
       break;
   }
 
-  console.log(entry);
-
+  Log(LogType.TRACE, entry.id, "POPUP: Add entry row", entry);
 
   // Set html
   let vars: any = {

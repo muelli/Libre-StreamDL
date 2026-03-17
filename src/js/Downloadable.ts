@@ -113,7 +113,8 @@ export class Downloadable {
     this._signalSender("entryFetched", {
       downloadId: this.id,
       name: this.loader.fileName,
-      size: this.loader.size
+      size: this.loader.size,
+      progressMode: this.loader.progressMode
     });
   }
   onStarted() {
