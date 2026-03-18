@@ -35,6 +35,12 @@
   <img src="https://img.shields.io/badge/license-GPLv3-blue">
 </p>
 
+<p align="center">
+  <a href="https://addons.mozilla.org/en-US/firefox/addon/streamdl/">
+    <img src="./get-the-addon-fx-apr-2020.svg" alt="Get StreamDL" height="60">
+  </a>
+</p>
+
 # Features
 
 <p align="center">
