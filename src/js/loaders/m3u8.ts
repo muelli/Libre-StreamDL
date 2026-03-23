@@ -72,7 +72,9 @@ export class M3U8Loader extends Loader {
         // Set segment urls
         this.sources.push({
           url: s.uri,
-          range: range
+          range: range,
+          bytes: [],
+          alotted: false
         });
 
         // Set size

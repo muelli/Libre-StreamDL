@@ -20,9 +20,10 @@
  */
 
 import { EventEmitter } from "eventemitter3";
-import { safeFetch } from "../common";
+import WorkerModule from "./SegmentWorker?worker";
 
 const PROGRESS_UPDATE_INTERVAL = 500;
+const THREADS_COUNT = 30;
 
 export enum ProgressMode {
   BYTES = 0,
@@ -31,25 +32,24 @@ export enum ProgressMode {
 
 export class Loader {
   emitter: EventEmitter<string | symbol, any>;
-  bytes: Uint8Array<ArrayBufferLike>[];
   progressMode: ProgressMode;
   progressTimer: any;
-  transferred: number;
-  chunkProgress: number;
-  segmentsDone: number;
-  paused: boolean;
   progress: { percent: number; total: number; done: number; speed: number; eta: number; timeElapsed: number; avgSpeed: number; startTime: number; };
   sources: {
     url: string,
     range?: {
       start: number,
       end: number
-    }
+    },
+    bytes: Uint8Array<ArrayBufferLike>[],
+    alotted: boolean
   }[];
   referer: string;
   fileName: string;
+  paused: boolean;
   fetched: boolean;
   ext?: string;
+  workers: { worker: Worker, active: boolean }[];
 
   get size() {
     return this.progress.total;
@@ -63,15 +63,9 @@ export class Loader {
   constructor(source: string, referer: string | undefined, ext?: string) {
     this.emitter = new EventEmitter();
 
-    this.bytes = [];
-
     // Progress metrics
     this.progressMode = ProgressMode.BYTES;
     this.progressTimer;
-    this.transferred = 0;
-    this.chunkProgress = 0; // Amount of bytes or items transferred, this will be updated constantly and pushed onto progress.done on progress update
-    this.segmentsDone = 0;
-    this.paused = false;
     this.progress = {
       percent: 0,
       total: 0,
@@ -87,8 +81,32 @@ export class Loader {
     this.referer = referer || "";
     this.fileName = "stream.mp4";
     this.size = -1;
+    this.paused = false;
     this.fetched = false;
     this.ext = ext;
+
+    this.workers = [];
+    for (let i = 0; i < THREADS_COUNT; i++)
+      this.workers.push({
+        worker: new WorkerModule(), active: false
+      });
+    this.workers.forEach(worker => {
+      worker.worker.onmessage = (e) => {
+        switch (e.data.message) {
+          case "complete":
+            this.sources[e.data.index].bytes = e.data.data.bytes;
+            worker.active = false;
+            this.startWorkers();
+            break;
+          case "progress":
+            this.updateProgress(e.data.data.deltaBytes, e.data.data.segmentDone);
+            break;
+          case "interrupt":
+            this.interruptDownload();
+            break;
+        }
+      }
+    });
   }
 
   emit(event: string, args?: any) {
@@ -110,91 +128,62 @@ export class Loader {
     this.emit("fetched");
   }
 
-  async start() {
-    try {
-      // Set start time
-      this.progress.startTime = Date.now();
+  start() {
+    // Set start time
+    this.progress.startTime = Date.now();
 
-      // Read all urls
-      for (const source of this.sources.slice(this.segmentsDone, this.sources.length)) {
-
-        // Resume support
-        let range = source.range ?? {
-          start: 0
-        };
-        if (this.chunkProgress > 0)
-          range.start += this.chunkProgress;
-
-        // Download segment
-        await this.load(source.url, source.range);
-
-        // Update progress
-        this.chunkProgress = 0;
-        this.segmentsDone += 1;
-        this.updateProgress();
-      }
-
-      // Save concatenated file
-      this.save();
-    }
-    catch (error: any) {
-      // Report error
-      if (!this.paused)
-        this.interruptDownload(error);
-    }
+    this.startWorkers();
   }
 
-  async load(url: string, range: { start: number, end?: number } | undefined) {
-    // Fetch download
-    const res = await safeFetch(url, this.referer, range && {
-      headers: {
-        Range: `bytes=${range.start}-${range.end ?? ""}`
-      }
-    });
-    const stream = res.body?.getReader();
-    if (!stream)
-      throw Error("LOADER(START): Server response missing.");
+  async startWorkers() {
+    if (this.paused)
+      return;
 
-    // Start progress tracker and emit started event in case first chunk
-    if (this.bytes.length == 0)
-      this.emit("started");
-
-    // Read all chunks
-    while (true) {
-      // Detect paused
-      if (this.paused)
-        throw null;
-
-      // Read chunk
-      let bytes = await stream.read();
-      if (bytes.done) {
+    // Read all urls
+    for (const source of this.sources.filter(source => !source.alotted)) {
+      // Download segment
+      for (const worker of this.workers.filter(worker => !worker.active)) {
+        worker.worker.postMessage({
+          message: "start",
+          index: this.sources.indexOf(source),
+          url: source.url,
+          referer: this.referer,
+          range: source.range
+        });
+        source.alotted = true;
+        worker.active = true;
+        this.emit("started");
         break;
       }
-
-      // Concatenate chunk
-      this.bytes.push(bytes.value);
-      this.chunkProgress += bytes.value.length;
-      this.transferred += bytes.value.length;
-      this.updateProgress();
     }
+
+    // Update progress
+    this.updateProgress();
+
+    // Save concatenated file
+    if (this.sources.filter(source => source.bytes.length == 0).length == 0)
+      this.save();
   }
 
   pause() {
     // Stop progress tracker and emit paused event
+    this.workers.forEach(worker => worker.worker.postMessage({
+      message: "pause"
+    }));
     this.paused = true;
     this.emit("paused");
   }
 
   resume() {
     // Start progress tracker and emit started event
+    this.workers.forEach(worker => worker.worker.postMessage({
+      message: "resume"
+    }));
     this.paused = false;
     this.emit("started");
-    this.start();
   }
 
-  interruptDownload(err: Error) {
-    // Stop progress tracker, log error and emit error event
-    console.error(err.message);
+  interruptDownload() {
     this.emit("error");
   }
 
@@ -202,7 +191,13 @@ export class Loader {
     // Save downloaded file
 
     // Add object url
-    let objectURL = URL.createObjectURL(new Blob(this.bytes));
+    let bytes: Uint8Array<ArrayBufferLike>[][] = [];
+    this.sources.forEach(source => {
+      bytes.push(source.bytes);
+      source.bytes = [];
+    })
+    let objectURL = URL.createObjectURL(new Blob(([] as Uint8Array[]).concat(...bytes)));
+    bytes = [];
 
     // Start download
     browser.downloads.download({
@@ -212,26 +207,26 @@ export class Loader {
       // Revoke URL
       URL.revokeObjectURL(objectURL);
 
-      // Clear chunks
-      this.bytes = [];
-
       // Emit completed event
       this.emit("completed");
     });
   }
 
-  updateProgress() {
+  updateProgress(deltaBytes: number = 0, segmentDone: number = 0) {
+    // Calc bytes
+    this.progress.done += deltaBytes;
+
     // Calc size
-    if (this.transferred > 0)
+    if (this.progress.done > 0)
       this.progressMode = 0;
 
     // Approximate segment size
-    let segmentSize = this.segmentsDone > 0 ? (this.transferred - this.chunkProgress) / this.segmentsDone : this.chunkProgress;
-    this.size = segmentSize * this.sources.length;
-
-    // Calc bytes
-    let deltaDone = this.transferred - this.progress.done;
-    this.progress.done = this.transferred;
+    if (this.sources.length > 1) {
+      let bytesDone = 0;
+      this.sources.filter(source => source.bytes.length > 0).forEach(source => bytesDone += source.bytes.reduce((sum, byte) => sum + byte.length, 0));
+      let avgSegmentSize = bytesDone > 0 ? bytesDone / this.sources.filter(source => source.bytes.length > 0).length : segmentDone;
+      this.size = avgSegmentSize * this.sources.length;
+    }
 
     // Calc time
     let deltaTime = (Date.now() - this.progress.startTime) / 1000;
@@ -239,7 +234,6 @@ export class Loader {
     this.progress.timeElapsed += deltaTime;
 
     // Calc speed
-    this.progress.speed = deltaDone / deltaTime;
     this.progress.avgSpeed = this.progress.done / this.progress.timeElapsed;
 
     // Calc percent

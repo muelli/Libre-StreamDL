@@ -26,7 +26,9 @@ export class FileLoader extends Loader {
   constructor(source: string, referer: string | undefined, ext?: string) {
     super(source, referer, ext);
     this.sources.push({
-      url: source
+      url: source,
+      bytes: [],
+      alotted: false
     });
   }
 
