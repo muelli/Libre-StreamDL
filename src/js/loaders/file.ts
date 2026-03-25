@@ -39,7 +39,10 @@ export class FileLoader extends Loader {
 
       // File Size
       if (response.headers.has("Content-Length"))
-        this.size = response.headers.get("Content-Length");
+        this.progress.totalBytes = Number(response.headers.get("Content-Length"));
+      else
+        this.progress.totalBytes = -1;
+      this.emit("size", { size: this.progress.totalBytes, progressMode: this.progressMode })
 
       // File Name
       const contentDisposition = response.headers.get("Content-Disposition")?.match(/[A-Za-z0-9._+-]+\.[A-Za-z0-9]{2,5}/g)?.pop() || null;

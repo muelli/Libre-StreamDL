@@ -52,13 +52,10 @@ export class M3U8Loader extends Loader {
 
       // Approximate size from first segment size
       let previousOffset = 0;
-      this.size = 0;
       this.manifest.segments.forEach(s => {
         // Set segment ranges
         let range = undefined;
         if (s.byterange) {
-          this.progressMode = 0;
-
           let length = s.byterange!.length;
           let offset = s.byterange?.offset ?? previousOffset;
           previousOffset = offset + length;
@@ -76,10 +73,10 @@ export class M3U8Loader extends Loader {
           bytes: [],
           alotted: false
         });
-
-        // Set size
-        this.size += s.byterange?.length ?? 1;
       });
+
+      this.progress.totalSegments = this.sources.length;
+      this.emit("size", { size: this.progress.totalSegments, progressMode: this.progressMode });
 
       // Approximate file name from url
       this.fileName = (

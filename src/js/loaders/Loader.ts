@@ -23,7 +23,7 @@ import { EventEmitter } from "eventemitter3";
 import WorkerModule from "./SegmentWorker?worker";
 
 const PROGRESS_UPDATE_INTERVAL = 500;
-const THREADS_COUNT = 30;
+const THREADS_COUNT = 4;
 
 export enum ProgressMode {
   BYTES = 0,
@@ -34,7 +34,7 @@ export class Loader {
   emitter: EventEmitter<string | symbol, any>;
   progressMode: ProgressMode;
   progressTimer: any;
-  progress: { percent: number; total: number; done: number; speed: number; eta: number; timeElapsed: number; avgSpeed: number; startTime: number; };
+  progress: { percent: number; totalBytes: number; doneBytes: number; doneSegments: number; totalSegments: number; speed: number; eta: number; timeElapsed: number; avgSpeed: number; startTime: number; };
   sources: {
     url: string,
     range?: {
@@ -51,15 +51,6 @@ export class Loader {
   ext?: string;
   workers: { worker: Worker, active: boolean }[];
 
-  get size() {
-    return this.progress.total;
-  }
-
-  set size(size: any) {
-    this.progress.total = size;
-    this.emit("size", { size: this.size, progressMode: this.progressMode });
-  }
-
   constructor(source: string, referer: string | undefined, ext?: string) {
     this.emitter = new EventEmitter();
 
@@ -68,8 +59,10 @@ export class Loader {
     this.progressTimer;
     this.progress = {
       percent: 0,
-      total: 0,
-      done: 0,
+      totalBytes: 0,
+      doneBytes: 0,
+      doneSegments: 0,
+      totalSegments: 0,
       speed: 0,
       eta: 0,
       timeElapsed: 0,
@@ -80,7 +73,6 @@ export class Loader {
     this.sources = [];
     this.referer = referer || "";
     this.fileName = "stream.mp4";
-    this.size = -1;
     this.paused = false;
     this.fetched = false;
     this.ext = ext;
@@ -213,20 +205,10 @@ export class Loader {
   }
 
   updateProgress(deltaBytes: number = 0, segmentDone: number = 0) {
+    this.progress.doneSegments = this.sources.filter(s => s.bytes.length > 0).length;
+
     // Calc bytes
-    this.progress.done += deltaBytes;
-
-    // Calc size
-    if (this.progress.done > 0)
-      this.progressMode = 0;
-
-    // Approximate segment size
-    if (this.sources.length > 1) {
-      let bytesDone = 0;
-      this.sources.filter(source => source.bytes.length > 0).forEach(source => bytesDone += source.bytes.reduce((sum, byte) => sum + byte.length, 0));
-      let avgSegmentSize = bytesDone > 0 ? bytesDone / this.sources.filter(source => source.bytes.length > 0).length : segmentDone;
-      this.size = avgSegmentSize * this.sources.length;
-    }
+    this.progress.doneBytes += deltaBytes;
 
     // Calc time
     let deltaTime = (Date.now() - this.progress.startTime) / 1000;
@@ -234,16 +216,17 @@ export class Loader {
     this.progress.timeElapsed += deltaTime;
 
     // Calc speed
-    this.progress.avgSpeed = this.progress.done / this.progress.timeElapsed;
+    this.progress.avgSpeed = this.progress.doneBytes / this.progress.timeElapsed;
 
     // Calc percent
-    this.progress.percent = this.progress.done / this.progress.total;
-    this.progress.eta = ((1 - this.progress.percent) * this.progress.done) / this.progress.avgSpeed;
-
+    this.progress.percent = this.progressMode == 0 ? this.progress.doneBytes / this.progress.totalBytes : this.progress.doneSegments / this.progress.totalSegments;
+    this.progress.eta = (1 - this.progress.percent) * (this.progress.timeElapsed / this.progress.percent);
 
     if (this.progress.percent >= 1) {
       this.progress.percent = 1;
       this.progress.eta = 0;
+      this.progress.totalBytes = this.progress.doneBytes;
+      this.progressMode = 0;
     }
 
     this.emit("progress", this.progress);

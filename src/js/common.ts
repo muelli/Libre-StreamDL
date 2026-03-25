@@ -23,7 +23,7 @@ import prettyBytes from "pretty-bytes";
 
 // Global functions
 export function sizeToString(size: number, progressMode: number) {
-  return size > 0 ? (progressMode == 0 ? prettyBytes(Number(size)) : `(${size})`) : (size < 0 ? "Unknown" : "Empty")
+  return size > 0 ? (progressMode == 0 ? prettyBytes(Number(size)) : `${size} Segments`) : (size < 0 ? "Unknown" : "Empty")
 }
 
 export function urlToFileName(url: string) {

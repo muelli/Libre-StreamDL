@@ -152,8 +152,8 @@ function addEntry(entry: any) {
     name: entry.fileName,
     url: entry.url,
     progress: entry.progress.percent,
-    total: startable ? (entry.fetched ? sizeToString(entry.progress.total, entry.progressMode) : "Fetching...") : "ENCRYPTED",
-    done: prettyBytes(entry.progress.done),
+    total: startable ? (entry.fetched ? sizeToString(entry.progressMode == 0 ? entry.progress.totalBytes : entry.progress.totalSegments, entry.progressMode) : "Fetching...") : "ENCRYPTED",
+    done: prettyBytes(entry.progress.doneBytes),
     speed: prettyBytes(entry.progress.avgSpeed) + "/s",
     eta: prettyMiliseconds(Math.round(entry.progress.eta)),
   };
@@ -335,7 +335,7 @@ function updateProgress(id: string, progress: any) {
     }
 
     entry.querySelector(".progress-value")!.textContent = Math.round(progress.percent * 100) + "%";
-    entry.querySelector("#done")!.textContent = prettyBytes(progress.done);
+    entry.querySelector("#done")!.textContent = prettyBytes(progress.doneBytes);
     entry.querySelector("#speed")!.textContent = prettyBytes(progress.avgSpeed) + "/s";
     entry.querySelector("#eta")!.textContent = timeRemaining;
   }

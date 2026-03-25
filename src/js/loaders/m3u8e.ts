@@ -45,7 +45,6 @@ export class M3U8ELoader extends Loader {
 
     // Set segment urls
     let previousOffset = 0;
-    this.size = 0;
     this.manifest.segments.forEach(s => {
       // Set segment ranges
       let range = undefined;
@@ -66,12 +65,11 @@ export class M3U8ELoader extends Loader {
         range: range,
         bytes: [],
         alotted: false
-      })
-
-      // Set size
-      this.size += s.byterange?.length ?? 1;
+      });
     });
 
     this.progressMode = 1;
+    this.progress.totalSegments = this.sources.length;
+    this.emit("size", { size: this.progress.totalSegments, progressMode: this.progressMode });
   }
 }
