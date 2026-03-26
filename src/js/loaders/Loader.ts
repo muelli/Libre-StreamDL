@@ -189,6 +189,7 @@ export class Loader {
 
   resume() {
     // Resume new segment loading and resume workers
+    this.progress.startTime = Date.now();
     this.workers.forEach(worker => worker.worker.postMessage({
       message: "resume"
     }));
