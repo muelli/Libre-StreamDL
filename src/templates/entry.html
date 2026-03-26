@@ -4,15 +4,15 @@
   data-id="${id}"
 >
   <header class="card-header">
-    <div class="card-header-title is-flex-grow-0">
+    <div class="card-header-icon">
       <i class="fas fa-${icon}"></i>
     </div>
-    <div class="card-header-title column">
-      <span class="name-edit" id="name">${name}</span>
+    <div class="card-header-title name-edit">
+      <span id="name">${name}</span>
       <p class="is-size-7" id="total">${total}</p>
     </div>
     <div
-      class="card-header-title field has-addons m-0 name-edit is-hidden"
+      class="card-header-title field has-addons m-0 name-edit is-hidden level"
       id="name-edit"
     >
       <p class="control m-0">
@@ -29,7 +29,7 @@
         </button>
       </p>
     </div>
-    <a class="card-header-icon"
+    <a class="card-header-controls"
       ><span
         class="tag is-dark ui-dynamic show-on-fetching show-on-initializing"
         id="loadingTag"

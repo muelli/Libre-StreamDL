@@ -44,8 +44,6 @@
   },
   "dependencies": {
     "@fortawesome/fontawesome-free": "^7.2.0",
-    "bulma": "^1.0.4",
-    "bulma-divider": "^0.2.0",
     "bulma-switch": "^2.0.4",
     "eventemitter3": "^5.0.4",
     "pretty-bytes": "^7.1.0",

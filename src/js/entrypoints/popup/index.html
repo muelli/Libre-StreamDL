@@ -27,16 +27,16 @@
   <body>
     <div class="card" style="margin: 0">
       <header class="card-header">
-        <p class="card-header-title">
+        <p class="card-header-icon">
           <img
             src="../../../../public/icons/icon.svg"
             alt="Icon"
             width="60"
             height="60"
           />
-          StreamDL Downloads
         </p>
-        <a class="card-header-icon" href="#" aria-label="more options">
+        <p class="card-header-title">StreamDL Downloads</p>
+        <a class="card-header-controls" href="#" aria-label="more options">
           <span
             class="icon has-tooltip-left"
             data-tooltip="Clear Downloads"
@@ -54,101 +54,99 @@
         </a>
       </header>
       <div class="card-content pt-0">
-        <div class="content">
-          <div class="tabs is-centered">
-            <ul>
-              <li class="category is-active" id="category-all">
-                <a
-                  ><span class="icon is-small"
-                    ><i class="fas fa-bars" aria-hidden="true"></i></span
-                  ><span>All</span></a
-                >
-              </li>
-              <li class="category" id="category-activeTab">
-                <a
-                  ><span class="icon is-small"
-                    ><i
-                      class="fas fa-window-restore"
-                      aria-hidden="true"
-                    ></i></span
-                  ><span>This Tab</span></a
-                >
-              </li>
-              <li class="category" id="category-streams">
-                <a
-                  ><span class="icon is-small"
-                    ><i
-                      class="fas fa-broadcast-tower"
-                      aria-hidden="true"
-                    ></i></span
-                  ><span>Streams</span></a
-                >
-              </li>
-              <li class="category" id="category-videos">
-                <a
-                  ><span class="icon is-small"
-                    ><i class="fas fa-film" aria-hidden="true"></i></span
-                  ><span>Videos</span></a
-                >
-              </li>
-              <li class="category" id="category-subtitles">
-                <a
-                  ><span class="icon is-small"
-                    ><i
-                      class="fas fa-closed-captioning"
-                      aria-hidden="true"
-                    ></i></span
-                  ><span>Subtitles</span></a
-                >
-              </li>
-            </ul>
-          </div>
-          <div class="level is-mobile m-0">
-            <div class="level-left field is-grouped mb-0">
-              <div class="tags is-small has-addons">
-                <span class="tag is-dark is-uppercase has-text-weight-semibold"
-                  >Filters</span
-                ><span class="tag">
-                  <input
-                    class="switch is-small filter"
-                    type="checkbox"
-                    checked="checked"
-                    id="filter-active"
-                  />
-                  <label class="pt-0" for="filter-active">Active</label></span
-                ><span class="tag">
-                  <input
-                    class="switch is-small is-link filter"
-                    type="checkbox"
-                    checked="checked"
-                    id="filter-idle"
-                  />
-                  <label class="pt-0" for="filter-idle">Idle</label></span
-                >
-                <span class="tag">
-                  <input
-                    class="switch is-small is-success filter"
-                    type="checkbox"
-                    checked="checked"
-                    id="filter-completed"
-                  />
-                  <label class="pt-0" for="filter-completed">Completed</label>
-                </span>
-                <span class="tag">
-                  <input
-                    class="switch is-small is-success filter"
-                    type="checkbox"
-                    checked="checked"
-                    id="filter-empty"
-                  />
-                  <label class="pt-0" for="filter-empty">Empty</label>
-                </span>
-              </div>
-            </div>
-            <div class="level-right" id="notify"></div>
-          </div>
-          <div class="mt-1" id="dl-entries"></div>
+        <div class="tabs is-centered">
+          <ul>
+            <li class="category is-active" id="category-all">
+              <a
+                ><span class="icon is-small"
+                  ><i class="fas fa-bars" aria-hidden="true"></i></span
+                ><span>All</span></a
+              >
+            </li>
+            <li class="category" id="category-activeTab">
+              <a
+                ><span class="icon is-small"
+                  ><i
+                    class="fas fa-window-restore"
+                    aria-hidden="true"
+                  ></i></span
+                ><span>This Tab</span></a
+              >
+            </li>
+            <li class="category" id="category-streams">
+              <a
+                ><span class="icon is-small"
+                  ><i
+                    class="fas fa-broadcast-tower"
+                    aria-hidden="true"
+                  ></i></span
+                ><span>Streams</span></a
+              >
+            </li>
+            <li class="category" id="category-videos">
+              <a
+                ><span class="icon is-small"
+                  ><i class="fas fa-film" aria-hidden="true"></i></span
+                ><span>Videos</span></a
+              >
+            </li>
+            <li class="category" id="category-subtitles">
+              <a
+                ><span class="icon is-small"
+                  ><i
+                    class="fas fa-closed-captioning"
+                    aria-hidden="true"
+                  ></i></span
+                ><span>Subtitles</span></a
+              >
+            </li>
+          </ul>
         </div>
+        <div class="level is-mobile m-0">
+          <div class="level-left field is-grouped mb-0">
+            <div class="filters is-small has-addons">
+              <span class="tag is-dark is-uppercase has-text-weight-semibold"
+                >Filters</span
+              ><span class="tag">
+                <input
+                  class="switch is-small filter"
+                  type="checkbox"
+                  checked="checked"
+                  id="filter-active"
+                />
+                <label class="pt-0" for="filter-active">Active</label></span
+              ><span class="tag">
+                <input
+                  class="switch is-small is-link filter"
+                  type="checkbox"
+                  checked="checked"
+                  id="filter-idle"
+                />
+                <label class="pt-0" for="filter-idle">Idle</label></span
+              >
+              <span class="tag">
+                <input
+                  class="switch is-small is-success filter"
+                  type="checkbox"
+                  checked="checked"
+                  id="filter-completed"
+                />
+                <label class="pt-0" for="filter-completed">Completed</label>
+              </span>
+              <span class="tag">
+                <input
+                  class="switch is-small is-success filter"
+                  type="checkbox"
+                  checked="checked"
+                  id="filter-empty"
+                />
+                <label class="pt-0" for="filter-empty">Empty</label>
+              </span>
+            </div>
+          </div>
+          <div class="level-right" id="notify"></div>
+        </div>
+        <div class="mt-1" id="dl-entries"></div>
       </div>
     </div>
     <div
@@ -157,7 +155,7 @@
         align-items: flex-start;
         justify-content: flex-end;
         width: 100%;
-        padding: 0.5rem;
+        padding: 0.75rem;
       "
     >
       <a href="https://ko-fi.com/M4M8CX3K9" target="_blank"
