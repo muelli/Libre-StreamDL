@@ -306,7 +306,7 @@ function updateState(id: string, state: DownloadStates) {
     case DownloadStates.INITIALIZING:
       entry.setFilter(Filter.ACTIVE);
       entry.querySelectorAll(".show-on-initializing").forEach(e => e.classList.remove("is-hidden"));
-      progressBar?.removeAttribute("value");
+      progressBar?.setAttribute("value", "0");
       break;
     case DownloadStates.STARTED:
       entry.setFilter(Filter.ACTIVE);
