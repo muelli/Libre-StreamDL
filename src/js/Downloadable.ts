@@ -89,6 +89,7 @@ export class Downloadable {
     this.loader.emitter.on("progress", this.onProgress.bind(this));
     this.loader.emitter.on("size", this.onSize.bind(this));
     this.loader.emitter.on("paused", this.onPaused.bind(this));
+    this.loader.emitter.on("stopped", this.onStopped.bind(this));
   }
 
   get state() {
@@ -113,7 +114,7 @@ export class Downloadable {
     this._signalSender("entryFetched", {
       downloadId: this.id,
       name: this.loader.fileName,
-      size: this.loader.size,
+      size: this.loader.progressMode == 0 ? this.loader.progress.totalBytes : this.loader.progress.totalSegments,
       progressMode: this.loader.progressMode
     });
   }
@@ -149,6 +150,9 @@ export class Downloadable {
   onPaused() {
     this.state = DownloadStates.PAUSED;
   }
+  onStopped() {
+    this.state = DownloadStates.STOPPED;
+  }
 
   startDownload() {
     let state = this.state;
@@ -168,6 +172,10 @@ export class Downloadable {
 
   pauseDownload() {
     this.loader.pause();
+  }
+
+  stopDownload() {
+    this.loader.stop();
   }
 
   serialize() {

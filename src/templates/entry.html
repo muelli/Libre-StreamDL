@@ -45,16 +45,24 @@
           <div></div>
           <div></div>
           <div></div>
-          <div></div></div></span
+          <div></div>
+        </div> </span
       ><span
         class="tag is-primary is-hidden ui-dynamic show-on-started"
         id="downloadingTag"
         >Downloading</span
-      ><span
+      >
+      <span
         class="tag is-success is-hidden ui-dynamic show-on-completed"
         id="completedTag"
         >Completed</span
-      ><span
+      >
+      <span
+        class="tag is-info is-hidden ui-dynamic show-on-stopped"
+        id="stoppedTag"
+        >Stopped</span
+      >
+      <span
         class="tag is-warning is-hidden ui-dynamic show-on-paused"
         id="pausedTag"
         >Paused</span
@@ -63,17 +71,32 @@
         id="failedTag"
       >
         Failed</span
-      ><span
+      >
+      <span
         class="icon has-text-primary has-tooltip-left is-hidden ui-dynamic show-on-idle show-on-paused"
         data-tooltip="Start Download"
         id="startButton"
-        ><i class="fas fa-play" aria-hidden="true"></i></span
-      ><span
-        class="icon has-text-link has-tooltip-left is-hidden ui-dynamic show-on-started"
+        ><i class="fas fa-play" aria-hidden="true"></i
+      ></span>
+      <span
+        class="icon has-text-primary has-tooltip-left is-hidden ui-dynamic show-on-completed show-on-stopped show-on-failed"
+        data-tooltip="Restart Download"
+        id="restartButton"
+        ><i class="fas fa-refresh" aria-hidden="true"></i
+      ></span>
+      <span
+        class="icon has-text-info has-tooltip-left is-hidden ui-dynamic show-on-started"
         data-tooltip="Pause Download"
         id="pauseButton"
-        ><i class="fas fa-pause" aria-hidden="true"></i></span
-      ><span
+        ><i class="fas fa-pause" aria-hidden="true"></i
+      ></span>
+      <span
+        class="icon has-text-link has-tooltip-left is-hidden ui-dynamic show-on-started show-on-paused"
+        data-tooltip="Stop Download"
+        id="stopButton"
+        ><i class="fas fa-stop" aria-hidden="true"></i
+      ></span>
+      <span
         class="icon has-text-warning has-tooltip-left ui"
         data-tooltip="Copy URL"
         id="copyButton"

@@ -25,6 +25,7 @@ let referer: string;
 let range: { start: number, end?: number } | undefined;
 let bytes: Uint8Array<ArrayBufferLike>[];
 let paused: boolean = false;
+let stream: ReadableStreamDefaultReader<Uint8Array<ArrayBufferLike>> | undefined;
 
 function set(index: number, urlSet: string, refererSet: string, rangeSet: { start: number, end?: number } | undefined) {
     identifier = index;
@@ -44,10 +45,10 @@ async function start() {
         let res = await safeFetch(url, referer, range && {
             headers: {
                 Range: `bytes=${range.start + bytes.length}-${range.end ?? ""}`
-            }
+            },
         });
 
-        const stream = res.body?.getReader();
+        stream = res.body?.getReader();
         if (!stream)
             throw Error("LOADER(START): Server response missing.");
 
@@ -57,23 +58,26 @@ async function start() {
 
         // Read all chunks
         while (true) {
-            // Detect paused
-            if (paused)
-                throw null;
-
             // Read chunk
             let reader = await stream.read();
-            if (reader.done) {
-                break;
-            }
+
+            // Detect pause or clear
+            if (paused == true || url == "")
+                throw null;
 
             // Concatenate chunk
-            bytes.push(reader.value);
-            sendMessage("progress", {
-                segmentDone: bytes.reduce((sum, byte) => sum + byte.length, 0),
-                deltaBytes: reader.value.length
-            });
+            if (reader.value) {
+                bytes.push(reader.value);
+                sendMessage("progress", {
+                    segmentDone: bytes.reduce((sum, byte) => sum + byte.length, 0),
+                    deltaBytes: reader.value.length
+                });
+            }
+
+            if (reader.done)
+                break;
         }
+
         sendMessage("complete", {
             bytes: bytes
         });
@@ -92,10 +96,19 @@ onmessage = (e) => {
     }
     else if (e.data.message == "pause") {
         paused = true;
+        stream?.cancel();
     }
     else if (e.data.message == "resume") {
         paused = false;
         start();
+    }
+    else if (e.data.message == "clear") {
+        identifier = -1;
+        url = "";
+        referer = "";
+        range = undefined;
+        bytes = [];
+        paused = false;
     }
 }
 

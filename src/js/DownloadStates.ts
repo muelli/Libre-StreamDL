@@ -27,4 +27,5 @@ export enum DownloadStates {
   PAUSED = 4,
   FAILED = 5,
   COMPLETED = 6,
+  STOPPED = 7
 };

@@ -123,6 +123,9 @@ export class Loader {
   start() {
     // Set start time
     this.progress.startTime = Date.now();
+    this.progress.doneBytes = 0;
+    this.progress.doneSegments = 0;
+    this.paused = false;
 
     this.startWorkers();
   }
@@ -154,11 +157,17 @@ export class Loader {
 
     // Save concatenated file
     if (this.sources.filter(source => source.bytes.length == 0).length == 0)
-      this.save();
+      this.save().then(() => {
+        // Clear stored bytes
+        this.clear();
+
+        // Emit completed event
+        this.emit("completed");
+      })
   }
 
   pause() {
-    // Stop progress tracker and emit paused event
+    // Stop new segment loading and pause workers
     this.workers.forEach(worker => worker.worker.postMessage({
       message: "pause"
     }));
@@ -166,8 +175,20 @@ export class Loader {
     this.emit("paused");
   }
 
+  stop() {
+    // Pause workers, save download and clear
+    this.pause();
+    this.save().then(() => {
+      // Clear stored bytes
+      this.clear();
+
+      // Emit stopped event
+      this.emit("stopped");
+    });
+  }
+
   resume() {
-    // Start progress tracker and emit started event
+    // Resume new segment loading and resume workers
     this.workers.forEach(worker => worker.worker.postMessage({
       message: "resume"
     }));
@@ -176,35 +197,55 @@ export class Loader {
   }
 
   interruptDownload() {
+    // Pause workers, clear download and emit error
+    this.pause();
+    this.clear();
     this.emit("error");
   }
 
-  save() {
+  clear() {
+    // Clear sources bytes and worker bytes
+    this.sources.forEach(source => {
+      source.bytes = [];
+      source.alotted = false;
+    })
+    this.workers.forEach(worker => {
+      worker.worker.postMessage({
+        message: "clear"
+      });
+      worker.active = false;
+    });
+  }
+
+  async save() {
     // Save downloaded file
 
     // Add object url
     let bytes: Uint8Array<ArrayBufferLike>[][] = [];
-    this.sources.forEach(source => {
-      bytes.push(source.bytes);
-      source.bytes = [];
-    })
+    this.sources.forEach(source => bytes.push(source.bytes));
+
     let objectURL = URL.createObjectURL(new Blob(([] as Uint8Array[]).concat(...bytes)));
     bytes = [];
 
+    // Set progress
+    this.progress.eta = 0;
+    this.progress.totalBytes = this.progress.doneBytes;
+    this.progressMode = 0;
+
     // Start download
-    browser.downloads.download({
+    return browser.downloads.download({
       url: objectURL,
       filename: this.fileName,
     }).then(() => {
       // Revoke URL
       URL.revokeObjectURL(objectURL);
-
-      // Emit completed event
-      this.emit("completed");
     });
   }
 
   updateProgress(deltaBytes: number = 0, segmentDone: number = 0) {
+    if (this.paused)
+      return;
+
     this.progress.doneSegments = this.sources.filter(s => s.bytes.length > 0).length;
 
     // Calc bytes
@@ -224,9 +265,6 @@ export class Loader {
 
     if (this.progress.percent >= 1) {
       this.progress.percent = 1;
-      this.progress.eta = 0;
-      this.progress.totalBytes = this.progress.doneBytes;
-      this.progressMode = 0;
     }
 
     this.emit("progress", this.progress);

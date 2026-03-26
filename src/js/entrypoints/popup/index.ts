@@ -155,7 +155,7 @@ function addEntry(entry: any) {
     total: startable ? (entry.fetched ? sizeToString(entry.progressMode == 0 ? entry.progress.totalBytes : entry.progress.totalSegments, entry.progressMode) : "Fetching...") : "ENCRYPTED",
     done: prettyBytes(entry.progress.doneBytes),
     speed: prettyBytes(entry.progress.avgSpeed) + "/s",
-    eta: prettyMiliseconds(Math.round(entry.progress.eta)),
+    eta: entry.progress.eta == Infinity ? "∞" : prettyMiliseconds(Math.round(entry.progress.eta)),
   };
   let html = T;
   Object.keys(vars).forEach(v => { html = html.replace("${" + v + "}", vars[v]); });
@@ -180,7 +180,9 @@ function addEntry(entry: any) {
 
   // Attach event handlers
   e.querySelector("#startButton")?.addEventListener("click", startButtonAction);
+  e.querySelector("#restartButton")?.addEventListener("click", startButtonAction);
   e.querySelector("#pauseButton")?.addEventListener("click", pauseButtonAction);
+  e.querySelector("#stopButton")?.addEventListener("click", stopButtonAction);
   e.querySelector("#deleteButton")?.addEventListener("click", deleteButtonAction);
   e.querySelector("#copyButton")?.addEventListener("click", copyButtonAction);
   e.querySelector("#name")?.addEventListener("click", toggleNameEdit);
@@ -204,6 +206,16 @@ function pauseButtonAction(this: HTMLElement) {
   // Pause download
   port.postMessage({
     type: "pause",
+    data: {
+      downloadId: this.entry().dataset.id,
+    }
+  })
+}
+
+function stopButtonAction(this: HTMLElement) {
+  // Pause download
+  port.postMessage({
+    type: "stop",
     data: {
       downloadId: this.entry().dataset.id,
     }
@@ -311,6 +323,10 @@ function updateState(id: string, state: DownloadStates) {
     case DownloadStates.COMPLETED:
       entry.setFilter(Filter.COMPLETED);
       entry.querySelectorAll(".show-on-completed").forEach(e => e.classList.remove("is-hidden"));
+      break;
+    case DownloadStates.STOPPED:
+      entry.setFilter(Filter.COMPLETED);
+      entry.querySelectorAll(".show-on-stopped").forEach(e => e.classList.remove("is-hidden"));
       break;
   }
 

@@ -162,6 +162,9 @@ export default defineBackground(() => {
         case "pause":
           Downloadables[signal.data.downloadId].pauseDownload();
           break;
+        case "stop":
+          Downloadables[signal.data.downloadId].stopDownload();
+          break;
         case "remove":
           removeDownloadable(signal.data.downloadId);
           break;
