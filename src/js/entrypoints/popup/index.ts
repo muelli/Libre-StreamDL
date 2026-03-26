@@ -152,13 +152,14 @@ function addEntry(entry: any) {
     name: entry.fileName,
     url: entry.url,
     progress: entry.progress.percent,
+    percent: Math.round(entry.progress.percent * 100),
     total: startable ? (entry.fetched ? sizeToString(entry.progressMode == 0 ? entry.progress.totalBytes : entry.progress.totalSegments, entry.progressMode) : "Fetching...") : "ENCRYPTED",
     done: prettyBytes(entry.progress.doneBytes),
     speed: prettyBytes(entry.progress.avgSpeed) + "/s",
     eta: entry.progress.eta == Infinity ? "∞" : prettyMiliseconds(Math.round(entry.progress.eta)),
   };
   let html = T;
-  Object.keys(vars).forEach(v => { html = html.replace("${" + v + "}", vars[v]); });
+  Object.keys(vars).forEach(v => { html = html.replaceAll("${" + v + "}", vars[v]); });
 
   // Append
   panel?.insertAdjacentHTML("afterbegin", html);
