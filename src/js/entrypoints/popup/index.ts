@@ -407,6 +407,32 @@ function fill() {
     port.postMessage({ type: "sendLogs" });
   });
 
+  browser.storage.local.get().then(value => {
+    let theme = value.theme;
+
+    if (!theme)
+      theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+
+    if (theme == "light") {
+      document.body.classList.remove("dark-mode");
+      document.querySelectorAll(".toggleTheme").forEach(
+        icon => icon.classList.toggle("is-hidden")
+      )
+    }
+  })
+
+  document.querySelectorAll(".toggleTheme").forEach(e => {
+    e.addEventListener("click", (() => {
+      document.querySelectorAll(".toggleTheme").forEach(
+        icon => icon.classList.toggle("is-hidden")
+      );
+      document.body.classList.toggle("dark-mode");
+      browser.storage.local.set({
+        theme: document.body.classList.contains("dark-mode") ? "dark" : "light"
+      });
+    }).bind(e))
+  })
+
   document.querySelectorAll(".filter").forEach(e => addEventListener("click", refreshUI));
 
   // Start receiving signals on load

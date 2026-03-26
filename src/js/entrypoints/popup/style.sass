@@ -17,27 +17,43 @@
 
 @import "bulma-switch/dist/css/bulma-switch.min.css"
 
-$background: #0F172A
-$bg-content: #020617
-$text: #F8FAFC
-$text-inactive: #F8FAFC70
-$primary: #00D1B2
-$primary-outline: #00D1B230
-$primary-outline-tabs: #00D1B270
-$success: #22C55E
-$success-outline: #22C55E30
-$info: #66D1FF
-$info-outline: #66D1FF30
-$link: #4258FF
-$link-outline: #4258FF30
-$warning: #FFB70F
-$warning-outline: #FFB70F30
-$danger: #FF6685
-$danger-outline: #FF668530
-$card-bg: #111827
-$card-hover: #444444
-$error-bg: #B00020
-$error-text: #FFFFFF
+:root
+  --background: #F1F5F9
+  --bg-content: #FFFFFF
+  --text: #1E293B
+  --text-inactive: #6B7280
+  --primary: #00D1B2
+  --primary-outline: #00D1B230
+  --primary-outline-tabs: #00D1B270
+  --success: #22C55E
+  --success-outline: #22C55E30
+  --info: #66D1FF
+  --info-outline: #66D1FF30
+  --link: #4258FF
+  --link-outline: #4258FF30
+  --warning: #FFB70F
+  --warning-outline: #FFB70F30
+  --danger: #FF6685
+  --danger-outline: #FF668530
+
+body.dark-mode
+  --background: #0F172A
+  --bg-content: #020617
+  --text: #F8FAFC
+  --text-inactive: #F8FAFC70
+  --primary: #00D1B2
+  --primary-outline: #00D1B230
+  --primary-outline-tabs: #00D1B270
+  --success: #22C55E
+  --success-outline: #22C55E30
+  --info: #66D1FF
+  --info-outline: #66D1FF30
+  --link: #4258FF
+  --link-outline: #4258FF30
+  --warning: #FFB70F
+  --warning-outline: #FFB70F30
+  --danger: #FF6685
+  --danger-outline: #FF668530
 
 @font-face
   font-family: 'Ubuntu Mono'
@@ -53,12 +69,12 @@ $error-text: #FFFFFF
 
 body
   width: 700px
-  background-color: $background
-  color: $text
+  background-color: var(--background)
+  color: var(--text)
   font-family: 'Ubuntu Mono'
 
 .tabs ul
-  background: $background
+  background: var(--background)
   display: flex
   flex-direction: row
   align-items: baseline
@@ -69,7 +85,7 @@ body
   li
     list-style: none
     padding: 0.75rem 1.1rem
-    border-bottom: 1px solid $primary-outline-tabs
+    border-bottom: 1px solid var(--primary-outline-tabs)
     opacity: 0.5
     transition: 0.5s
     a
@@ -80,13 +96,13 @@ body
       justify-content: flex-start
   li.is-active
     flex-grow: 1
-    border-bottom: 1px solid $bg-content
+    border-bottom: 1px solid var(--bg-content)
     border-radius: 16px
     border-bottom-left-radius: 0
     border-bottom-right-radius: 0
-    box-shadow: inset 0px 3px 3px 0px $primary
-    color: $primary
-    background-color: $bg-content
+    box-shadow: inset 0px 3px 3px 0px var(--primary)
+    color: var(--primary)
+    background-color: var(--bg-content)
     opacity: 1
 
 .level
@@ -143,25 +159,25 @@ body
       align-items: stretch
       justify-content: center
       input
-        background-color: $bg-content
+        background-color: var(--bg-content)
         border: none
         padding: 1rem
         font-weight: bolder
-        color: $text
+        color: var(--text)
         opacity: 0.75
         border-top-left-radius: 16px
         border-bottom-left-radius: 16px
-        border: 1px solid $primary-outline
+        border: 1px solid var(--primary-outline)
       p
         margin: 0
       button
-        background-color: $primary-outline
-        border: 1px solid $primary-outline
+        background-color: var(--primary-outline)
+        border: 1px solid var(--primary-outline)
         opacity: 0.75
         border: none
         padding: 0.75rem
         font-size: 1.25rem
-        color: $primary
+        color: var(--primary)
       p:last-of-type button
         border-top-right-radius: 16px
         border-bottom-right-radius: 16px
@@ -173,29 +189,29 @@ body
       justify-content: flex-end
       flex-grow: 1
       gap: 0.35rem
-      color: $text
+      color: var(--text)
       .tag
-        background-color: $primary-outline
-        color: $primary
+        background-color: var(--primary-outline)
+        color: var(--primary)
         border-radius: 16px
         padding: 0.35rem 0.75rem
         letter-spacing: 0.15rem
         text-transform: uppercase
         font-weight: bolder
         &.is-success
-          background-color: $success-outline
-          color: $success
+          background-color: var(--success-outline)
+          color: var(--success)
         &.is-info
-          background-color: $info-outline
-          color: $info
+          background-color: var(--info-outline)
+          color: var(--info)
         &.is-warning
-          background-color: $warning-outline
-          color: $warning
+          background-color: var(--warning-outline)
+          color: var(--warning)
         &.is-danger
-          background-color: $danger-outline
-          color: $danger
+          background-color: var(--danger-outline)
+          color: var(--danger)
   .card-content
-    background: $bg-content
+    background: var(--bg-content)
     display: flex
     flex-direction: column
     align-items: stretch
@@ -209,9 +225,8 @@ body
       justify-content: flex-start
       padding: 1rem
       gap: 1rem
-      border-bottom: 1px solid $primary-outline-tabs
+      border-bottom: 1px solid var(--primary-outline-tabs)
       .entry
-        background-color: #111827
         border: 1px solid #193156
         border-radius: 8px
         transition: 0.35s
@@ -220,7 +235,7 @@ body
         .card-header-title .is-size-7
           margin: 0.35rem 0rem
           font-size: 1rem
-          color: $text-inactive
+          color: var(--text-inactive)
         .card-content
           padding: 1rem
           display: flex
@@ -236,11 +251,11 @@ body
             progress
               width: 100%
               height: 1.5rem
-              background-color: $primary-outline
+              background-color: var(--primary-outline)
               border: none
               border-radius: 16px
               &::-moz-progress-bar
-                background-color: $primary
+                background-color: var(--primary)
             .progress-value
               position: absolute
               top: 50%
@@ -248,21 +263,21 @@ body
               transform: translate(-50%, -50%)
               margin: 0
       .entry:hover
-        border: 1px solid $primary
+        border: 1px solid var(--primary)
 
 .icon
   &.has-text-primary
-    color: $primary
+    color: var(--primary)
   &.has-text-success
-    color: $success
+    color: var(--success)
   &.has-text-info
-    color: $info
+    color: var(--info)
   &.has-text-link
-    color: $link
+    color: var(--link)
   &.has-text-warning
-    color: $warning
+    color: var(--warning)
   &.has-text-danger
-    color: $danger
+    color: var(--danger)
 
 $ring-size: 1rem
 $ellipsis-size: 1rem
