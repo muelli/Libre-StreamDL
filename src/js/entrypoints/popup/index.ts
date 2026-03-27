@@ -108,12 +108,12 @@ function findContainer(id: string) {
   return document.querySelector<HTMLElement>(`#dl-${id}`);
 }
 
-function addEntry(entry: any) {
+function addEntry(entryVars: any) {
   // Set icon
   let category = "";
   let icon = "";
   let startable = true;
-  switch (entry.type) {
+  switch (entryVars.type) {
     case FileTypes.Stream:
       category = Category.STREAM;
       icon = "broadcast-tower";
@@ -142,55 +142,62 @@ function addEntry(entry: any) {
       break;
   }
 
-  Log(LogType.TRACE, entry.id, "POPUP: Add entry row", entry);
+  Log(LogType.TRACE, entryVars.id, "POPUP: Add entry row", entryVars);
 
-  // Set html
+  // Set to file size or segments number
+  let totalSegmentsOrBytes = entryVars.progressMode == 0 ? entryVars.progress.totalBytes : entryVars.progress.segments.length;
+
+  // Create entry html
   let vars: any = {
-    id: entry.id,
-    containerId: `dl-${entry.id}`,
+    id: entryVars.id,
+    containerId: `dl-${entryVars.id}`,
     icon: icon,
-    name: entry.fileName,
-    url: entry.url,
-    progress: entry.progress.percent,
-    percent: Math.round(entry.progress.percent * 100),
-    total: startable ? (entry.fetched ? sizeToString(entry.progressMode == 0 ? entry.progress.totalBytes : entry.progress.totalSegments, entry.progressMode) : "Fetching...") : "ENCRYPTED",
-    done: prettyBytes(entry.progress.doneBytes),
-    speed: prettyBytes(entry.progress.avgSpeed) + "/s",
-    eta: entry.progress.eta == Infinity ? "∞" : prettyMiliseconds(Math.round(entry.progress.eta)),
+    name: entryVars.fileName,
+    url: entryVars.url,
+    progress: entryVars.progress.percent,
+    percent: Math.round(entryVars.progress.percent * 100),
+    total: startable ? (entryVars.fetched ? sizeToString(totalSegmentsOrBytes, entryVars.progressMode) : "Fetching...") : "ENCRYPTED",
+    done: prettyBytes(entryVars.progress.doneBytes),
+    speed: prettyBytes(entryVars.progress.avgSpeed) + "/s",
+    eta: entryVars.progress.eta == Infinity ? "∞" : prettyMiliseconds(Math.round(entryVars.progress.eta)),
   };
   let html = T;
   Object.keys(vars).forEach(v => { html = html.replaceAll("${" + v + "}", vars[v]); });
 
-  // Append
+  // Create entry
   panel?.insertAdjacentHTML("afterbegin", html);
 
-  let e = document.getElementById(`dl-${entry.id}`)!;
+  // Find created entry
+  let entry = document.getElementById(`dl-${entryVars.id}`)!;
 
-  // Add type class
-  e.dataset.id = entry.id;
-  e.dataset.name = entry.fileName;
-  e.dataset.url = entry.url;
-  e.dataset.category = category;
-  e.dataset.filter = Filter.IDLE;
-  e.dataset.tab = entry.tabId;
-  e.dataset.size = entry.progress.total;
+  // Datasets
+  entry.dataset.id = entryVars.id;
+  entry.dataset.name = entryVars.fileName;
+  entry.dataset.url = entryVars.url;
+  entry.dataset.category = category;
+  entry.dataset.filter = Filter.IDLE;
+  entry.dataset.tab = entryVars.tabId;
+  entry.dataset.size = totalSegmentsOrBytes;
+  entry.dataset.progressMode = entryVars.progressMode;
 
+  // Controls
   if (!startable)
-    e.querySelector("#startButton")?.remove();
-
+    entry.querySelector("#startButton")?.remove();
 
   // Attach event handlers
-  e.querySelector("#startButton")?.addEventListener("click", startButtonAction);
-  e.querySelector("#restartButton")?.addEventListener("click", startButtonAction);
-  e.querySelector("#pauseButton")?.addEventListener("click", pauseButtonAction);
-  e.querySelector("#stopButton")?.addEventListener("click", stopButtonAction);
-  e.querySelector("#deleteButton")?.addEventListener("click", deleteButtonAction);
-  e.querySelector("#copyButton")?.addEventListener("click", copyButtonAction);
-  e.querySelector("#name")?.addEventListener("click", toggleNameEdit);
-  e.querySelector("#closeEdit")?.addEventListener("click", toggleNameEdit);
-  e.querySelector("#saveEdit")?.addEventListener("click", saveEditAction);
+  entry.querySelector("#startButton")?.addEventListener("click", startButtonAction);
+  entry.querySelector("#restartButton")?.addEventListener("click", startButtonAction);
+  entry.querySelector("#pauseButton")?.addEventListener("click", pauseButtonAction);
+  entry.querySelector("#stopButton")?.addEventListener("click", stopButtonAction);
+  entry.querySelector("#deleteButton")?.addEventListener("click", deleteButtonAction);
+  entry.querySelector("#copyButton")?.addEventListener("click", copyButtonAction);
+  entry.querySelector("#name")?.addEventListener("click", toggleNameEdit);
+  entry.querySelector("#closeEdit")?.addEventListener("click", toggleNameEdit);
+  entry.querySelector("#saveEdit")?.addEventListener("click", saveEditAction);
 
-  updateState(entry.id, entry.state);
+  updateState(entryVars.id, entryVars.state);
+  updateSize(entryVars.id, totalSegmentsOrBytes, entryVars.progressMode);
+  updateProgress(entryVars.id, entryVars.progress);
 }
 
 function startButtonAction(this: HTMLElement) {
@@ -335,26 +342,40 @@ function updateState(id: string, state: DownloadStates) {
 }
 
 function updateProgress(id: string, progress: any) {
+  // Select progress entry
   let entry = findContainer(id);
   if (!entry)
     return;
 
+  // Progress Stats
   if (progress.percent > 0) {
     let timeRemaining =
       progress.eta == "Infinity"
         ? "--"
         : prettyMiliseconds(progress.eta * 1000);
 
-    const progerssEntry = entry?.querySelector("progress");
-    if (progerssEntry) {
-      progerssEntry.setAttribute("value", progress.percent);
-      progerssEntry.textContent = Math.round(progress.percent * 100) + "%";
-    }
-
-    entry.querySelector(".progress-value")!.textContent = Math.round(progress.percent * 100) + "%";
     entry.querySelector("#done")!.textContent = prettyBytes(progress.doneBytes);
     entry.querySelector("#speed")!.textContent = prettyBytes(progress.avgSpeed) + "/s";
     entry.querySelector("#eta")!.textContent = timeRemaining;
+
+    // Progress Bar
+    // Progress Type: Bytes
+    if (entry.dataset.progressMode == "0") {
+      const progressBar = entry?.querySelector("#progress-bytes");
+      if (progressBar) {
+        progressBar.setAttribute("value", progress.percent);
+        progressBar.textContent = Math.round(progress.percent * 100) + "%";
+      }
+    }
+    // Progress Type: Segments
+    else {
+      let progressBar = entry.querySelector("#progress-segments");
+      for (let i = 0; i < progress.segments.length; i++)
+        progressBar?.querySelector(`#progress-segment-${i}`)?.setAttribute("data-state", progress?.segments[i] ?? "");
+    }
+
+    // Progress Value
+    entry.querySelector("#progress-value")!.textContent = Math.round(progress.percent * 100) + "%";
   }
 }
 
@@ -366,6 +387,17 @@ function updateSize(id: string, size: number, progressMode: number) {
   entry.dataset.size = size.toString();
   if (entry.querySelector("#total")!.textContent != "ENCRYPTED")
     entry.querySelector("#total")!.textContent = sizeToString(size, progressMode);
+
+  // Progress
+  // Show progress mode progress tracker
+  entry.querySelector(`.progress-mode-${progressMode}`)?.classList.remove("is-hidden");
+
+  // Fill segments progress trackers for segments progress bar
+  if (progressMode == 1) {
+    let progressBar = entry.querySelector("#progress-segments")!;
+    for (let i = 0; i < size; i++)
+      progressBar.innerHTML += `<span id='progress-segment-${i}' data-state=''></span>`;
+  }
 }
 
 function onDownloadComplete(id: string, filename: string) { }

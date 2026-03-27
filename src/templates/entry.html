@@ -119,15 +119,20 @@
     </div>
     <div class="progress-wrapper">
       <progress
-        class="progress is-info"
+        class="progress progress-mode-0 is-hidden"
         min="0"
         max="1"
         style="margin: 0"
         value="${progress}"
+        id="progress-bytes"
       >
         ${percent}%
       </progress>
-      <p class="progress-value">${percent}%</p>
+      <div
+        class="progress progress-mode-1 is-hidden"
+        id="progress-segments"
+      ></div>
+      <p id="progress-value">${percent}%</p>
     </div>
     <div class="level is-mobile mt-1">
       <div class="level-left">

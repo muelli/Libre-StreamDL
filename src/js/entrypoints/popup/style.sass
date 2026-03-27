@@ -309,6 +309,24 @@ body
       pointer-events: none
       user-select: none
 
+#progress-segments
+  width: 100%
+  height: 1.5rem
+  background-color: var(--primary-outline)
+  border: none
+  border-radius: 16px
+  display: flex
+  flex-direction: row
+  align-items: stretch
+  justify-content: center
+  overflow: hidden
+  span
+    flex-grow: 1
+    &[data-state="processing"]
+      background-color: var(--warning)
+    &[data-state="complete"]
+      background-color: var(--primary)
+
 $ring-size: 1rem
 $ellipsis-size: 1rem
 

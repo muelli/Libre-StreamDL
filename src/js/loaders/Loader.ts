@@ -33,7 +33,7 @@ export class Loader {
   emitter: EventEmitter<string | symbol, any>;
   progressMode: ProgressMode;
   progressTimer: any;
-  progress: { percent: number; totalBytes: number; doneBytes: number; doneSegments: number; totalSegments: number; speed: number; eta: number; timeElapsed: number; avgSpeed: number; startTime: number; };
+  progress: { percent: number; totalBytes: number; doneBytes: number; doneSegments: number; speed: number; eta: number; timeElapsed: number; avgSpeed: number; startTime: number; segments: string[] };
   sources: {
     url: string,
     range?: {
@@ -61,12 +61,12 @@ export class Loader {
       totalBytes: 0,
       doneBytes: 0,
       doneSegments: 0,
-      totalSegments: 0,
       speed: 0,
       eta: 0,
       timeElapsed: 0,
       avgSpeed: 0,
       startTime: 0,
+      segments: []
     };
 
     this.sources = [];
@@ -254,7 +254,19 @@ export class Loader {
     if (this.paused)
       return;
 
-    this.progress.doneSegments = this.sources.filter(s => s.bytes.length > 0).length;
+    this.progress.doneSegments = 0;
+    this.sources.forEach((source, i) => {
+      if (source.bytes.length > 0) {
+        this.progress.segments[i] = "complete";
+        this.progress.doneSegments++;
+      }
+      else if (source.alotted) {
+        this.progress.segments[i] = "processing";
+      }
+      else {
+        this.progress.segments[i] = "";
+      }
+    });
 
     // Calc bytes
     this.progress.doneBytes += deltaBytes;
@@ -268,7 +280,7 @@ export class Loader {
     this.progress.avgSpeed = this.progress.doneBytes / this.progress.timeElapsed;
 
     // Calc percent
-    this.progress.percent = this.progressMode == 0 ? this.progress.doneBytes / this.progress.totalBytes : this.progress.doneSegments / this.progress.totalSegments;
+    this.progress.percent = this.progressMode == 0 ? this.progress.doneBytes / this.progress.totalBytes : this.progress.doneSegments / this.progress.segments.length;
     this.progress.eta = (1 - this.progress.percent) * (this.progress.timeElapsed / this.progress.percent);
 
     if (this.progress.percent >= 1) {

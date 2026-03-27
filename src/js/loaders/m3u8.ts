@@ -75,8 +75,8 @@ export class M3U8Loader extends Loader {
         });
       });
 
-      this.progress.totalSegments = this.sources.length;
-      this.emit("size", { size: this.progress.totalSegments, progressMode: this.progressMode });
+      this.progress.segments = new Array(this.sources.length);
+      this.emit("size", { size: this.progress.segments.length, progressMode: this.progressMode });
 
       // Approximate file name from url
       this.fileName = (
