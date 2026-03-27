@@ -23,7 +23,6 @@ import { EventEmitter } from "eventemitter3";
 import WorkerModule from "./SegmentWorker?worker";
 
 const PROGRESS_UPDATE_INTERVAL = 500;
-const THREADS_COUNT = 4;
 
 export enum ProgressMode {
   BYTES = 0,
@@ -78,26 +77,34 @@ export class Loader {
     this.ext = ext;
 
     this.workers = [];
-    for (let i = 0; i < THREADS_COUNT; i++)
-      this.workers.push({
-        worker: new WorkerModule(), active: false
-      });
-    this.workers.forEach(worker => {
-      worker.worker.onmessage = (e) => {
-        switch (e.data.message) {
-          case "complete":
-            this.sources[e.data.index].bytes = e.data.data.bytes;
-            worker.active = false;
-            this.startWorkers();
-            break;
-          case "progress":
-            this.updateProgress(e.data.data.deltaBytes, e.data.data.segmentDone);
-            break;
-          case "interrupt":
-            this.interruptDownload();
-            break;
+
+    // Set workers
+    browser.storage.local.get().then(value => {
+      let threads = Number(value.threads);
+      if (!threads)
+        threads = 1;
+
+      for (let i = 0; i < threads; i++)
+        this.workers.push({
+          worker: new WorkerModule(), active: false
+        });
+      this.workers.forEach(worker => {
+        worker.worker.onmessage = (e) => {
+          switch (e.data.message) {
+            case "complete":
+              this.sources[e.data.index].bytes = e.data.data.bytes;
+              worker.active = false;
+              this.startWorkers();
+              break;
+            case "progress":
+              this.updateProgress(e.data.data.deltaBytes, e.data.data.segmentDone);
+              break;
+            case "interrupt":
+              this.interruptDownload();
+              break;
+          }
         }
-      }
+      });
     });
   }
 

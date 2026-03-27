@@ -383,6 +383,7 @@ function refreshUI() {
 function fill() {
   panel?.querySelectorAll("*").forEach(e => e.classList.contains(".is-persistent") && e.remove());
 
+  // Tabs UI
   document.querySelectorAll(".tabs li").forEach(e => e.addEventListener("click", function (this: HTMLElement) {
     document.querySelector(".tabs li.is-active")?.classList.remove("is-active");
     this.classList.add("is-active");
@@ -390,6 +391,7 @@ function fill() {
 
   document.querySelectorAll(".category").forEach(e => addEventListener("click", refreshUI));
 
+  // Clear Button Action
   document.querySelector("#clearButton")?.addEventListener("click", () => {
     document.querySelectorAll<HTMLElement>(".entry").forEach(e => {
       if (e.dataset.filter != Filter.ACTIVE) {
@@ -404,10 +406,15 @@ function fill() {
     });
   });
 
+  // Logs UI
   document.querySelector("#logButton")?.addEventListener("click", () => {
     port.postMessage({ type: "sendLogs" });
   });
 
+  // Filters UI
+  document.querySelectorAll(".filter").forEach(e => addEventListener("click", refreshUI));
+
+  // Light Mode/Dark Mode
   browser.storage.local.get().then(value => {
     let theme = value.theme;
 
@@ -434,7 +441,27 @@ function fill() {
     }).bind(e))
   })
 
-  document.querySelectorAll(".filter").forEach(e => addEventListener("click", refreshUI));
+  // Threads UI
+  browser.storage.local.get().then(value => {
+    if (value.threads)
+      document.querySelector("#threads-input")?.setAttribute("value", value.threads.toString());
+  })
+  document.querySelector("#threads-plus")?.addEventListener("click", () => {
+    let threads = Number(document.querySelector("#threads-input")?.getAttribute("value"));
+    threads++;
+    document.querySelector("#threads-input")?.setAttribute("value", threads.toString());
+    browser.storage.local.set({
+      threads: threads
+    });
+  })
+  document.querySelector("#threads-minus")?.addEventListener("click", () => {
+    let threads = Number(document.querySelector("#threads-input")?.getAttribute("value"));
+    threads--;
+    document.querySelector("#threads-input")?.setAttribute("value", threads.toString());
+    browser.storage.local.set({
+      threads: threads
+    });
+  })
 
   // Start receiving signals on load
   port = browser.runtime.connect({ name: "popup" });
