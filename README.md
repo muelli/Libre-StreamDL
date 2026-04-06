@@ -60,9 +60,10 @@
 # Images
 
 <p align="center">
-  <img src="./docs/images/2.png" alt="StreamDL" width="220" style="margin: 1rem">
   <img src="./docs/images/1.png" alt="StreamDL" width="220" style="margin: 1rem">
+  <img src="./docs/images/2.png" alt="StreamDL" width="220" style="margin: 1rem">
   <img src="./docs/images/3.png" alt="StreamDL" width="220" style="margin: 1rem">
+  <img src="./docs/images/4.png" alt="StreamDL" width="220" style="margin: 1rem">
 </p>
 
 # Development
