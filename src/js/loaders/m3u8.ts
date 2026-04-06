@@ -68,7 +68,7 @@ export class M3U8Loader extends Loader {
 
         // Set segment urls
         this.sources.push({
-          url: s.uri,
+          url: new URL(s.uri, this.playlistUrl).href,
           range: range,
           bytes: [],
           alotted: false
