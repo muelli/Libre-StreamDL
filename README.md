@@ -50,7 +50,8 @@
 - Full fledged stream, video or subtitle download manager.
 - Stream/Video Detection.
 - In-Extension Stream/Video Download.
-- Simple modern UI
+- Multi threaded Stream Downloading.
+- Modern UI with Light Mode / Dark Mode support.
 - Play/Pause/Stop Downloads at convenience.
 - Copy Stream/Video urls for Off-Extension download with yt-dlp, ffmpeg or any other utility.
 - Copy detection logs to find hidden streams
