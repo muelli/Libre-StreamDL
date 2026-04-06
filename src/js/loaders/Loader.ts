@@ -247,6 +247,9 @@ export class Loader {
     }).then(() => {
       // Revoke URL
       URL.revokeObjectURL(objectURL);
+    }).catch(() => {
+      // Revoke URL
+      URL.revokeObjectURL(objectURL);
     });
   }
 
