@@ -114,7 +114,7 @@ export class Downloadable {
     this._signalSender("entryFetched", {
       downloadId: this.id,
       name: this.loader.fileName,
-      size: this.loader.progressMode == 0 ? this.loader.progress.totalBytes : this.loader.progress.totalSegments,
+      size: this.loader.progressMode == 0 ? this.loader.progress.totalBytes : this.loader.progress.segments.length,
       progressMode: this.loader.progressMode
     });
   }
