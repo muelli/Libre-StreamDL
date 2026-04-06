@@ -155,11 +155,11 @@ function addEntry(entryVars: any) {
     name: entryVars.fileName,
     url: entryVars.url,
     progress: entryVars.progress.percent,
-    percent: Math.round(entryVars.progress.percent * 100),
+    percent: Math.round((!Number.isNaN(entryVars.progress.percent) ? entryVars.progress.percent : 0) * 100),
     total: startable ? (entryVars.fetched ? sizeToString(totalSegmentsOrBytes, entryVars.progressMode) : "Fetching...") : "ENCRYPTED",
     done: prettyBytes(entryVars.progress.doneBytes),
-    speed: prettyBytes(entryVars.progress.avgSpeed) + "/s",
-    eta: entryVars.progress.eta == Infinity ? "∞" : prettyMiliseconds(Math.round(entryVars.progress.eta)),
+    speed: prettyBytes(!Number.isNaN(entryVars.progress.avgSpeed) ? entryVars.progress.avgSpeed : 0) + "/s",
+    eta: (entryVars.progress.eta == Infinity || Number.isNaN(entryVars.progress.eta)) ? "∞" : prettyMiliseconds(Math.round(entryVars.progress.eta)),
   };
   let html = T;
   Object.keys(vars).forEach(v => { html = html.replaceAll("${" + v + "}", vars[v]); });
