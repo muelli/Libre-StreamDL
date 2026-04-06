@@ -48,6 +48,18 @@ async function start() {
             },
         });
 
+        if (!res.ok) {
+            const body = await res.text().catch(() => "<unreadable>");
+            console.error("Fetch HTTP error:", {
+                url: res.url,
+                status: res.status,
+                statusText: res.statusText,
+                body,
+                headers: Object.fromEntries(res.headers.entries()),
+            });
+            throw new Error(`HTTP ${res.status}: ${body}`);
+        }
+
         stream = res.body?.getReader();
         if (!stream)
             throw Error("LOADER(START): Server response missing.");

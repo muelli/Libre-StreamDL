@@ -48,7 +48,11 @@ export async function safeFetch(url: string, referer: string | undefined, option
       throw Error("Error in fetch(" + response.status + "): " + response.statusText);
     }
   } catch (err: any) {
-    console.error("Fetch error:", err.message);
+    console.error("Fetch hard fail:", {
+      url: url,
+      error: (err as Error).message,
+      type: (err as Error).name,
+    });
     throw err;
   }
 };
