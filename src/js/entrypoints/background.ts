@@ -37,6 +37,9 @@ const Requests = new Map<string, iReq>();
 const Logs: string[] = [];
 const EncStreamPatterns = [
   "abysscdn.com/?v="
+];
+const jsonDashUrlFilters: RegExp[] = [
+  /\/v2\/playlist\/[^/]+\/[^/]+\/playlist\.json/
 ]
 
 // Global Functions
@@ -111,6 +114,13 @@ function detectFiletype(contentType: string | undefined, req: iReq) {
   else if (EncStreamPatterns.some(e => (req.referer || "").includes(e))) {
     Log(LogType.SUCCESS, req.id, "DETECT: ENC1 in Referer");
     return FileTypes.ENC1FROMREF;
+  }
+  else if (contentType.includes("json")) {
+    for (let r of jsonDashUrlFilters)
+      if (req.source.match(r)) {
+        Log(LogType.SUCCESS, req.id, "DETECT: dash+json");
+        return FileTypes.JSONDASH;
+      }
   }
 
   Log(LogType.TRACE, req.id, "DETECT(" + contentType + "): None")

@@ -30,5 +30,6 @@ export enum FileTypes {
   Audio = 6,
   EmbededStream = 7,
   Subs = 8,
-  TTML = 9
+  TTML = 9,
+  JSONDASH = 10
 };

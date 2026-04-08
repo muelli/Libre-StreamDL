@@ -25,6 +25,7 @@ import { FileTypes } from "./FileTypes";
 import { DownloadStates } from "./DownloadStates";
 import { Loader } from "./loaders/Loader";
 import { M3U8ELoader } from "./loaders/m3u8e";
+import { JSONDASH } from "./loaders/jsondash";
 
 export class Downloadable {
   id: number;
@@ -71,6 +72,9 @@ export class Downloadable {
       case FileTypes.TTML:
         ext = "ttml";
         this.loader = new FileLoader(this.source, referer, ext);
+        break;
+      case FileTypes.JSONDASH:
+        this.loader = new JSONDASH(this.source, referer);
         break;
       default:
         this.loader = new Loader(this.source, referer);
