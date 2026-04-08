@@ -41,8 +41,11 @@ export class Loader {
       end: number
     },
     bytes: Uint8Array<ArrayBufferLike>[],
-    alotted: boolean
-  }[];
+    alotted: boolean,
+    persistent?: boolean
+  }[][];
+  qualitySelected: number;
+  qualities: string[];
   referer: string;
   fileName: string;
   paused: boolean;
@@ -70,6 +73,10 @@ export class Loader {
     };
 
     this.sources = [];
+    this.qualitySelected = 0;
+    this.qualities = [
+      "Default"
+    ];
     this.referer = referer || "";
     this.fileName = "stream.mp4";
     this.paused = false;
@@ -92,7 +99,7 @@ export class Loader {
         worker.worker.onmessage = (e) => {
           switch (e.data.message) {
             case "complete":
-              this.sources[e.data.index].bytes = e.data.data.bytes;
+              this.sources[this.qualitySelected][e.data.index].bytes = e.data.data.bytes;
               worker.active = false;
               this.startWorkers();
               break;
@@ -142,12 +149,12 @@ export class Loader {
       return;
 
     // Read all urls
-    for (const source of this.sources.filter(source => !source.alotted)) {
+    for (const source of this.sources[this.qualitySelected].filter(source => !source.alotted)) {
       // Download segment
       for (const worker of this.workers.filter(worker => !worker.active)) {
         worker.worker.postMessage({
           message: "start",
-          index: this.sources.indexOf(source),
+          index: this.sources[this.qualitySelected].indexOf(source),
           url: source.url,
           referer: this.referer,
           range: source.range
@@ -163,7 +170,7 @@ export class Loader {
     this.updateProgress();
 
     // Save concatenated file
-    if (this.sources.filter(source => source.bytes.length == 0).length == 0)
+    if (this.sources[this.qualitySelected].filter(source => source.bytes.length == 0).length == 0)
       this.save().then(() => {
         // Clear stored bytes
         this.clear();
@@ -213,10 +220,13 @@ export class Loader {
 
   clear() {
     // Clear sources bytes and worker bytes
-    this.sources.forEach(source => {
-      source.bytes = [];
-      source.alotted = false;
-    })
+    for (let i = 0; i < this.sources.length; i++)
+      this.sources[i].forEach(source => {
+        if (!source.persistent) {
+          source.bytes = [];
+          source.alotted = false;
+        }
+      })
     this.workers.forEach(worker => {
       worker.worker.postMessage({
         message: "clear"
@@ -230,7 +240,7 @@ export class Loader {
 
     // Add object url
     let bytes: Uint8Array<ArrayBufferLike>[][] = [];
-    this.sources.forEach(source => bytes.push(source.bytes));
+    this.sources[this.qualitySelected].forEach(source => bytes.push(source.bytes));
 
     let objectURL = URL.createObjectURL(new Blob(([] as Uint8Array[]).concat(...bytes)));
     bytes = [];
@@ -258,7 +268,7 @@ export class Loader {
       return;
 
     this.progress.doneSegments = 0;
-    this.sources.forEach((source, i) => {
+    this.sources[this.qualitySelected].forEach((source, i) => {
       if (source.bytes.length > 0) {
         this.progress.segments[i] = "complete";
         this.progress.doneSegments++;

@@ -42,7 +42,7 @@ const EncStreamPatterns = [
 // Global Functions
 let addDownloadable = function (req: iReq) {
   // Skip is downloadable already exists or already part of a playlist
-  if (!Downloadables.some(e => (e.source == req.source || e.loader.sources.some(s => s.url == req.source)))) {
+  if (!Downloadables.some(e => (e.source == req.source || e.loader.sources.some(qualitySources => qualitySources.some(s => s.url == req.source))))) {
     let id = Downloadables.length;
     Downloadables.push(new Downloadable(id, req.source, req.tabId, req.fileType!, req.referer, (signalType: string, signalData: any) => downloadableSignal({ type: signalType, data: signalData })));
     port?.postMessage({
@@ -171,6 +171,9 @@ export default defineBackground(() => {
         case "rename":
           Downloadables[signal.data.downloadId].loader.fileName =
             signal.data.fileName;
+          break;
+        case "qualitySelect":
+          Downloadables[signal.data.downloadId].loader.qualitySelected = Number(signal.data.qualityIndex);
           break;
         case "sendLogs":
           port?.postMessage({

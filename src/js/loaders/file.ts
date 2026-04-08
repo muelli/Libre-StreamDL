@@ -25,7 +25,8 @@ import { Loader } from "./Loader";
 export class FileLoader extends Loader {
   constructor(source: string, referer: string | undefined, ext?: string) {
     super(source, referer, ext);
-    this.sources.push({
+    this.sources.push([]);
+    this.sources[0].push({
       url: source,
       bytes: [],
       alotted: false
@@ -35,7 +36,7 @@ export class FileLoader extends Loader {
   async fetch(tabId: number) {
     try {
       // Fetch
-      const response = await safeFetch(this.sources[0].url, this.referer, { method: "HEAD" });
+      const response = await safeFetch(this.sources[0][0].url, this.referer, { method: "HEAD" });
 
       // File Size
       if (response.headers.has("Content-Length"))

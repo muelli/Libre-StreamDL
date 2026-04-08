@@ -115,7 +115,8 @@ export class Downloadable {
       downloadId: this.id,
       name: this.loader.fileName,
       size: this.loader.progressMode == 0 ? this.loader.progress.totalBytes : this.loader.progress.segments.length,
-      progressMode: this.loader.progressMode
+      progressMode: this.loader.progressMode,
+      qualities: this.loader.qualities
     });
   }
   onStarted() {
@@ -188,7 +189,9 @@ export class Downloadable {
       progressMode: this.loader.progressMode,
       state: this.state,
       tabId: this.tabId,
-      fetched: this.loader.fetched
+      fetched: this.loader.fetched,
+      qualities: this.loader.qualities,
+      selected: this.loader.qualitySelected
     };
     return serializedObject;
   }

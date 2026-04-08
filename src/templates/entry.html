@@ -9,7 +9,13 @@
     </div>
     <div class="card-header-title name-edit">
       <span id="name">${name}</span>
-      <p class="is-size-7" id="total">${total}</p>
+      <div class="level">
+        <select
+          id="quality"
+          class="is-hidden show-on-idle show-on-completed"
+        ></select>
+        <p class="is-size-7" id="total">${total}</p>
+      </div>
     </div>
     <div
       class="card-header-title field has-addons m-0 name-edit is-hidden level"

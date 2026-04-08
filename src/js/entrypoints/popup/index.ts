@@ -170,6 +170,9 @@ function addEntry(entryVars: any) {
   // Find created entry
   let entry = document.getElementById(`dl-${entryVars.id}`)!;
 
+  // Quality
+  updateQualities(entryVars.id, entryVars.qualities, entryVars.selected);
+
   // Datasets
   entry.dataset.id = entryVars.id;
   entry.dataset.name = entryVars.fileName;
@@ -194,6 +197,7 @@ function addEntry(entryVars: any) {
   entry.querySelector("#name")?.addEventListener("click", toggleNameEdit);
   entry.querySelector("#closeEdit")?.addEventListener("click", toggleNameEdit);
   entry.querySelector("#saveEdit")?.addEventListener("click", saveEditAction);
+  entry.querySelector("#quality")?.addEventListener("change", qualitySelect);
 
   updateState(entryVars.id, entryVars.state);
   updateSize(entryVars.id, totalSegmentsOrBytes, entryVars.progressMode);
@@ -289,6 +293,19 @@ function changeName(id: string, fileName: string) {
     entry.querySelector("#name")!.textContent = fileName;
     entry.querySelector<HTMLInputElement>("#name-input")?.setAttribute("value", fileName);
   }
+}
+
+function qualitySelect(this: HTMLElement, event: Event) {
+  let entry = this.entry();
+  let id = entry.dataset.id;
+
+  port.postMessage({
+    type: "qualitySelect",
+    data: {
+      downloadId: id,
+      qualityIndex: (event.target as HTMLSelectElement).value
+    }
+  });
 }
 
 function updateState(id: string, state: DownloadStates) {
@@ -398,6 +415,12 @@ function updateSize(id: string, size: number, progressMode: number) {
     for (let i = 0; i < size; i++)
       progressBar.innerHTML += `<span id='progress-segment-${i}' data-state=''></span>`;
   }
+}
+
+function updateQualities(id: string, qualities: string[], selected: number) {
+  let entry = findContainer(id);
+  entry!.querySelector("#quality")!.innerHTML = "";
+  qualities?.forEach((quality: string, index: number) => entry!.querySelector("#quality")!.innerHTML += `<option value="${index}" ${index == selected ? "selected" : ""}>${quality}</option>`)
 }
 
 function onDownloadComplete(id: string, filename: string) { }
@@ -518,6 +541,7 @@ let signalListener = (signal: any) => {
     case "entryFetched":
       changeName(signal.data.downloadId, signal.data.name);
       updateSize(signal.data.downloadId, signal.data.size, signal.data.progressMode);
+      updateQualities(signal.data.downloadId, signal.data.qualities, 0);
       break;
     case "stateChanged":
       updateState(signal.data.downloadId, signal.data.state);
