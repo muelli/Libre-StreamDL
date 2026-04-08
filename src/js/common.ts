@@ -64,8 +64,7 @@ export async function safeFetchSize(url: string, referer: string | undefined) {
 
 export enum LogType {
   TRACE,
-  INFO,
-  DEBUG,
+  SUCCESS,
   WARN,
   ERROR
 }

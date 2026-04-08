@@ -52,10 +52,10 @@ let addDownloadable = function (req: iReq) {
         entry: Downloadables[id].serialize()
       }
     });
-    Log(LogType.INFO, req.id, "LISTING", req.fileType !== FileTypes.EmbededStream && req);
+    Log(LogType.SUCCESS, req.id, "LISTING", req.fileType !== FileTypes.EmbededStream && req);
   }
   else {
-    Log(LogType.ERROR, req.id, "SKIP");
+    Log(LogType.TRACE, req.id, "SKIP");
   }
 };
 let removeDownloadable = function (id: number) {
@@ -73,43 +73,43 @@ function detectFiletype(contentType: string | undefined, req: iReq) {
     return null;
 
   if (contentType.includes("mpegurl")) {
-    Log(LogType.TRACE, req.id, "DETECT: mpegurl");
+    Log(LogType.SUCCESS, req.id, "DETECT: mpegurl");
     return FileTypes.Stream
   }
   else if (urlIncludesFile(req.source, "m3u8")) {
-    Log(LogType.TRACE, req.id, "DETECT: m3u8");
+    Log(LogType.SUCCESS, req.id, "DETECT: m3u8");
     return FileTypes.Stream;
   }
   else if (contentType.startsWith("audio/")) {
-    Log(LogType.TRACE, req.id, "DETECT: audio/");
+    Log(LogType.SUCCESS, req.id, "DETECT: audio/");
     return FileTypes.Audio;
   }
-  else if ((contentType.startsWith("video/") || contentType.startsWith("audio/")) && !contentType.includes("mp2t")) {
-    Log(LogType.TRACE, req.id, "DETECT: video/");
+  else if ((contentType.startsWith("video/") || contentType.startsWith("audio/")) && !contentType.includes("mp2t") && !/\.m4s(\?|$)/.test(req.source)) {
+    Log(LogType.SUCCESS, req.id, "DETECT: video/");
     return FileTypes.Video;
   }
   else if (contentType.includes("dash+xml")) {
-    Log(LogType.TRACE, req.id, "DETECT: dash+xml");
+    Log(LogType.SUCCESS, req.id, "DETECT: dash+xml");
     return FileTypes.DASH;
   }
   else if (contentType.includes("vtt")) {
-    Log(LogType.TRACE, req.id, "DETECT: vtt");
+    Log(LogType.SUCCESS, req.id, "DETECT: vtt");
     return FileTypes.VTT;
   }
   else if (contentType.includes("subrip")) {
-    Log(LogType.TRACE, req.id, "DETECT: subrip");
+    Log(LogType.SUCCESS, req.id, "DETECT: subrip");
     return FileTypes.Subs;
   }
   else if (contentType.includes("ttml")) {
-    Log(LogType.TRACE, req.id, "DETECT: ttml");
+    Log(LogType.SUCCESS, req.id, "DETECT: ttml");
     return FileTypes.TTML;
   }
   else if (EncStreamPatterns.some(e => req.source.includes(e))) {
-    Log(LogType.TRACE, req.id, "DETECT: ENC1 in URL");
+    Log(LogType.SUCCESS, req.id, "DETECT: ENC1 in URL");
     return FileTypes.ENC1FROMURL;
   }
   else if (EncStreamPatterns.some(e => (req.referer || "").includes(e))) {
-    Log(LogType.TRACE, req.id, "DETECT: ENC1 in Referer");
+    Log(LogType.SUCCESS, req.id, "DETECT: ENC1 in Referer");
     return FileTypes.ENC1FROMREF;
   }
 
@@ -133,7 +133,7 @@ export default defineBackground(() => {
           tabId: tabs[0].id || -1,
           source: signal.data
         }
-        Log(LogType.INFO, req.id, "LISTING");
+        Log(LogType.SUCCESS, req.id, "LISTING");
         addDownloadable(req);
       });
     }

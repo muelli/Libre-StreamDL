@@ -403,7 +403,7 @@ function updateSize(id: string, size: number, progressMode: number) {
 function onDownloadComplete(id: string, filename: string) { }
 
 function onDownloadFail(id: string) {
-  console.log(
+  console.error(
     "Error encountered while downloading:",
     findContainer(id)?.querySelector("#name")?.textContent);
 }
