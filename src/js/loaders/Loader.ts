@@ -116,8 +116,17 @@ export class Loader {
         worker.worker.onmessage = (e) => {
           switch (e.data.message) {
             case "complete":
-              this.videoTrack.segments[e.data.index].bytes = e.data.data.bytes;
+              // Save video or audio track segment bytes
+              // segments.length = videoTrackSegments.length + audioTrackSegments.length in that order
+              if (e.data.index < this.videoTrack.segments.length)
+                this.videoTrack.segments[e.data.index].bytes = e.data.data.bytes;
+              else
+                this.audioTrack.segments[e.data.index - this.videoTrack.segments.length].bytes = e.data.data.bytes;
+
+              // Free worker
               worker.active = false;
+
+              // Assign next segment
               this.startWorkers();
               break;
             case "progress":
@@ -165,13 +174,32 @@ export class Loader {
     if (this.paused)
       return;
 
-    // Read all urls
+    // Iterate through non alotted segments
     for (const source of this.videoTrack.segments.filter(source => !source.alotted)) {
-      // Download segment
+      // Iterate through non active workers
       for (const worker of this.workers.filter(worker => !worker.active)) {
+        // Assign segment to worker
         worker.worker.postMessage({
           message: "start",
           index: this.videoTrack.segments.indexOf(source),
+          url: source.url,
+          referer: this.referer,
+          range: source.range
+        });
+        source.alotted = true;
+        worker.active = true;
+        this.emit("started");
+        break;
+      }
+    }
+    // Iterate through non alotted segments
+    for (const source of this.audioTrack.segments.filter(source => !source.alotted)) {
+      // Iterate through non active workers
+      for (const worker of this.workers.filter(worker => !worker.active)) {
+        // Assign segment to worker
+        worker.worker.postMessage({
+          message: "start",
+          index: this.videoTrack.segments.length + this.audioTrack.segments.indexOf(source),
           url: source.url,
           referer: this.referer,
           range: source.range
@@ -187,7 +215,7 @@ export class Loader {
     this.updateProgress();
 
     // Save concatenated file
-    if (this.videoTrack.segments.filter(source => source.bytes.length == 0).length == 0)
+    if (this.videoTrack.segments.filter(source => source.bytes.length == 0).length == 0 && this.audioTrack.segments.filter(source => source.bytes.length == 0).length == 0)
       this.save().then(() => {
         // Clear stored bytes
         this.clear();
@@ -265,11 +293,20 @@ export class Loader {
     // Save downloaded file
 
     // Add object url
-    let bytes: Uint8Array<ArrayBufferLike>[][] = [];
-    this.videoTrack.segments.forEach(source => bytes.push(source.bytes));
+    let bytesVideo: Uint8Array<ArrayBufferLike>[][] = [];
+    let bytesAudio: Uint8Array<ArrayBufferLike>[][] = [];
 
-    let objectURL = URL.createObjectURL(new Blob(([] as Uint8Array[]).concat(...bytes)));
-    bytes = [];
+    this.videoTrack.segments.forEach((source) => bytesVideo.push(source.bytes));
+    let videoURL = URL.createObjectURL(new Blob(([] as Uint8Array[]).concat(...bytesVideo)));
+    bytesVideo = [];
+
+    let audioURL = "";
+    if (this.audioTrack.segments.length > 0) {
+      this.audioTrack.segments.forEach((source) => bytesAudio.push(source.bytes));
+      audioURL = URL.createObjectURL(new Blob(([] as Uint8Array[]).concat(...bytesAudio)));
+      bytesAudio = [];
+    }
+
 
     // Set progress
     this.progress.eta = 0;
@@ -278,14 +315,24 @@ export class Loader {
 
     // Start download
     return browser.downloads.download({
-      url: objectURL,
+      url: videoURL,
       filename: this.fileName,
     }).then(() => {
+      if (this.audioTrack.segments.length > 0)
+        browser.downloads.download({
+          url: audioURL,
+          filename: this.fileName.replace("mp4", "mp3"),
+        }).then(() => {
+          URL.revokeObjectURL(audioURL);
+        }).catch(() => {
+          URL.revokeObjectURL(audioURL);
+        });
       // Revoke URL
-      URL.revokeObjectURL(objectURL);
+      URL.revokeObjectURL(videoURL);
     }).catch(() => {
       // Revoke URL
-      URL.revokeObjectURL(objectURL);
+      URL.revokeObjectURL(videoURL);
+      URL.revokeObjectURL(audioURL);
     });
   }
 

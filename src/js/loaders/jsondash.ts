@@ -124,7 +124,7 @@ export class JSONDASH extends Loader {
         init_bytes.push(Uint8Array.from(atob(init_segment), c => c.charCodeAt(0)));
 
         // Initialize track
-        let trackId = this.addAudioTrack(audio.codecs + "@" + audio.avg_bitrate + "kbps");
+        let trackId = this.addAudioTrack(audio.codecs + "@" + Math.round(audio.avg_bitrate / 1000) + "kbps");
 
         // Save init segment
         this.addAudioTrackSegment(trackId, {
