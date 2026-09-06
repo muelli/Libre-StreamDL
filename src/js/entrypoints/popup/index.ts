@@ -167,8 +167,9 @@ function addEntry(entryVars: any) {
   // Find created entry
   let entry = document.getElementById(`dl-${entryVars.id}`)!;
 
-  // Quality
-  updateQualities(entryVars.id, entryVars.qualities, entryVars.selected);
+  // Tracks
+  updateVideoTracks(entryVars.id, entryVars.qualities.video, entryVars.selected.video);
+  updateAudioTracks(entryVars.id, entryVars.qualities.audio, entryVars.selected.audio);
 
   // Datasets
   entry.dataset.id = entryVars.id;
@@ -415,10 +416,15 @@ function updateSize(id: string, size: number, progressMode: number) {
   }
 }
 
-function updateQualities(id: string, qualities: string[], selected: number) {
+function updateVideoTracks(id: string, tracks: string[], selected: number) {
   let entry = findContainer(id);
-  entry!.querySelector("#quality")!.innerHTML = "";
-  qualities?.forEach((quality: string, index: number) => entry!.querySelector("#quality")!.innerHTML += `<option value="${index}" ${index == selected ? "selected" : ""}>${quality}</option>`)
+  entry!.querySelector("#tracksVideo")!.innerHTML = "";
+  tracks?.forEach((quality: string, index: number) => entry!.querySelector("#tracksVideo")!.innerHTML += `<option value="${index}" ${index == selected ? "selected" : ""}>${quality}</option>`)
+}
+function updateAudioTracks(id: string, tracks: string[], selected: number) {
+  let entry = findContainer(id);
+  entry!.querySelector("#tracksAudio")!.innerHTML = "";
+  tracks?.forEach((quality: string, index: number) => entry!.querySelector("#tracksAudio")!.innerHTML += `<option value="${index}" ${index == selected ? "selected" : ""}>${quality}</option>`)
 }
 
 function onDownloadComplete(id: string, filename: string) { }
@@ -539,7 +545,7 @@ let signalListener = (signal: any) => {
     case "entryFetched":
       changeName(signal.data.downloadId, signal.data.name);
       updateSize(signal.data.downloadId, signal.data.size, signal.data.progressMode);
-      updateQualities(signal.data.downloadId, signal.data.qualities, 0);
+      updateVideoTracks(signal.data.downloadId, signal.data.qualities, 0);
       break;
     case "stateChanged":
       updateState(signal.data.downloadId, signal.data.state);

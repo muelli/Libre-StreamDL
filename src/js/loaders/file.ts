@@ -27,19 +27,20 @@ export class FileLoader extends Loader {
     super(source, referer, ext);
 
     // Add one track one segment for single file
-    this.addTrackSegment(this.addTrack("File"),
+    this.addVideoTrackSegment(this.addVideoTrack("File"),
       {
         url: source,
         bytes: [],
         alotted: false
       }
     );
+    this.addAudioTrack("Auto");
   }
 
   async fetch(tabId: number) {
     try {
       // Fetch
-      const response = await safeFetch(this.track.segments[0].url, this.referer, { method: "HEAD" });
+      const response = await safeFetch(this.videoTrack.segments[0].url, this.referer, { method: "HEAD" });
 
       // File Size
       if (response.headers.has("Content-Length"))

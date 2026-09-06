@@ -86,7 +86,6 @@ export class JSONDASH extends Loader {
 
       // Add all qualities
       let base_url = json.base_url;
-      this.tracks = new Array(json.video.length);
 
       json.video.forEach((video, index) => {
         // Get video init segment
@@ -95,10 +94,10 @@ export class JSONDASH extends Loader {
         init_bytes.push(Uint8Array.from(atob(init_segment), c => c.charCodeAt(0)));
 
         // Initialize track
-        let trackId = this.addTrack(video.width + "x" + video.height);
+        let trackId = this.addVideoTrack(video.width + "x" + video.height);
 
         // Save init segment
-        this.addTrackSegment(trackId, {
+        this.addVideoTrackSegment(trackId, {
           url: "#",
           bytes: init_bytes,
           alotted: true,
@@ -111,7 +110,37 @@ export class JSONDASH extends Loader {
           let url = new URL(base_url + video_base_url + segment.url, this.playlistUrl).href;
 
           // Set track segments info
-          this.addTrackSegment(trackId, {
+          this.addVideoTrackSegment(trackId, {
+            url: url,
+            bytes: [],
+            alotted: false
+          });
+        });
+      });
+      json.audio.forEach((audio, index) => {
+        // Get video init segment
+        let init_segment = audio.init_segment;
+        let init_bytes: Uint8Array<ArrayBufferLike>[] = []
+        init_bytes.push(Uint8Array.from(atob(init_segment), c => c.charCodeAt(0)));
+
+        // Initialize track
+        let trackId = this.addAudioTrack(audio.codecs + "@" + audio.avg_bitrate + "kbps");
+
+        // Save init segment
+        this.addAudioTrackSegment(trackId, {
+          url: "#",
+          bytes: init_bytes,
+          alotted: true,
+          persistent: true
+        });
+
+        // Iterate through video segments
+        let audio_base_url = audio.base_url;
+        audio.segments.forEach(segment => {
+          let url = new URL(base_url + audio_base_url + segment.url, this.playlistUrl).href;
+
+          // Set track segments info
+          this.addAudioTrackSegment(trackId, {
             url: url,
             bytes: [],
             alotted: false
@@ -120,7 +149,7 @@ export class JSONDASH extends Loader {
       });
 
       // Set track segments status for selected track
-      this.progress.segmentsStatus = new Array(this.tracks[this.trackSelected].segments.length);
+      this.progress.segmentsStatus = new Array(this.muxTracks.videoTracks[this.videoTrackSelected].segments.length + this.muxTracks.audioTracks[this.audioTrackSelected].segments.length);
 
       // Signal size change
       this.emit("size", { size: this.progress.segmentsStatus.length, progressMode: this.progressMode });

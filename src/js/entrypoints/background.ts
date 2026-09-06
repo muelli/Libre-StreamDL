@@ -39,13 +39,13 @@ const EncStreamPatterns = [
   "abysscdn.com/?v="
 ];
 const jsonDashUrlFilters: RegExp[] = [
-  /\/v2\/playlist\/[^/]+\/[^/]+\/playlist\.json/
+  /^https?:\/\/(?:[^\/]+\.)?vimeocdn\.com\/.*\/v2\/playlist\/(?:[^\/]+\/)*playlist\.json(?:\?.*)?$/
 ]
 
 // Global Functions
 let addDownloadable = function (req: iReq) {
   // Skip is downloadable already exists or already part of a playlist
-  if (!Downloadables.some(e => (e.source == req.source || e.loader.tracks.some(qualitySources => qualitySources.segments.some(s => s.url == req.source))))) {
+  if (!Downloadables.some(e => (e.source == req.source || e.loader.muxTracks.videoTracks.some(qualitySources => qualitySources.segments.some(s => s.url == req.source)) || e.loader.muxTracks.audioTracks.some(qualitySources => qualitySources.segments.some(s => s.url == req.source))))) {
     let id = Downloadables.length;
     Downloadables.push(new Downloadable(id, req.source, req.tabId, req.fileType!, req.referer, (signalType: string, signalData: any) => downloadableSignal({ type: signalType, data: signalData })));
     port?.postMessage({
@@ -183,7 +183,7 @@ export default defineBackground(() => {
             signal.data.fileName;
           break;
         case "qualitySelect":
-          Downloadables[signal.data.downloadId].loader.trackSelected = Number(signal.data.qualityIndex);
+          Downloadables[signal.data.downloadId].loader.videoTrackSelected = Number(signal.data.qualityIndex);
           break;
         case "sendLogs":
           port?.postMessage({

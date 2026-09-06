@@ -46,7 +46,7 @@ export class M3U8ELoader extends Loader {
     this.manifest.playlists?.forEach(p => safeFetchSize(p.uri, this.referer));
 
     // Initialize track
-    this.trackSelected = this.addTrack("Stream");
+    this.videoTrackSelected = this.addVideoTrack("Stream");
 
     // Iterate through track segments
     let previousOffset = 0;
@@ -65,7 +65,7 @@ export class M3U8ELoader extends Loader {
       }
 
       // Save segment info
-      this.addTrackSegment(this.trackSelected, {
+      this.addVideoTrackSegment(this.videoTrackSelected, {
         url: s.uri,
         range: range,
         bytes: [],
@@ -73,10 +73,12 @@ export class M3U8ELoader extends Loader {
       });
     });
 
+    this.addAudioTrack("Auto");
+
     this.progressMode = 1;
 
     // Set segment statuses
-    this.progress.segmentsStatus = new Array(this.tracks.length);
+    this.progress.segmentsStatus = new Array(this.muxTracks.videoTracks.length);
 
     // Signal size change
     this.emit("size", { size: this.progress.segmentsStatus.length, progressMode: this.progressMode });

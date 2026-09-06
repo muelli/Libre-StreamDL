@@ -120,7 +120,7 @@ export class Downloadable {
       name: this.loader.fileName,
       size: this.loader.progressMode == 0 ? this.loader.progress.totalBytes : this.loader.progress.segmentsStatus.length,
       progressMode: this.loader.progressMode,
-      qualities: this.loader.getStreamNames()
+      qualities: this.loader.getVideoStreamNames()
     });
   }
   onStarted() {
@@ -194,8 +194,8 @@ export class Downloadable {
       state: this.state,
       tabId: this.tabId,
       fetched: this.loader.fetched,
-      qualities: this.loader.getStreamNames(),
-      selected: this.loader.trackSelected
+      qualities: { video: this.loader.getVideoStreamNames(), audio: this.loader.getAudioStreamNames() },
+      selected: { video: this.loader.videoTrackSelected, audio: this.loader.audioTrackSelected }
     };
     return serializedObject;
   }

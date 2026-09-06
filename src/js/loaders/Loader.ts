@@ -39,6 +39,11 @@ interface Track {
   segments: Segment[]
 }
 
+interface MUX {
+  videoTracks: Track[],
+  audioTracks: Track[]
+}
+
 const PROGRESS_UPDATE_INTERVAL = 500;
 
 export enum ProgressMode {
@@ -51,8 +56,9 @@ export class Loader {
   progressMode: ProgressMode;
   progressTimer: any;
   progress: { percent: number; totalBytes: number; doneBytes: number; doneSegments: number; speed: number; eta: number; timeElapsed: number; avgSpeed: number; startTime: number; segmentsStatus: string[] };
-  tracks: Track[];
-  trackSelected: number;
+  muxTracks: MUX;
+  videoTrackSelected: number;
+  audioTrackSelected: number;
   referer: string;
   fileName: string;
   paused: boolean;
@@ -60,7 +66,8 @@ export class Loader {
   ext?: string;
   workers: { worker: Worker, active: boolean }[];
 
-  get track(): Track { return this.tracks[this.trackSelected] }
+  get videoTrack(): Track { return this.muxTracks.videoTracks[this.videoTrackSelected] }
+  get audioTrack(): Track { return this.muxTracks.audioTracks[this.audioTrackSelected] }
 
   constructor(source: string, referer: string | undefined, ext?: string) {
     this.emitter = new EventEmitter();
@@ -81,8 +88,12 @@ export class Loader {
       segmentsStatus: []
     };
 
-    this.tracks = [];
-    this.trackSelected = 0;
+    this.muxTracks = {
+      videoTracks: [],
+      audioTracks: []
+    };
+    this.videoTrackSelected = 0;
+    this.audioTrackSelected = 0;
     this.referer = referer || "";
     this.fileName = "stream.mp4";
     this.paused = false;
@@ -105,7 +116,7 @@ export class Loader {
         worker.worker.onmessage = (e) => {
           switch (e.data.message) {
             case "complete":
-              this.track.segments[e.data.index].bytes = e.data.data.bytes;
+              this.videoTrack.segments[e.data.index].bytes = e.data.data.bytes;
               worker.active = false;
               this.startWorkers();
               break;
@@ -155,12 +166,12 @@ export class Loader {
       return;
 
     // Read all urls
-    for (const source of this.track.segments.filter(source => !source.alotted)) {
+    for (const source of this.videoTrack.segments.filter(source => !source.alotted)) {
       // Download segment
       for (const worker of this.workers.filter(worker => !worker.active)) {
         worker.worker.postMessage({
           message: "start",
-          index: this.track.segments.indexOf(source),
+          index: this.videoTrack.segments.indexOf(source),
           url: source.url,
           referer: this.referer,
           range: source.range
@@ -176,7 +187,7 @@ export class Loader {
     this.updateProgress();
 
     // Save concatenated file
-    if (this.track.segments.filter(source => source.bytes.length == 0).length == 0)
+    if (this.videoTrack.segments.filter(source => source.bytes.length == 0).length == 0)
       this.save().then(() => {
         // Clear stored bytes
         this.clear();
@@ -226,13 +237,22 @@ export class Loader {
 
   clear() {
     // Clear sources bytes and worker bytes
-    for (let i = 0; i < this.tracks.length; i++)
-      this.tracks[i].segments.forEach(source => {
+    for (let i = 0; i < this.muxTracks.videoTracks.length; i++) {
+      this.muxTracks.videoTracks[i].segments.forEach(source => {
         if (!source.persistent) {
           source.bytes = [];
           source.alotted = false;
         }
-      })
+      });
+    }
+    for (let i = 0; i < this.muxTracks.audioTracks.length; i++) {
+      this.muxTracks.audioTracks[i].segments.forEach(source => {
+        if (!source.persistent) {
+          source.bytes = [];
+          source.alotted = false;
+        }
+      });
+    }
     this.workers.forEach(worker => {
       worker.worker.postMessage({
         message: "clear"
@@ -246,7 +266,7 @@ export class Loader {
 
     // Add object url
     let bytes: Uint8Array<ArrayBufferLike>[][] = [];
-    this.track.segments.forEach(source => bytes.push(source.bytes));
+    this.videoTrack.segments.forEach(source => bytes.push(source.bytes));
 
     let objectURL = URL.createObjectURL(new Blob(([] as Uint8Array[]).concat(...bytes)));
     bytes = [];
@@ -274,7 +294,7 @@ export class Loader {
       return;
 
     this.progress.doneSegments = 0;
-    this.track.segments.forEach((source, i) => {
+    this.videoTrack.segments.forEach((source, i) => {
       if (source.bytes.length > 0) {
         this.progress.segmentsStatus[i] = "complete";
         this.progress.doneSegments++;
@@ -284,6 +304,19 @@ export class Loader {
       }
       else {
         this.progress.segmentsStatus[i] = "";
+      }
+    });
+    this.audioTrack.segments.forEach((source, i) => {
+      let j = this.videoTrack.segments.length + i;
+      if (source.bytes.length > 0) {
+        this.progress.segmentsStatus[j] = "complete";
+        this.progress.doneSegments++;
+      }
+      else if (source.alotted) {
+        this.progress.segmentsStatus[j] = "processing";
+      }
+      else {
+        this.progress.segmentsStatus[j] = "";
       }
     });
 
@@ -309,25 +342,44 @@ export class Loader {
     this.emit("progress", this.progress);
   }
 
-  addTrack(name: string) {
-    this.tracks.push({
+  addVideoTrack(name: string) {
+    this.muxTracks.videoTracks.push({
       name: name,
       segments: []
     });
 
-    return this.tracks.length - 1;
+    return this.muxTracks.videoTracks.length - 1;
+  }
+  addAudioTrack(name: string) {
+    this.muxTracks.audioTracks.push({
+      name: name,
+      segments: []
+    });
+
+    return this.muxTracks.audioTracks.length - 1;
   }
 
-  addTrackSegment(trackId: number, segment: Segment) {
-    if (trackId >= this.tracks.length) {
+  addVideoTrackSegment(trackId: number, segment: Segment) {
+    if (trackId >= this.muxTracks.videoTracks.length) {
       Log(LogType.ERROR, trackId.toString(), "Tried to access uninitialized stream.");
       return;
     }
 
-    this.tracks[trackId].segments.push(segment);
+    this.muxTracks.videoTracks[trackId].segments.push(segment);
+  }
+  addAudioTrackSegment(trackId: number, segment: Segment) {
+    if (trackId >= this.muxTracks.audioTracks.length) {
+      Log(LogType.ERROR, trackId.toString(), "Tried to access uninitialized stream.");
+      return;
+    }
+
+    this.muxTracks.audioTracks[trackId].segments.push(segment);
   }
 
-  getStreamNames() {
-    return this.tracks.map(s => s.name);
+  getVideoStreamNames() {
+    return this.muxTracks.videoTracks.map(s => s.name);
+  }
+  getAudioStreamNames() {
+    return this.muxTracks.audioTracks.map(s => s.name);
   }
 }
