@@ -30,7 +30,9 @@ export class M3U8ELoader extends Loader {
   constructor(source: string, referer: string | undefined) {
     super(source, referer);
 
-    // Cleanup m3u8
+    // Directly process manifest in constructor
+
+    // Cleanup m3u8 string
     if (source.includes("\\n") || source.includes("\\u"))
       source = JSON.parse(`"${source.replace(/"/g, '\\"')}"`);
 
@@ -43,10 +45,13 @@ export class M3U8ELoader extends Loader {
     // Trigger requests for all playlist urls
     this.manifest.playlists?.forEach(p => safeFetchSize(p.uri, this.referer));
 
-    // Set segment urls
+    // Initialize track
+    this.trackSelected = this.addTrack("Stream");
+
+    // Iterate through track segments
     let previousOffset = 0;
     this.manifest.segments.forEach(s => {
-      // Set segment ranges
+      // Calculate segment range
       let range = undefined;
       if (s.byterange) {
         let length = s.byterange!.length;
@@ -59,10 +64,8 @@ export class M3U8ELoader extends Loader {
         }
       }
 
-      // Set segment urls
-      if (!this.sources[0])
-        this.sources.push([]);
-      this.sources[0].push({
+      // Save segment info
+      this.addTrackSegment(this.trackSelected, {
         url: s.uri,
         range: range,
         bytes: [],
@@ -71,7 +74,11 @@ export class M3U8ELoader extends Loader {
     });
 
     this.progressMode = 1;
-    this.progress.segments = new Array(this.sources.length);
-    this.emit("size", { size: this.progress.segments.length, progressMode: this.progressMode });
+
+    // Set segment statuses
+    this.progress.segmentsStatus = new Array(this.tracks.length);
+
+    // Signal size change
+    this.emit("size", { size: this.progress.segmentsStatus.length, progressMode: this.progressMode });
   }
 }

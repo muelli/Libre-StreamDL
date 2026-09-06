@@ -21,6 +21,23 @@
 
 import { EventEmitter } from "eventemitter3";
 import WorkerModule from "./SegmentWorker?worker";
+import { Log, LogType } from "../common";
+
+interface Segment {
+  url: string,
+  range?: {
+    start: number,
+    end: number
+  },
+  bytes: Uint8Array<ArrayBufferLike>[],
+  alotted: boolean,
+  persistent?: boolean
+};
+
+interface Track {
+  name: string,
+  segments: Segment[]
+}
 
 const PROGRESS_UPDATE_INTERVAL = 500;
 
@@ -33,25 +50,17 @@ export class Loader {
   emitter: EventEmitter<string | symbol, any>;
   progressMode: ProgressMode;
   progressTimer: any;
-  progress: { percent: number; totalBytes: number; doneBytes: number; doneSegments: number; speed: number; eta: number; timeElapsed: number; avgSpeed: number; startTime: number; segments: string[] };
-  sources: {
-    url: string,
-    range?: {
-      start: number,
-      end: number
-    },
-    bytes: Uint8Array<ArrayBufferLike>[],
-    alotted: boolean,
-    persistent?: boolean
-  }[][];
-  qualitySelected: number;
-  qualities: string[];
+  progress: { percent: number; totalBytes: number; doneBytes: number; doneSegments: number; speed: number; eta: number; timeElapsed: number; avgSpeed: number; startTime: number; segmentsStatus: string[] };
+  tracks: Track[];
+  trackSelected: number;
   referer: string;
   fileName: string;
   paused: boolean;
   fetched: boolean;
   ext?: string;
   workers: { worker: Worker, active: boolean }[];
+
+  get track(): Track { return this.tracks[this.trackSelected] }
 
   constructor(source: string, referer: string | undefined, ext?: string) {
     this.emitter = new EventEmitter();
@@ -69,14 +78,11 @@ export class Loader {
       timeElapsed: 0,
       avgSpeed: 0,
       startTime: 0,
-      segments: []
+      segmentsStatus: []
     };
 
-    this.sources = [];
-    this.qualitySelected = 0;
-    this.qualities = [
-      "Default"
-    ];
+    this.tracks = [];
+    this.trackSelected = 0;
     this.referer = referer || "";
     this.fileName = "stream.mp4";
     this.paused = false;
@@ -99,7 +105,7 @@ export class Loader {
         worker.worker.onmessage = (e) => {
           switch (e.data.message) {
             case "complete":
-              this.sources[this.qualitySelected][e.data.index].bytes = e.data.data.bytes;
+              this.track.segments[e.data.index].bytes = e.data.data.bytes;
               worker.active = false;
               this.startWorkers();
               break;
@@ -149,12 +155,12 @@ export class Loader {
       return;
 
     // Read all urls
-    for (const source of this.sources[this.qualitySelected].filter(source => !source.alotted)) {
+    for (const source of this.track.segments.filter(source => !source.alotted)) {
       // Download segment
       for (const worker of this.workers.filter(worker => !worker.active)) {
         worker.worker.postMessage({
           message: "start",
-          index: this.sources[this.qualitySelected].indexOf(source),
+          index: this.track.segments.indexOf(source),
           url: source.url,
           referer: this.referer,
           range: source.range
@@ -170,7 +176,7 @@ export class Loader {
     this.updateProgress();
 
     // Save concatenated file
-    if (this.sources[this.qualitySelected].filter(source => source.bytes.length == 0).length == 0)
+    if (this.track.segments.filter(source => source.bytes.length == 0).length == 0)
       this.save().then(() => {
         // Clear stored bytes
         this.clear();
@@ -220,8 +226,8 @@ export class Loader {
 
   clear() {
     // Clear sources bytes and worker bytes
-    for (let i = 0; i < this.sources.length; i++)
-      this.sources[i].forEach(source => {
+    for (let i = 0; i < this.tracks.length; i++)
+      this.tracks[i].segments.forEach(source => {
         if (!source.persistent) {
           source.bytes = [];
           source.alotted = false;
@@ -240,7 +246,7 @@ export class Loader {
 
     // Add object url
     let bytes: Uint8Array<ArrayBufferLike>[][] = [];
-    this.sources[this.qualitySelected].forEach(source => bytes.push(source.bytes));
+    this.track.segments.forEach(source => bytes.push(source.bytes));
 
     let objectURL = URL.createObjectURL(new Blob(([] as Uint8Array[]).concat(...bytes)));
     bytes = [];
@@ -268,16 +274,16 @@ export class Loader {
       return;
 
     this.progress.doneSegments = 0;
-    this.sources[this.qualitySelected].forEach((source, i) => {
+    this.track.segments.forEach((source, i) => {
       if (source.bytes.length > 0) {
-        this.progress.segments[i] = "complete";
+        this.progress.segmentsStatus[i] = "complete";
         this.progress.doneSegments++;
       }
       else if (source.alotted) {
-        this.progress.segments[i] = "processing";
+        this.progress.segmentsStatus[i] = "processing";
       }
       else {
-        this.progress.segments[i] = "";
+        this.progress.segmentsStatus[i] = "";
       }
     });
 
@@ -293,7 +299,7 @@ export class Loader {
     this.progress.avgSpeed = this.progress.doneBytes / this.progress.timeElapsed;
 
     // Calc percent
-    this.progress.percent = this.progressMode == 0 ? this.progress.doneBytes / this.progress.totalBytes : this.progress.doneSegments / this.progress.segments.length;
+    this.progress.percent = this.progressMode == 0 ? this.progress.doneBytes / this.progress.totalBytes : this.progress.doneSegments / this.progress.segmentsStatus.length;
     this.progress.eta = (1 - this.progress.percent) * (this.progress.timeElapsed / this.progress.percent);
 
     if (this.progress.percent >= 1) {
@@ -301,5 +307,27 @@ export class Loader {
     }
 
     this.emit("progress", this.progress);
+  }
+
+  addTrack(name: string) {
+    this.tracks.push({
+      name: name,
+      segments: []
+    });
+
+    return this.tracks.length - 1;
+  }
+
+  addTrackSegment(trackId: number, segment: Segment) {
+    if (trackId >= this.tracks.length) {
+      Log(LogType.ERROR, trackId.toString(), "Tried to access uninitialized stream.");
+      return;
+    }
+
+    this.tracks[trackId].segments.push(segment);
+  }
+
+  getStreamNames() {
+    return this.tracks.map(s => s.name);
   }
 }

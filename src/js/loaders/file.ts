@@ -25,18 +25,21 @@ import { Loader } from "./Loader";
 export class FileLoader extends Loader {
   constructor(source: string, referer: string | undefined, ext?: string) {
     super(source, referer, ext);
-    this.sources.push([]);
-    this.sources[0].push({
-      url: source,
-      bytes: [],
-      alotted: false
-    });
+
+    // Add one track one segment for single file
+    this.addTrackSegment(this.addTrack("File"),
+      {
+        url: source,
+        bytes: [],
+        alotted: false
+      }
+    );
   }
 
   async fetch(tabId: number) {
     try {
       // Fetch
-      const response = await safeFetch(this.sources[0][0].url, this.referer, { method: "HEAD" });
+      const response = await safeFetch(this.track.segments[0].url, this.referer, { method: "HEAD" });
 
       // File Size
       if (response.headers.has("Content-Length"))
@@ -52,7 +55,7 @@ export class FileLoader extends Loader {
       else
         this.fileName = "video." + (this.ext ?? "mp4");
 
-      // Signal
+      // Signal fetched
       await super.fetch(tabId);
     } catch (error: any) {
       console.error("Error fetching size:", error.message);

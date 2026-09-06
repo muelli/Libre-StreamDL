@@ -86,26 +86,32 @@ export class JSONDASH extends Loader {
 
       // Add all qualities
       let base_url = json.base_url;
-      this.sources = new Array(json.video.length);
-      json.video.forEach((video, index) => {
-        this.qualities[index] = video.width + "x" + video.height;
+      this.tracks = new Array(json.video.length);
 
+      json.video.forEach((video, index) => {
+        // Get video init segment
         let init_segment = video.init_segment;
         let init_bytes: Uint8Array<ArrayBufferLike>[] = []
         init_bytes.push(Uint8Array.from(atob(init_segment), c => c.charCodeAt(0)));
-        this.sources[index] = [];
-        this.sources[index].push({
+
+        // Initialize track
+        let trackId = this.addTrack(video.width + "x" + video.height);
+
+        // Save init segment
+        this.addTrackSegment(trackId, {
           url: "#",
           bytes: init_bytes,
           alotted: true,
           persistent: true
         });
 
+        // Iterate through video segments
         let video_base_url = video.base_url;
         video.segments.forEach(segment => {
           let url = new URL(base_url + video_base_url + segment.url, this.playlistUrl).href;
-          // Set segment urls
-          this.sources[index].push({
+
+          // Set track segments info
+          this.addTrackSegment(trackId, {
             url: url,
             bytes: [],
             alotted: false
@@ -113,8 +119,11 @@ export class JSONDASH extends Loader {
         });
       });
 
-      this.progress.segments = new Array(this.sources[this.qualitySelected].length);
-      this.emit("size", { size: this.progress.segments.length, progressMode: this.progressMode });
+      // Set track segments status for selected track
+      this.progress.segmentsStatus = new Array(this.tracks[this.trackSelected].segments.length);
+
+      // Signal size change
+      this.emit("size", { size: this.progress.segmentsStatus.length, progressMode: this.progressMode });
 
       // Approximate file name from url
       this.fileName = (
@@ -122,7 +131,7 @@ export class JSONDASH extends Loader {
         "dash.json"
       ).replace(".json", ".mp4");
 
-      // Signal
+      // Signal fetched
       await super.fetch(tabId);
     } catch (error: any) {
       console.error("Error fetching playlist:", error.message);

@@ -142,7 +142,7 @@ function addEntry(entryVars: any) {
   Log(LogType.TRACE, entryVars.id, "POPUP: Add entry row", entryVars);
 
   // Set to file size or segments number
-  let totalSegmentsOrBytes = entryVars.progressMode == 0 ? entryVars.progress.totalBytes : entryVars.progress.segments.length;
+  let totalSegmentsOrBytes = entryVars.progressMode == 0 ? entryVars.progress.totalBytes : entryVars.progress.segmentsStatus.length;
 
   // Create entry html
   let vars: any = {
@@ -384,8 +384,9 @@ function updateProgress(id: string, progress: any) {
     // Progress Type: Segments
     else {
       let progressBar = entry.querySelector("#progress-segments");
-      for (let i = 0; i < progress.segments.length; i++)
-        progressBar?.querySelector(`#progress-segment-${i}`)?.setAttribute("data-state", progress?.segments[i] ?? "");
+
+      for (let i = 0; i < progress.segmentsStatus.length; i++)
+        progressBar?.querySelector(`#progress-segment-${i}`)?.setAttribute("data-state", progress?.segmentsStatus[i] ?? "");
     }
 
     // Progress Value

@@ -38,10 +38,11 @@ export class M3U8Loader extends Loader {
 
   async fetch(tabId: number) {
     try {
-      // Fetch manifest
+      // Fetch manifest from url
       let res = await safeFetch(this.playlistUrl, this.referer);
       let manifest = await res.text();
 
+      // Parse manifest
       const parser = new Parser();
       parser.push(manifest);
       parser.end();
@@ -50,10 +51,13 @@ export class M3U8Loader extends Loader {
       // Trigger requests for all playlist urls
       this.manifest.playlists?.forEach(p => safeFetchSize(p.uri, this.referer));
 
-      // Approximate size from first segment size
+      // Initialize track
+      this.trackSelected = this.addTrack("Stream");
+
+      // Iterate through track segments
       let previousOffset = 0;
       this.manifest.segments.forEach(s => {
-        // Set segment ranges
+        // Calculate segment range
         let range = undefined;
         if (s.byterange) {
           let length = s.byterange!.length;
@@ -66,10 +70,8 @@ export class M3U8Loader extends Loader {
           }
         }
 
-        // Set segment urls
-        if (!this.sources[0])
-          this.sources.push([]);
-        this.sources[0].push({
+        // Save segment info
+        this.addTrackSegment(this.trackSelected, {
           url: new URL(s.uri, this.playlistUrl).href,
           range: range,
           bytes: [],
@@ -77,8 +79,11 @@ export class M3U8Loader extends Loader {
         });
       });
 
-      this.progress.segments = new Array(this.sources.length);
-      this.emit("size", { size: this.progress.segments.length, progressMode: this.progressMode });
+      // Set segment statuses
+      this.progress.segmentsStatus = new Array(this.track.segments.length);
+
+      // Signal size change
+      this.emit("size", { size: this.progress.segmentsStatus.length, progressMode: this.progressMode });
 
       // Approximate file name from url
       this.fileName = (
@@ -86,7 +91,7 @@ export class M3U8Loader extends Loader {
         "stream.m3u8"
       ).replace(".m3u8", ".mp4");
 
-      // Signal
+      // Signal fetched
       await super.fetch(tabId);
     } catch (error: any) {
       console.error("Error fetching playlist:", error.message);

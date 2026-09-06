@@ -118,9 +118,9 @@ export class Downloadable {
     this._signalSender("entryFetched", {
       downloadId: this.id,
       name: this.loader.fileName,
-      size: this.loader.progressMode == 0 ? this.loader.progress.totalBytes : this.loader.progress.segments.length,
+      size: this.loader.progressMode == 0 ? this.loader.progress.totalBytes : this.loader.progress.segmentsStatus.length,
       progressMode: this.loader.progressMode,
-      qualities: this.loader.qualities
+      qualities: this.loader.getStreamNames()
     });
   }
   onStarted() {
@@ -194,8 +194,8 @@ export class Downloadable {
       state: this.state,
       tabId: this.tabId,
       fetched: this.loader.fetched,
-      qualities: this.loader.qualities,
-      selected: this.loader.qualitySelected
+      qualities: this.loader.getStreamNames(),
+      selected: this.loader.trackSelected
     };
     return serializedObject;
   }
