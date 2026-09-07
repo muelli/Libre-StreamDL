@@ -349,6 +349,7 @@ function updateState(id: string, state: DownloadStates) {
       break;
     case DownloadStates.STOPPED:
       entry.setFilter(Filter.COMPLETED);
+      console.log(entry);
       entry.querySelectorAll(".show-on-stopped").forEach(e => e.classList.remove("is-hidden"));
       break;
   }

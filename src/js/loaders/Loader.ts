@@ -22,6 +22,7 @@
 import { EventEmitter } from "eventemitter3";
 import WorkerModule from "./SegmentWorker?worker";
 import { Log, LogType } from "../common";
+import { ALL_FORMATS, BlobSource, BufferTarget, Conversion, Input, Mp4OutputFormat, Output } from "mediabunny";
 
 interface Segment {
   url: string,
@@ -289,23 +290,71 @@ export class Loader {
     });
   }
 
+  trackToBlob(track: Track): Blob {
+    // Bytes array
+    let bytes: Uint8Array<ArrayBufferLike>[][] = [];
+
+    // Copy segments to bytes array
+    track.segments.forEach((source) => {
+      // Copy segment
+      bytes.push(source.bytes);
+
+      // Clear segment
+      source.bytes = [];
+      source.alotted = false;
+    });
+
+    // Concat bytes array and create blob
+    let blob = new Blob(([] as Uint8Array[]).concat(...bytes) as BlobPart[]);
+
+    // Clear bytes array
+    bytes = [];
+
+    // Send blob
+    return blob;
+  }
+
+  async MUX(videoBlob: Blob, audioBlob: Blob) {
+    // MUX
+    const videoInput = new Input({
+      formats: ALL_FORMATS,
+      source: new BlobSource(videoBlob)
+    });
+    const audioInput = new Input({
+      formats: ALL_FORMATS,
+      source: new BlobSource(audioBlob)
+    });
+
+    const output = new Output({
+      format: new Mp4OutputFormat(),
+      target: new BufferTarget
+    });
+
+    const videoConversion = await Conversion.init({
+      input: videoInput, output: output, composable: true, audio: { discard: true }
+    });
+    const audioConversion = await Conversion.init({
+      input: audioInput, output: output, composable: true, video: { discard: true }
+    });
+
+    await output.start();
+    await Promise.all([videoConversion.execute(), audioConversion.execute()]);
+    await output.finalize();
+
+    return new Blob([output.target.buffer as ArrayBuffer], { type: "video/mp4" });
+  }
+
   async save() {
     // Save downloaded file
+    let blobURL = ""
 
-    // Add object url
-    let bytesVideo: Uint8Array<ArrayBufferLike>[][] = [];
-    let bytesAudio: Uint8Array<ArrayBufferLike>[][] = [];
+    // MUX audio if audio track
+    if (this.audioTrack.segments.length > 0)
+      blobURL = URL.createObjectURL(await this.MUX(this.trackToBlob(this.videoTrack), this.trackToBlob(this.audioTrack)));
 
-    this.videoTrack.segments.forEach((source) => bytesVideo.push(source.bytes));
-    let videoURL = URL.createObjectURL(new Blob(([] as Uint8Array[]).concat(...bytesVideo)));
-    bytesVideo = [];
-
-    let audioURL = "";
-    if (this.audioTrack.segments.length > 0) {
-      this.audioTrack.segments.forEach((source) => bytesAudio.push(source.bytes));
-      audioURL = URL.createObjectURL(new Blob(([] as Uint8Array[]).concat(...bytesAudio)));
-      bytesAudio = [];
-    }
+    // Direct video track if no separate audio track
+    else
+      blobURL = URL.createObjectURL(this.trackToBlob(this.videoTrack));
 
 
     // Set progress
@@ -313,27 +362,23 @@ export class Loader {
     this.progress.totalBytes = this.progress.doneBytes;
     this.progressMode = 0;
 
+
+    // Browser downloading
     // Start download
-    return browser.downloads.download({
-      url: videoURL,
+    let downloadId = await browser.downloads.download({
+      url: blobURL,
       filename: this.fileName,
-    }).then(() => {
-      if (this.audioTrack.segments.length > 0)
-        browser.downloads.download({
-          url: audioURL,
-          filename: this.fileName.replace("mp4", "mp3"),
-        }).then(() => {
-          URL.revokeObjectURL(audioURL);
-        }).catch(() => {
-          URL.revokeObjectURL(audioURL);
-        });
-      // Revoke URL
-      URL.revokeObjectURL(videoURL);
-    }).catch(() => {
-      // Revoke URL
-      URL.revokeObjectURL(videoURL);
-      URL.revokeObjectURL(audioURL);
     });
+
+    // Download complete function
+    function onDownloadsChanged(downloadDelta: Browser.downloads.DownloadDelta) {
+      if (downloadDelta.id == downloadId && downloadDelta.state?.current == "complete") {
+        // Revoke URL
+        URL.revokeObjectURL(blobURL);
+        browser.downloads.onChanged.removeListener(onDownloadsChanged);
+      }
+    };
+    browser.downloads.onChanged.addListener(onDownloadsChanged);
   }
 
   updateProgress(deltaBytes: number = 0, segmentDone: number = 0) {
