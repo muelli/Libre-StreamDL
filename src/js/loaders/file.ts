@@ -47,7 +47,7 @@ export class FileLoader extends Loader {
         this.progress.totalBytes = Number(response.headers.get("Content-Length"));
       else
         this.progress.totalBytes = -1;
-      this.emit("size", { size: this.progress.totalBytes, progressMode: this.progressMode })
+      this.updateSize();
 
       // File Name
       const contentDisposition = response.headers.get("Content-Disposition")?.match(/[A-Za-z0-9._+-]+\.[A-Za-z0-9]{2,5}/g)?.pop() || null;

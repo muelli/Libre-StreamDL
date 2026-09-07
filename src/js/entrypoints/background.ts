@@ -183,7 +183,9 @@ export default defineBackground(() => {
             signal.data.fileName;
           break;
         case "qualitySelect":
-          Downloadables[signal.data.downloadId].loader.videoTrackSelected = Number(signal.data.qualityIndex);
+          Downloadables[signal.data.downloadId].loader.videoTrackSelected = Number(signal.data.videoTrack);
+          Downloadables[signal.data.downloadId].loader.audioTrackSelected = Number(signal.data.audioTrack);
+          Downloadables[signal.data.downloadId].loader.updateSize();
           break;
         case "sendLogs":
           port?.postMessage({

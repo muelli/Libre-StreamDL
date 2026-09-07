@@ -148,11 +148,7 @@ export class JSONDASH extends Loader {
         });
       });
 
-      // Set track segments status for selected track
-      this.progress.segmentsStatus = new Array(this.muxTracks.videoTracks[this.videoTrackSelected].segments.length + this.muxTracks.audioTracks[this.audioTrackSelected].segments.length);
-
-      // Signal size change
-      this.emit("size", { size: this.progress.segmentsStatus.length, progressMode: this.progressMode });
+      this.updateSize();
 
       // Approximate file name from url
       this.fileName = (

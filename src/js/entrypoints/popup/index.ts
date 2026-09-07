@@ -195,7 +195,8 @@ function addEntry(entryVars: any) {
   entry.querySelector("#name")?.addEventListener("click", toggleNameEdit);
   entry.querySelector("#closeEdit")?.addEventListener("click", toggleNameEdit);
   entry.querySelector("#saveEdit")?.addEventListener("click", saveEditAction);
-  entry.querySelector("#quality")?.addEventListener("change", qualitySelect);
+  entry.querySelector("#tracksVideo")?.addEventListener("change", trackSelect);
+  entry.querySelector("#tracksAudio")?.addEventListener("change", trackSelect);
 
   updateState(entryVars.id, entryVars.state);
   updateSize(entryVars.id, totalSegmentsOrBytes, entryVars.progressMode);
@@ -293,7 +294,7 @@ function changeName(id: string, fileName: string) {
   }
 }
 
-function qualitySelect(this: HTMLElement, event: Event) {
+function trackSelect(this: HTMLElement, event: Event) {
   let entry = this.entry();
   let id = entry.dataset.id;
 
@@ -301,7 +302,8 @@ function qualitySelect(this: HTMLElement, event: Event) {
     type: "qualitySelect",
     data: {
       downloadId: id,
-      qualityIndex: (event.target as HTMLSelectElement).value
+      videoTrack: (entry.querySelector("#tracksVideo") as HTMLSelectElement).value,
+      audioTrack: (entry.querySelector("#tracksAudio") as HTMLSelectElement).value
     }
   });
 }

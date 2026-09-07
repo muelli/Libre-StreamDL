@@ -162,6 +162,19 @@ export class Loader {
     this.emit("fetched");
   }
 
+  updateSize() {
+    if (this.progressMode == 0) {
+      this.emit("size", { size: this.progress.totalBytes, progressMode: this.progressMode });
+    }
+    else if (this.progressMode == 1) {
+      // Set track segments status for selected track
+      this.progress.segmentsStatus = new Array(this.muxTracks.videoTracks[this.videoTrackSelected].segments.length + this.muxTracks.audioTracks[this.audioTrackSelected].segments.length);
+
+      // Signal size change
+      this.emit("size", { size: this.progress.segmentsStatus.length, progressMode: this.progressMode });
+    }
+  }
+
   start() {
     // Set start time
     this.progress.startTime = Date.now();

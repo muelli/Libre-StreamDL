@@ -81,11 +81,7 @@ export class M3U8Loader extends Loader {
 
       this.addAudioTrack("Auto");
 
-      // Set segment statuses
-      this.progress.segmentsStatus = new Array(this.videoTrack.segments.length);
-
-      // Signal size change
-      this.emit("size", { size: this.progress.segmentsStatus.length, progressMode: this.progressMode });
+      this.updateSize();
 
       // Approximate file name from url
       this.fileName = (

@@ -77,10 +77,6 @@ export class M3U8ELoader extends Loader {
 
     this.progressMode = 1;
 
-    // Set segment statuses
-    this.progress.segmentsStatus = new Array(this.muxTracks.videoTracks.length);
-
-    // Signal size change
-    this.emit("size", { size: this.progress.segmentsStatus.length, progressMode: this.progressMode });
+    this.updateSize();
   }
 }
