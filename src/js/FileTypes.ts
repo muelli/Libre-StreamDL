@@ -21,15 +21,15 @@ import { FileTypes } from './FileTypes';
  */
 
 export enum FileTypes {
-  Stream = 0,
-  VTT = 1,
-  Video = 2,
-  DASH = 3,
-  ENC1FROMURL = 4,
-  ENC1FROMREF = 5,
-  Audio = 6,
-  EmbededStream = 7,
-  Subs = 8,
-  TTML = 9,
-  JSONDASH = 10
+  VIDEO_FILE = "VIDEO_FILE",
+  VIDEO_M3U8_REMOTE = "VIDEO_M3U8_REMOTE",
+  VIDEO_M3U8_INLINE = "VIDEO_M3U8_INLINE",
+  VIDEO_DASH_XML = "VIDEO_DASH_XML",
+  VIDEO_DASH_JSON = "VIDEO_DASH_JSON",
+  AUDIO_FILE = "AUDIO_FILE",
+  SUB_VTT = "SUB_VTT",
+  SUB_SUBS = "SUB_SUBS",
+  SUB_TTML = "SUB_TTML",
+  ENC1_SOURCE = "ENC1_SOURCE",
+  ENC1_REF = "ENC1_REF"
 };

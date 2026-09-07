@@ -111,26 +111,26 @@ function addEntry(entryVars: any) {
   let icon = "";
   let startable = true;
   switch (entryVars.type) {
-    case FileTypes.Stream:
+    case FileTypes.VIDEO_M3U8_REMOTE:
       category = Category.STREAM;
       icon = "broadcast-tower";
       break;
-    case FileTypes.VTT:
-    case FileTypes.Subs:
-    case FileTypes.TTML:
+    case FileTypes.SUB_VTT:
+    case FileTypes.SUB_SUBS:
+    case FileTypes.SUB_TTML:
       category = Category.SUBTITLE;
       icon = "closed-captioning";
       break;
-    case FileTypes.Video:
+    case FileTypes.VIDEO_FILE:
       category = Category.VIDEO;
       icon = "film";
       break;
-    case FileTypes.Audio:
+    case FileTypes.AUDIO_FILE:
       category = Category.VIDEO;
       icon = "headphones";
       break;
-    case FileTypes.ENC1FROMURL:
-    case FileTypes.ENC1FROMREF:
+    case FileTypes.ENC1_SOURCE:
+    case FileTypes.ENC1_REF:
       startable = false;
       icon = "anchor-lock";
       break;

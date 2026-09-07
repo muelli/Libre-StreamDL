@@ -55,7 +55,7 @@ let addDownloadable = function (req: iReq) {
         entry: Downloadables[id].serialize()
       }
     });
-    Log(LogType.SUCCESS, req.id, "LISTING", req.fileType !== FileTypes.EmbededStream && req);
+    Log(LogType.SUCCESS, req.id, "LISTING", req.fileType !== FileTypes.VIDEO_M3U8_INLINE && req);
   }
   else {
     Log(LogType.TRACE, req.id, "SKIP");
@@ -77,49 +77,49 @@ function detectFiletype(contentType: string | undefined, req: iReq) {
 
   if (contentType.includes("mpegurl")) {
     Log(LogType.SUCCESS, req.id, "DETECT: mpegurl");
-    return FileTypes.Stream
+    return FileTypes.VIDEO_M3U8_REMOTE
   }
   else if (urlIncludesFile(req.source, "m3u8")) {
     Log(LogType.SUCCESS, req.id, "DETECT: m3u8");
-    return FileTypes.Stream;
+    return FileTypes.VIDEO_M3U8_REMOTE;
   }
   else if (contentType.startsWith("audio/")) {
     Log(LogType.SUCCESS, req.id, "DETECT: audio/");
-    return FileTypes.Audio;
+    return FileTypes.AUDIO_FILE;
   }
   else if ((contentType.startsWith("video/") || contentType.startsWith("audio/")) && !contentType.includes("mp2t") && !/\.m4s(\?|$)/.test(req.source)) {
     Log(LogType.SUCCESS, req.id, "DETECT: video/");
-    return FileTypes.Video;
+    return FileTypes.VIDEO_FILE;
   }
   else if (contentType.includes("dash+xml")) {
     Log(LogType.SUCCESS, req.id, "DETECT: dash+xml");
-    return FileTypes.DASH;
+    return FileTypes.VIDEO_DASH_XML;
   }
   else if (contentType.includes("vtt")) {
     Log(LogType.SUCCESS, req.id, "DETECT: vtt");
-    return FileTypes.VTT;
+    return FileTypes.SUB_VTT;
   }
   else if (contentType.includes("subrip")) {
     Log(LogType.SUCCESS, req.id, "DETECT: subrip");
-    return FileTypes.Subs;
+    return FileTypes.SUB_SUBS;
   }
   else if (contentType.includes("ttml")) {
     Log(LogType.SUCCESS, req.id, "DETECT: ttml");
-    return FileTypes.TTML;
+    return FileTypes.SUB_TTML;
   }
   else if (EncStreamPatterns.some(e => req.source.includes(e))) {
     Log(LogType.SUCCESS, req.id, "DETECT: ENC1 in URL");
-    return FileTypes.ENC1FROMURL;
+    return FileTypes.ENC1_SOURCE;
   }
   else if (EncStreamPatterns.some(e => (req.referer || "").includes(e))) {
     Log(LogType.SUCCESS, req.id, "DETECT: ENC1 in Referer");
-    return FileTypes.ENC1FROMREF;
+    return FileTypes.ENC1_REF;
   }
   else if (contentType.includes("json")) {
     for (let r of jsonDashUrlFilters)
       if (req.source.match(r)) {
         Log(LogType.SUCCESS, req.id, "DETECT: dash+json");
-        return FileTypes.JSONDASH;
+        return FileTypes.VIDEO_DASH_JSON;
       }
   }
 
@@ -138,7 +138,7 @@ export default defineBackground(() => {
       }).then(tabs => {
         let req: iReq = {
           id: "#M3U8" + Date.now(),
-          fileType: FileTypes.EmbededStream,
+          fileType: FileTypes.VIDEO_M3U8_INLINE,
           referer: "",
           tabId: tabs[0].id || -1,
           source: signal.data
@@ -241,7 +241,7 @@ export default defineBackground(() => {
     if (fileType !== null) {
       Log(LogType.TRACE, details.requestId, "SET(" + contentType + "|" + len?.value + "): " + FileTypes[fileType]);
       req.fileType = fileType;
-      if (fileType == FileTypes.ENC1FROMREF)
+      if (fileType == FileTypes.ENC1_REF)
         req.source = req.referer!;
       addDownloadable(req);
     }

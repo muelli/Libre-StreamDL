@@ -47,33 +47,33 @@ export class Downloadable {
     // Set loader
     let ext = "";
     switch (this.type) {
-      case FileTypes.Stream:
+      case FileTypes.VIDEO_M3U8_REMOTE:
         this.loader = new M3U8Loader(this.source, referer);
         break;
-      case FileTypes.EmbededStream:
+      case FileTypes.VIDEO_M3U8_INLINE:
         this.loader = new M3U8ELoader(this.source, referer);
         break;
-      case FileTypes.Video:
+      case FileTypes.VIDEO_FILE:
         ext = "mp4";
         this.loader = new FileLoader(this.source, referer, ext);
         break;
-      case FileTypes.Audio:
+      case FileTypes.AUDIO_FILE:
         ext = "mp3";
         this.loader = new FileLoader(this.source, referer, ext);
         break;
-      case FileTypes.VTT:
+      case FileTypes.SUB_VTT:
         ext = "vtt";
         this.loader = new FileLoader(this.source, referer, ext);
         break;
-      case FileTypes.Subs:
+      case FileTypes.SUB_SUBS:
         ext = "srt";
         this.loader = new FileLoader(this.source, referer, ext);
         break;
-      case FileTypes.TTML:
+      case FileTypes.SUB_TTML:
         ext = "ttml";
         this.loader = new FileLoader(this.source, referer, ext);
         break;
-      case FileTypes.JSONDASH:
+      case FileTypes.VIDEO_DASH_JSON:
         this.loader = new JSONDASH(this.source, referer);
         break;
       default:
