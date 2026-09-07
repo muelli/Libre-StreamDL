@@ -21,7 +21,7 @@
 
 import { EventEmitter } from "eventemitter3";
 import WorkerModule from "./SegmentWorker?worker";
-import { Log, LogType } from "../common";
+import { Log, LogType, safeFilename } from "../common";
 import { ALL_FORMATS, BlobSource, BufferTarget, Conversion, Input, Mp4OutputFormat, Output } from "mediabunny";
 
 interface Segment {
@@ -156,6 +156,7 @@ export class Loader {
           .trim() +
         "_" +
         this.fileName;
+      this.fileName = safeFilename(this.fileName);
     }
 
     this.emit("fetched");

@@ -67,7 +67,7 @@ export enum LogType {
   SUCCESS,
   WARN,
   ERROR
-}
+};
 export function Log(type: LogType, num: string, log: string, attach?: any) {
   if (import.meta.env.PROD)
     return;
@@ -78,4 +78,18 @@ export function Log(type: LogType, num: string, log: string, attach?: any) {
   console.log(new Date().toLocaleTimeString() + " - " + LogType[type] + " - " + num.toString() + " - " + log);
   if (attach)
     console.log(attach);
-}
+};
+
+export function safeFilename(name: string, maxLength = 100): string {
+  name = name
+    .replace(/[<>:"/\\|?*\x00-\x1F]/g, "_")
+    .trim();
+
+  if (name.length <= maxLength) {
+    return name;
+  }
+
+  const keep = Math.floor((maxLength - 3) / 2);
+
+  return `${name.slice(0, keep)}---${name.slice(-keep)}`;
+};
