@@ -26,14 +26,6 @@ export function sizeToString(size: number, progressMode: number) {
   return size > 0 ? (progressMode == 0 ? prettyBytes(Number(size)) : `${size} Segments`) : (size < 0 ? "Unknown" : "Empty")
 }
 
-export function urlToFileName(url: string) {
-  return url.split("/").pop()?.split("#")[0].split("?")[0];
-};
-
-export function urlIncludesFile(url: string, fileExtension: string) {
-  return decodeURIComponent(url).match(new RegExp(`([^/]+\\.${fileExtension})`))?.[1];
-}
-
 export async function safeFetch(url: string, referer: string | undefined, options?: RequestInit) {
   try {
     const response = await fetch(url, {

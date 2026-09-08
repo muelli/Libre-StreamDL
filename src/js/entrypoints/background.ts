@@ -19,7 +19,6 @@
  * @format
  */
 
-import { Log, LogType, urlIncludesFile } from "../common";
 import { Downloadable } from "../Downloadable";
 import { FileTypes } from "../FileTypes";
 import { rules } from "../../siterules";
