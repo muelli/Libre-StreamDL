@@ -65,7 +65,7 @@ export class Downloadable {
         ext = "vtt";
         this.loader = new FileLoader(this.source, referer, ext);
         break;
-      case FileTypes.SUB_SUBS:
+      case FileTypes.SUB_SRT:
         ext = "srt";
         this.loader = new FileLoader(this.source, referer, ext);
         break;

@@ -22,6 +22,7 @@
 import { Log, LogType, urlIncludesFile } from "../common";
 import { Downloadable } from "../Downloadable";
 import { FileTypes } from "../FileTypes";
+import { rules } from "../../siterules";
 
 // Global Variables
 var Downloadables: Downloadable[] = [];
@@ -75,52 +76,20 @@ function detectFiletype(contentType: string | undefined, req: iReq) {
   if (!contentType)
     return null;
 
-  if (contentType.includes("mpegurl")) {
-    Log(LogType.SUCCESS, req.id, "DETECT: mpegurl");
-    return FileTypes.VIDEO_M3U8_REMOTE
-  }
-  else if (urlIncludesFile(req.source, "m3u8")) {
-    Log(LogType.SUCCESS, req.id, "DETECT: m3u8");
-    return FileTypes.VIDEO_M3U8_REMOTE;
-  }
-  else if (contentType.startsWith("audio/")) {
-    Log(LogType.SUCCESS, req.id, "DETECT: audio/");
-    return FileTypes.AUDIO_FILE;
-  }
-  else if ((contentType.startsWith("video/") || contentType.startsWith("audio/")) && !contentType.includes("mp2t") && !/\.m4s(\?|$)/.test(req.source)) {
-    Log(LogType.SUCCESS, req.id, "DETECT: video/");
-    return FileTypes.VIDEO_FILE;
-  }
-  else if (contentType.includes("dash+xml")) {
-    Log(LogType.SUCCESS, req.id, "DETECT: dash+xml");
-    return FileTypes.VIDEO_DASH_XML;
-  }
-  else if (contentType.includes("vtt")) {
-    Log(LogType.SUCCESS, req.id, "DETECT: vtt");
-    return FileTypes.SUB_VTT;
-  }
-  else if (contentType.includes("subrip")) {
-    Log(LogType.SUCCESS, req.id, "DETECT: subrip");
-    return FileTypes.SUB_SUBS;
-  }
-  else if (contentType.includes("ttml")) {
-    Log(LogType.SUCCESS, req.id, "DETECT: ttml");
-    return FileTypes.SUB_TTML;
-  }
-  else if (EncStreamPatterns.some(e => req.source.includes(e))) {
-    Log(LogType.SUCCESS, req.id, "DETECT: ENC1 in URL");
-    return FileTypes.ENC1_SOURCE;
-  }
-  else if (EncStreamPatterns.some(e => (req.referer || "").includes(e))) {
-    Log(LogType.SUCCESS, req.id, "DETECT: ENC1 in Referer");
-    return FileTypes.ENC1_REF;
-  }
-  else if (contentType.includes("json")) {
-    for (let r of jsonDashUrlFilters)
-      if (req.source.match(r)) {
-        Log(LogType.SUCCESS, req.id, "DETECT: dash+json");
-        return FileTypes.VIDEO_DASH_JSON;
-      }
+  for (const rule of rules) {
+    const matchContentType: boolean = rule.match.content_type != undefined;
+    const matchSources: boolean = rule.match.sources != undefined && rule.match.sources.length > 0;
+    const matchReferers: boolean = rule.match.referers != undefined && rule.match.referers.length > 0;
+
+    // Match content type
+    if (!matchContentType || new RegExp(rule.match.content_type!.source, "i").test(contentType))
+      // Match sources
+      if (!matchSources || rule.match.sources?.some(s => new RegExp(s.source, "i").test(req.source)))
+        // Match referers
+        if (!matchReferers || rule.match.referers?.some(s => new RegExp(s.source, "i").test(req.referer as string))) {
+          Log(LogType.SUCCESS, req.id, "DETECT: " + contentType);
+          return rule.loader as FileTypes;
+        }
   }
 
   Log(LogType.TRACE, req.id, "DETECT(" + contentType + "): None")

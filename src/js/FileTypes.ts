@@ -21,6 +21,8 @@ import { FileTypes } from './FileTypes';
  */
 
 export enum FileTypes {
+  ENC1_SOURCE = "ENC1_SOURCE",
+  ENC1_REF = "ENC1_REF",
   VIDEO_FILE = "VIDEO_FILE",
   VIDEO_M3U8_REMOTE = "VIDEO_M3U8_REMOTE",
   VIDEO_M3U8_INLINE = "VIDEO_M3U8_INLINE",
@@ -28,8 +30,6 @@ export enum FileTypes {
   VIDEO_DASH_JSON = "VIDEO_DASH_JSON",
   AUDIO_FILE = "AUDIO_FILE",
   SUB_VTT = "SUB_VTT",
-  SUB_SUBS = "SUB_SUBS",
-  SUB_TTML = "SUB_TTML",
-  ENC1_SOURCE = "ENC1_SOURCE",
-  ENC1_REF = "ENC1_REF"
+  SUB_SRT = "SUB_SRT",
+  SUB_TTML = "SUB_TTML"
 };

@@ -116,7 +116,7 @@ function addEntry(entryVars: any) {
       icon = "broadcast-tower";
       break;
     case FileTypes.SUB_VTT:
-    case FileTypes.SUB_SUBS:
+    case FileTypes.SUB_SRT:
     case FileTypes.SUB_TTML:
       category = Category.SUBTITLE;
       icon = "closed-captioning";
@@ -128,6 +128,10 @@ function addEntry(entryVars: any) {
     case FileTypes.AUDIO_FILE:
       category = Category.VIDEO;
       icon = "headphones";
+      break;
+    case FileTypes.VIDEO_DASH_JSON:
+      category = Category.STREAM;
+      icon = "satellite-dish";
       break;
     case FileTypes.ENC1_SOURCE:
     case FileTypes.ENC1_REF:
