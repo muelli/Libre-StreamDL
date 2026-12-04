@@ -37,7 +37,7 @@ export class FileLoader extends Loader {
     this.addAudioTrack("Auto");
   }
 
-  async fetch(tabId: number) {
+  async fetch(tabTitle?: string) {
     try {
       // Fetch
       const response = await safeFetch(this.videoTrack.segments[0].url, this.referer, { method: "HEAD" });
@@ -54,12 +54,14 @@ export class FileLoader extends Loader {
       if (contentDisposition)
         this.fileName = contentDisposition;
       else
-        this.fileName = "video." + (this.ext ?? "mp4");
+        this.fileName = decodeURIComponent(new URL(this.videoTrack.segments[0].url).pathname.split("/").pop() ?? "")
+          .match(/^[^/]+\.[A-Za-z0-9]{2,5}$/)?.[0] || "video." + (this.ext ?? "mp4");
 
       // Signal fetched
-      await super.fetch(tabId);
+      await super.fetch(tabTitle);
     } catch (error: any) {
       console.error("Error fetching size:", error.message);
+      throw error;
     }
   }
 }

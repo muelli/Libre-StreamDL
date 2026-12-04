@@ -29,7 +29,9 @@ export function sizeToString(size: number, progressMode: number) {
 export async function safeFetch(url: string, referer: string | undefined, options?: RequestInit) {
   try {
     const response = await fetch(url, {
-      ...(referer && { referrer: referer }),
+      // Chromium refuses a cross-origin `referrer` here (TypeError: Failed to fetch); there the background
+      // sets Referer/Origin with declarativeNetRequest instead (see EngineHost.setReferer).
+      ...(import.meta.env.FIREFOX && referer && { referrer: referer }),
       ...{
         credentials: "include"
       }, ...options
@@ -60,16 +62,34 @@ export enum LogType {
   WARN,
   ERROR
 };
-export function Log(type: LogType, num: string, log: string, attach?: any) {
-  if (import.meta.env.PROD)
-    return;
+// Trace log: always on (also in production builds) and kept in a ring buffer on the global object,
+// so it can be read from outside the extension: Playwright `worker.evaluate("() => globalThis.__streamdlLogs")`
+// or CDP Runtime.evaluate on the service worker target. See also globalThis.__streamdl (background.ts).
+const LOG_MAX = 5000;
 
+function shortJson(value: any): string {
+  try {
+    const s = JSON.stringify(value);
+    return s.length > 300 ? s.slice(0, 300) + "..." : s;
+  } catch {
+    return String(value);
+  }
+}
+
+export function Log(type: LogType, num: string, log: string, attach?: any) {
   if (log.includes("api/debug/client-logs"))
     return;
 
-  console.log(new Date().toLocaleTimeString() + " - " + LogType[type] + " - " + num.toString() + " - " + log);
-  if (attach)
-    console.log(attach);
+  const line = new Date().toISOString().slice(11, 23) + " - " + LogType[type] + " - " + num.toString() + " - " + log
+    + (attach ? " " + shortJson(attach) : "");
+
+  const g = globalThis as any;
+  const buffer: string[] = (g.__streamdlLogs ??= []);
+  buffer.push(line);
+  if (buffer.length > LOG_MAX)
+    buffer.splice(0, buffer.length - LOG_MAX);
+
+  console.log(line);
 };
 
 export function safeFilename(name: string, maxLength = 100): string {

@@ -22,6 +22,7 @@
 import { EventEmitter } from "eventemitter3";
 import WorkerModule from "./SegmentWorker?worker";
 import { Log, LogType, safeFilename } from "../common";
+import { hooks } from "../engine/hooks";
 import { ALL_FORMATS, BlobSource, BufferTarget, Conversion, Input, Mp4OutputFormat, Output } from "mediabunny";
 
 interface Segment {
@@ -65,6 +66,9 @@ export class Loader {
   paused: boolean;
   fetched: boolean;
   ext?: string;
+  /** Always remux the downloaded segments into an MP4 (HLS: MPEG-TS/ADTS/fMP4 segments are not an MP4 as they are). */
+  remux = false;
+  private saving = false;
   workers: { worker: Worker, active: boolean }[];
 
   get videoTrack(): Track { return this.muxTracks.videoTracks[this.videoTrackSelected] }
@@ -102,12 +106,14 @@ export class Loader {
     this.ext = ext;
 
     this.workers = [];
+  }
 
-    // Set workers
-    browser.storage.local.get().then(value => {
-      let threads = Number(value.threads);
-      if (!threads)
-        threads = 1;
+  /** Create the fetch workers on first use (the thread count comes from the host's settings). */
+  private workersReady?: Promise<void>;
+  private ensureWorkers(): Promise<void> {
+    return this.workersReady ??= (async () => {
+      const settings = await hooks.host.getSettings();
+      const threads = Math.max(1, Number(settings.threads) || 4);
 
       for (let i = 0; i < threads; i++)
         this.workers.push({
@@ -139,19 +145,18 @@ export class Loader {
           }
         }
       });
-    });
+    })();
   }
 
   emit(event: string, args?: any) {
     this.emitter.emit(event, args);
   }
 
-  async fetch(tabId: number) {
-    if (tabId >= 0) {
-      const tab = await browser.tabs.get(tabId);
+  async fetch(tabTitle?: string) {
+    if (tabTitle) {
       this.fileName =
-        tab.title
-          ?.replace(/[<>:"/\\|?*\x00-\x1F]/g, "")
+        tabTitle
+          .replace(/[<>:"/\\|?*\x00-\x1F]/g, "")
           .replace(/\s+/g, "_")
           .trim() +
         "_" +
@@ -175,14 +180,37 @@ export class Loader {
     }
   }
 
-  start() {
+  async start() {
     // Set start time
     this.progress.startTime = Date.now();
     this.progress.doneBytes = 0;
     this.progress.doneSegments = 0;
     this.paused = false;
 
+    try {
+      await this.ensureWorkers();
+      await hooks.host.setReferer(this.requestUrls(), this.referer);
+    } catch (e: any) {
+      Log(LogType.ERROR, "#loader", "start failed: " + (e?.message ?? e));
+      this.interruptDownload();
+      return;
+    }
     this.startWorkers();
+  }
+
+  /** Every URL this loader will fetch (to prepare the Referer for them). */
+  requestUrls(): string[] {
+    const urls: string[] = [];
+    for (const t of [...this.muxTracks.videoTracks, ...this.muxTracks.audioTracks])
+      for (const seg of t.segments)
+        if (seg.url.startsWith("http"))
+          urls.push(seg.url);
+    return urls;
+  }
+
+  /** URLs that belong to this item and must not be listed as separate downloads. */
+  claimedUrls(): string[] {
+    return this.requestUrls();
   }
 
   async startWorkers() {
@@ -230,14 +258,19 @@ export class Loader {
     this.updateProgress();
 
     // Save concatenated file
-    if (this.videoTrack.segments.filter(source => source.bytes.length == 0).length == 0 && this.audioTrack.segments.filter(source => source.bytes.length == 0).length == 0)
+    if (!this.saving && this.videoTrack.segments.filter(source => source.bytes.length == 0).length == 0 && this.audioTrack.segments.filter(source => source.bytes.length == 0).length == 0) {
+      this.saving = true;
       this.save().then(() => {
         // Clear stored bytes
         this.clear();
 
         // Emit completed event
         this.emit("completed");
-      })
+      }).catch((e: any) => {
+        Log(LogType.ERROR, "#loader", "save failed: " + (e?.stack ?? e));
+        this.interruptDownload();
+      }).finally(() => { this.saving = false; });
+    }
   }
 
   pause() {
@@ -328,71 +361,62 @@ export class Loader {
     return blob;
   }
 
-  async MUX(videoBlob: Blob, audioBlob: Blob) {
-    // MUX
-    const videoInput = new Input({
-      formats: ALL_FORMATS,
-      source: new BlobSource(videoBlob)
-    });
-    const audioInput = new Input({
-      formats: ALL_FORMATS,
-      source: new BlobSource(audioBlob)
-    });
-
+  /** Remux one or two inputs (separate video and audio) into a single MP4. */
+  async MUX(videoBlob: Blob, audioBlob: Blob | null) {
     const output = new Output({
-      format: new Mp4OutputFormat(),
-      target: new BufferTarget
+      format: new Mp4OutputFormat({ fastStart: "in-memory" }),
+      target: new BufferTarget()
     });
 
-    const videoConversion = await Conversion.init({
-      input: videoInput, output: output, composable: true, audio: { discard: true }
-    });
-    const audioConversion = await Conversion.init({
-      input: audioInput, output: output, composable: true, video: { discard: true }
-    });
-
-    await output.start();
-    await Promise.all([videoConversion.execute(), audioConversion.execute()]);
-    await output.finalize();
+    if (audioBlob) {
+      const videoInput = new Input({ formats: ALL_FORMATS, source: new BlobSource(videoBlob) });
+      const audioInput = new Input({ formats: ALL_FORMATS, source: new BlobSource(audioBlob) });
+      const videoConversion = await Conversion.init({
+        input: videoInput, output: output, composable: true, audio: { discard: true }
+      });
+      const audioConversion = await Conversion.init({
+        input: audioInput, output: output, composable: true, video: { discard: true }
+      });
+      Log(LogType.TRACE, "#mux", "video+audio, discarded: " + JSON.stringify([...videoConversion.discardedTracks, ...audioConversion.discardedTracks].map(t => t.reason)));
+      await output.start();
+      await Promise.all([videoConversion.execute(), audioConversion.execute()]);
+      await output.finalize();
+    } else {
+      const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(videoBlob) });
+      const conversion = await Conversion.init({ input, output });
+      Log(LogType.TRACE, "#mux", "single input, discarded: " + JSON.stringify(conversion.discardedTracks.map(t => t.reason)));
+      if (!conversion.isValid)
+        throw new Error("remux: nothing to convert");
+      await conversion.execute();
+    }
 
     return new Blob([output.target.buffer as ArrayBuffer], { type: "video/mp4" });
   }
 
   async save() {
     // Save downloaded file
-    let blobURL = ""
+    const hasAudio = this.audioTrack && this.audioTrack.segments.length > 0;
+    const videoBlob = this.trackToBlob(this.videoTrack);
+    const audioBlob = hasAudio ? this.trackToBlob(this.audioTrack) : null;
 
-    // MUX audio if audio track
-    if (this.audioTrack.segments.length > 0)
-      blobURL = URL.createObjectURL(await this.MUX(this.trackToBlob(this.videoTrack), this.trackToBlob(this.audioTrack)));
-
-    // Direct video track if no separate audio track
+    let blob: Blob;
+    if (this.remux || audioBlob)
+      blob = await this.MUX(videoBlob, audioBlob);
     else
-      blobURL = URL.createObjectURL(this.trackToBlob(this.videoTrack));
-
+      blob = videoBlob;
+    const blobURL = URL.createObjectURL(blob);
 
     // Set progress
     this.progress.eta = 0;
     this.progress.totalBytes = this.progress.doneBytes;
     this.progressMode = 0;
 
-
-    // Browser downloading
-    // Start download
-    let downloadId = await browser.downloads.download({
-      url: blobURL,
-      filename: this.fileName,
-    });
-
-    // Download complete function
-    function onDownloadsChanged(downloadDelta: Browser.downloads.DownloadDelta) {
-      if (downloadDelta.id == downloadId && downloadDelta.state?.current == "complete") {
-        // Revoke URL
-        URL.revokeObjectURL(blobURL);
-        browser.downloads.onChanged.removeListener(onDownloadsChanged);
-      }
-    };
-    browser.downloads.onChanged.addListener(onDownloadsChanged);
+    // Browser downloading; resolves when the file is on disk
+    try {
+      await hooks.host.saveBlob(blobURL, this.fileName);
+    } finally {
+      URL.revokeObjectURL(blobURL);
+    }
   }
 
   updateProgress(deltaBytes: number = 0, segmentDone: number = 0) {

@@ -42,7 +42,7 @@ export default defineConfig({
         firefoxProfile: profilePath,
         keepProfileChanges: true
     },
-    manifest: {
+    manifest: ({ browser }) => ({
         description: "A full fledged downloader for videos and streams alike.",
         name: "StreamDL",
         version: pkg.version,
@@ -67,7 +67,10 @@ export default defineConfig({
             "webRequest",
             "tabs",
             "downloads",
-            "storage"
+            "storage",
+            // Chromium: the engine runs in an offscreen document, and Referer/Origin for our own requests are set
+            // with declarativeNetRequest
+            ...(browser === "firefox" ? [] : ["offscreen", "declarativeNetRequest", "declarativeNetRequestWithHostAccess"])
         ],
         host_permissions: ["<all_urls>"],
         browser_specific_settings: {
@@ -77,7 +80,7 @@ export default defineConfig({
                 }
             }
         }
-    },
+    }),
     vite: () => ({
         plugins: [
             nodePolyfills(),

@@ -33,7 +33,7 @@ export const rules: Rule[] = [
   {
     loader: "VIDEO_M3U8_REMOTE",
     match: {
-      sources: [/([^/]+\\.m3u8)/]
+      sources: [/^[^?#]*\.m3u8(\?|#|$)/]
     },
     comment: "Rule for detecting m3u8 from url"
   },

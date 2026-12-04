@@ -25,6 +25,7 @@ import { Loader } from "./Loader";
 import { safeFetchSize } from "../common";
 
 export class M3U8ELoader extends Loader {
+  remux = true;
   manifest?: Manifest;
 
   constructor(source: string, referer: string | undefined) {

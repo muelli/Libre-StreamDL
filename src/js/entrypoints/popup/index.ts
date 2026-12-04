@@ -552,7 +552,8 @@ let signalListener = (signal: any) => {
     case "entryFetched":
       changeName(signal.data.downloadId, signal.data.name);
       updateSize(signal.data.downloadId, signal.data.size, signal.data.progressMode);
-      updateVideoTracks(signal.data.downloadId, signal.data.qualities, 0);
+      updateVideoTracks(signal.data.downloadId, signal.data.qualities, signal.data.selected?.video ?? 0);
+      updateAudioTracks(signal.data.downloadId, signal.data.audioQualities, signal.data.selected?.audio ?? 0);
       break;
     case "stateChanged":
       updateState(signal.data.downloadId, signal.data.state);
@@ -568,6 +569,7 @@ let signalListener = (signal: any) => {
         signal.data.downloadId,
         signal.data.filename,
       );
+      break;
     case "downloadFailed":
       onDownloadFail(signal.data.downloadId);
       break;

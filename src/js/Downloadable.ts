@@ -26,6 +26,7 @@ import { DownloadStates } from "./DownloadStates";
 import { Loader } from "./loaders/Loader";
 import { M3U8ELoader } from "./loaders/m3u8e";
 import { JSONDASH } from "./loaders/jsondash";
+import { Log, LogType } from "./common";
 
 export class Downloadable {
   id: number;
@@ -81,9 +82,7 @@ export class Downloadable {
         break;
     }
 
-    // Fetch download info
     this.state = DownloadStates.FETCHING;
-    this.loader.fetch(this.tabId);
 
     // Attach event handlers
     this.loader.emitter.on("fetched", this.onFetched.bind(this));
@@ -94,6 +93,16 @@ export class Downloadable {
     this.loader.emitter.on("size", this.onSize.bind(this));
     this.loader.emitter.on("paused", this.onPaused.bind(this));
     this.loader.emitter.on("stopped", this.onStopped.bind(this));
+  }
+
+  /** Fetch download info (playlists, sizes). Never rejects: a failure puts the item into FAILED. */
+  async start0(tabTitle?: string) {
+    try {
+      await this.loader.fetch(tabTitle);
+    } catch (e: any) {
+      Log(LogType.ERROR, "#" + this.id, "fetch of " + this.source + " failed: " + (e?.message ?? e));
+      this.state = DownloadStates.FAILED;
+    }
   }
 
   get state() {
@@ -120,7 +129,9 @@ export class Downloadable {
       name: this.loader.fileName,
       size: this.loader.progressMode == 0 ? this.loader.progress.totalBytes : this.loader.progress.segmentsStatus.length,
       progressMode: this.loader.progressMode,
-      qualities: this.loader.getVideoStreamNames()
+      qualities: this.loader.getVideoStreamNames(),
+      audioQualities: this.loader.getAudioStreamNames(),
+      selected: { video: this.loader.videoTrackSelected, audio: this.loader.audioTrackSelected }
     });
   }
   onStarted() {

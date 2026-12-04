@@ -19,12 +19,21 @@
  * @format
  */
 
-import { Downloadable } from "../Downloadable";
 import { FileTypes } from "../FileTypes";
+import { Log, LogType } from "../common";
 import { rules } from "../../siterules";
+import type { DetectedReq } from "../engine/Engine";
+// chrome.* is only used in Chromium builds (no @types/chrome here)
+declare const chrome: any;
+import type { EngineHost } from "../engine/hooks";
 
-// Global Variables
-var Downloadables: Downloadable[] = [];
+/**
+ * Background: detection of downloadable responses, the hub between popup and engine, and the few things only
+ * a background context can do (downloads, declarativeNetRequest, tab titles).
+ *
+ * The download engine (src/js/engine) needs Workers and Blob URLs. Chromium service workers have neither, so
+ * there it runs in an offscreen document (entrypoints/offscreen); Firefox's background page runs it directly.
+ */
 
 interface iReq {
   id: string,
@@ -34,40 +43,11 @@ interface iReq {
   fileType: FileTypes | null
 }
 const Requests = new Map<string, iReq>();
-const Logs: string[] = [];
-const EncStreamPatterns = [
-  "abysscdn.com/?v="
-];
-const jsonDashUrlFilters: RegExp[] = [
-  /^https?:\/\/(?:[^\/]+\.)?vimeocdn\.com\/.*\/v2\/playlist\/(?:[^\/]+\/)*playlist\.json(?:\?.*)?$/
-]
+const Logs: string[] = ((globalThis as any).__streamdlLogs ??= []);   // shared with Log() in common.ts
 
-// Global Functions
-let addDownloadable = function (req: iReq) {
-  // Skip is downloadable already exists or already part of a playlist
-  if (!Downloadables.some(e => (e.source == req.source || e.loader.muxTracks.videoTracks.some(qualitySources => qualitySources.segments.some(s => s.url == req.source)) || e.loader.muxTracks.audioTracks.some(qualitySources => qualitySources.segments.some(s => s.url == req.source))))) {
-    let id = Downloadables.length;
-    Downloadables.push(new Downloadable(id, req.source, req.tabId, req.fileType!, req.referer, (signalType: string, signalData: any) => downloadableSignal({ type: signalType, data: signalData })));
-    port?.postMessage({
-      type: "entryAdded",
-      data: {
-        downloadId: id,
-        entry: Downloadables[id].serialize()
-      }
-    });
-    Log(LogType.SUCCESS, req.id, "LISTING", req.fileType !== FileTypes.VIDEO_M3U8_INLINE && req);
-  }
-  else {
-    Log(LogType.TRACE, req.id, "SKIP");
-  }
-};
-let removeDownloadable = function (id: number) {
-  Downloadables[id].destroy();
-  delete Downloadables[id];
-};
-let downloadableSignal = function (signal: { type: string; data: any; }) {
-  port?.postMessage(signal);
-};
+function errStr(e: unknown): string {
+  return e instanceof Error ? `${e.name}: ${e.message}\n${e.stack ?? ""}` : String(e);
+}
 
 var port: Browser.runtime.Port | null;
 
@@ -96,72 +76,181 @@ function detectFiletype(contentType: string | undefined, req: iReq) {
   return null;
 }
 
-export default defineBackground(() => {
-  // Content script message listener
-  browser.runtime.onMessage.addListener((signal: any) => {
-    if (signal.type == "content-m3u8") {
+// ---- engine access -------------------------------------------------------------------------------------------
 
-      browser.tabs.query({
-        active: true, currentWindow: true
-      }).then(tabs => {
-        let req: iReq = {
-          id: "#M3U8" + Date.now(),
-          fileType: FileTypes.VIDEO_M3U8_INLINE,
-          referer: "",
-          tabId: tabs[0].id || -1,
-          source: signal.data
-        }
-        Log(LogType.SUCCESS, req.id, "LISTING");
-        addDownloadable(req);
-      });
-    }
-  })
+let engineCall: (cmd: any) => Promise<any>;
 
-  // Message handlers (Start listening for signals in start)
-  browser.runtime.onConnect.addListener(p => {
-    // Enable messaging
-    port = p;
+async function ensureOffscreen() {
+  const existing = await chrome.runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"] });
+  if (existing.length > 0)
+    return;
+  await (creatingOffscreen ??= chrome.offscreen.createDocument({
+    url: "offscreen.html",
+    reasons: ["WORKERS", "BLOBS"],
+    justification: "Download stream segments in worker threads and assemble the result as a Blob."
+  }).finally(() => { creatingOffscreen = undefined; }));
+}
+let creatingOffscreen: Promise<void> | undefined;
 
-    // Add all downloadables
-    Downloadables.forEach((e) => port?.postMessage({
-      type: "entryAdded",
-      data: {
-        downloadId: e.id,
-        entry: e.serialize()
+// ---- host services (what the engine asks of the background) --------------------------------------------------
+
+let nextRuleId = 1;
+const refererRules = new Map<string, number>();   // host -> DNR rule id
+
+async function setReferer(urls: string[], referer: string | undefined) {
+  if (!referer || !import.meta.env.CHROME)
+    return;
+  let origin: string;
+  try { origin = new URL(referer).origin; } catch { return; }
+  const hosts: string[] = [...new Set(urls.map(u => { try { return new URL(u).hostname; } catch { return ""; } }).filter(Boolean))];
+  const add: any[] = [];
+  const remove: number[] = [];
+  for (const host of hosts) {
+    const old = refererRules.get(host);
+    if (old !== undefined)
+      remove.push(old);
+    const id = nextRuleId++;
+    refererRules.set(host, id);
+    add.push({
+      id, priority: 1,
+      action: {
+        type: "modifyHeaders",
+        requestHeaders: [
+          { header: "referer", operation: "set", value: referer },
+          { header: "origin", operation: "set", value: origin }
+        ]
       },
-    }));
-
-    // API control
-    port.onMessage.addListener(signal => {
-      switch (signal.type) {
-        case "start":
-          Downloadables[signal.data.downloadId].startDownload();
-          break;
-        case "pause":
-          Downloadables[signal.data.downloadId].pauseDownload();
-          break;
-        case "stop":
-          Downloadables[signal.data.downloadId].stopDownload();
-          break;
-        case "remove":
-          removeDownloadable(signal.data.downloadId);
-          break;
-        case "rename":
-          Downloadables[signal.data.downloadId].loader.fileName =
-            signal.data.fileName;
-          break;
-        case "qualitySelect":
-          Downloadables[signal.data.downloadId].loader.videoTrackSelected = Number(signal.data.videoTrack);
-          Downloadables[signal.data.downloadId].loader.audioTrackSelected = Number(signal.data.audioTrack);
-          Downloadables[signal.data.downloadId].loader.updateSize();
-          break;
-        case "sendLogs":
-          port?.postMessage({
-            type: "logs",
-            data: Logs
-          })
-          break;
+      condition: {
+        requestDomains: [host],
+        tabIds: [-1],   // requests of the extension itself, not of pages
+        resourceTypes: ["xmlhttprequest", "other"]
       }
+    });
+  }
+  await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: remove, addRules: add });
+  Log(LogType.TRACE, "#SW", "Referer rule for " + hosts.join(",") + " -> " + referer);
+}
+
+async function saveBlob(url: string, filename: string) {
+  const downloadId = await chrome.downloads.download({ url, filename, conflictAction: "uniquify" });
+  Log(LogType.TRACE, "#SW", "downloads.download -> " + downloadId + " as " + filename);
+  await new Promise<void>((resolve, reject) => {
+    const listener = (delta: any) => {
+      if (delta.id !== downloadId || !delta.state)
+        return;
+      if (delta.state.current === "complete") {
+        chrome.downloads.onChanged.removeListener(listener);
+        resolve();
+      } else if (delta.state.current === "interrupted") {
+        chrome.downloads.onChanged.removeListener(listener);
+        reject(new Error("download interrupted: " + delta.error?.current));
+      }
+    };
+    chrome.downloads.onChanged.addListener(listener);
+    // It may have finished before the listener was attached
+    chrome.downloads.search({ id: downloadId }).then(([d]: any[]) => d?.state === "complete" && listener({ id: downloadId, state: { current: "complete" } } as any));
+  });
+}
+
+async function getSettings() {
+  const value = await browser.storage.local.get();
+  return { threads: Number(value.threads) || 4 };
+}
+
+/** Same-context host for Firefox, where the engine lives in this page. */
+const localHost: EngineHost = {
+  emit: (signal) => port?.postMessage(signal),
+  saveBlob, setReferer, getSettings
+};
+
+// ---- detection ------------------------------------------------------------------------------------------------
+
+async function forward(req: DetectedReq) {
+  await engineCall({ op: "detected", req });
+}
+let forwardChain: Promise<unknown> = Promise.resolve();
+function enqueue(req: iReq) {
+  forwardChain = forwardChain.then(async () => {
+    let tabTitle: string | undefined;
+    let referer = req.referer;
+    if (req.tabId >= 0) {
+      try {
+        const tab = await browser.tabs.get(req.tabId);
+        tabTitle = tab.title;
+        referer ||= tab.url;   // no Referer on the request: the page it came from
+      } catch { }
+    }
+    await forward({ id: req.id, source: req.source, referer, tabId: req.tabId, tabTitle, fileType: req.fileType! });
+  }).catch(e => Log(LogType.ERROR, req.id, "forwarding to the engine failed: " + errStr(e)));
+  return forwardChain;
+}
+
+export default defineBackground(() => {
+  // Surface errors that would otherwise disappear inside the worker
+  (self as any).addEventListener("error", (e: any) => Log(LogType.ERROR, "#SW", "uncaught: " + e.message + " @" + e.filename + ":" + e.lineno));
+  (self as any).addEventListener("unhandledrejection", (e: any) => Log(LogType.ERROR, "#SW", "unhandled rejection: " + errStr(e.reason)));
+  Log(LogType.TRACE, "#SW", "background started");
+
+  if (import.meta.env.CHROME) {
+    engineCall = async (cmd: any) => {
+      await ensureOffscreen();
+      const r = await chrome.runtime.sendMessage({ target: "engine", cmd });
+      if (!r?.ok)
+        throw new Error(r?.error ?? "no answer from the engine");
+      return r.result;
+    };
+  } else {
+    const ready = import("../engine/Engine").then(m => new m.Engine(localHost));
+    engineCall = async (cmd: any) => (await ready).handle(cmd);
+  }
+
+  browser.runtime.onMessage.addListener((signal: any, _sender: any, sendResponse: (r?: any) => void) => {
+    // Content script: an inline playlist in the page
+    if (signal.type == "content-m3u8") {
+      browser.tabs.query({ active: true, currentWindow: true }).then(tabs => {
+        const req: iReq = { id: "#M3U8" + Date.now(), fileType: FileTypes.VIDEO_M3U8_INLINE, referer: "", tabId: tabs[0]?.id ?? -1, source: signal.data };
+        Log(LogType.SUCCESS, req.id, "LISTING (inline)");
+        enqueue(req);
+      });
+      return;
+    }
+    // From the offscreen engine
+    if (signal.target !== "sw")
+      return;
+    if (signal.signal) {
+      port?.postMessage(signal.signal);
+      return;
+    }
+    const run = signal.host === "saveBlob" ? saveBlob(signal.url, signal.filename)
+      : signal.host === "setReferer" ? setReferer(signal.urls, signal.referer)
+      : signal.host === "getSettings" ? getSettings()
+      : Promise.reject(new Error("unknown host call"));
+    run.then(result => sendResponse({ ok: true, result }), e => { Log(LogType.ERROR, "#SW", "host call failed: " + errStr(e)); sendResponse({ ok: false, error: errStr(e) }); });
+    return true;
+  });
+
+  // Popup: a port; its commands go to the engine
+  browser.runtime.onConnect.addListener(p => {
+    port = p;
+    engineCall({ op: "dump" }).catch(e => Log(LogType.ERROR, "#SW", "dump failed: " + errStr(e)));
+
+    port.onMessage.addListener(signal => {
+      const id = signal.data?.downloadId;
+      let cmd: any;
+      switch (signal.type) {
+        case "start": case "pause": case "stop": case "remove":
+          cmd = { op: signal.type, id }; break;
+        case "rename":
+          cmd = { op: "rename", id, fileName: signal.data.fileName }; break;
+        case "qualitySelect":
+          cmd = { op: "select", id, video: signal.data.videoTrack, audio: signal.data.audioTrack }; break;
+        case "sendLogs":
+          Promise.all([engineCall({ op: "logs", n: 5000 }).catch(() => []), Promise.resolve(Logs)])
+            .then(([e, sw]) => port?.postMessage({ type: "logs", data: [...sw, ...e].sort() }));
+          return;
+        default: return;
+      }
+      engineCall(cmd).catch(e => Log(LogType.ERROR, "#SW", signal.type + " failed: " + errStr(e)));
     });
 
     port.onDisconnect.addListener(() => port = null);
@@ -171,6 +260,9 @@ export default defineBackground(() => {
   const filters: Browser.webRequest.RequestFilter = { urls: ["<all_urls>"], types: ["xmlhttprequest", "media", "main_frame"] };
 
   browser.webRequest.onBeforeSendHeaders.addListener((details) => {
+    // Our own requests (playlists, segments) are not downloads
+    if (details.tabId < 0 && details.initiator === location.origin)
+      return { requestHeaders: details.requestHeaders };
     let referer = details.requestHeaders?.find(r => r.name.toLowerCase() === "referer")?.value;
     Requests.set(details.requestId, {
       id: details.requestId,
@@ -185,37 +277,64 @@ export default defineBackground(() => {
     return {
       requestHeaders: details.requestHeaders
     }
-  }, filters, ['requestHeaders'])
+  }, filters, import.meta.env.CHROME ? ['requestHeaders', 'extraHeaders'] : ['requestHeaders'])   // Chromium hides Referer without extraHeaders
 
   browser.webRequest.onHeadersReceived.addListener((details) => {
-    if (!Requests.has(details.requestId))
-      return details;
+    try {
+      const req = Requests.get(details.requestId);
+      if (!req)
+        return details;
+      Requests.delete(details.requestId);
 
-    let req = Requests.get(details.requestId);
-    if (!req)
-      return details;
+      const contentType = details.responseHeaders?.find(h => h.name.toLowerCase() === "content-type")?.value;
+      const fileType = detectFiletype(contentType?.toLowerCase(), req);
+      const len = details.responseHeaders?.find(h => h.name.toLowerCase() === "content-length");
 
-    // Content Type
-    let contentType = details.responseHeaders?.find(
-      h => h.name.toLowerCase() === "content-type"
-    )?.value;
-    let fileType = detectFiletype(contentType?.toLowerCase(), req);
-
-    const len = details.responseHeaders?.find(
-      h => h.name.toLowerCase() === "content-length"
-    );
-
-    // Add
-    if (fileType !== null) {
-      Log(LogType.TRACE, details.requestId, "SET(" + contentType + "|" + len?.value + "): " + FileTypes[fileType]);
-      req.fileType = fileType;
-      if (fileType == FileTypes.ENC1_REF)
-        req.source = req.referer!;
-      addDownloadable(req);
+      if (fileType !== null) {
+        Log(LogType.TRACE, details.requestId, "SET(" + contentType + "|" + len?.value + "): " + FileTypes[fileType]);
+        req.fileType = fileType;
+        if (fileType == FileTypes.ENC1_REF)
+          req.source = req.referer!;
+        enqueue(req);
+      }
+    } catch (e) {
+      Log(LogType.ERROR, details.requestId, "onHeadersReceived threw: " + errStr(e));
     }
-
-
-    Requests.delete(details.requestId);
     return details;
   }, filters, ["responseHeaders"]);
+
+  // Control surface for tests and tooling (Playwright worker.evaluate, CDP Runtime.evaluate on the worker):
+  //   await worker.evaluate(() => globalThis.__streamdl.list())
+  // Everything is async now: the state lives in the engine, which may be in another document.
+  (globalThis as any).__streamdl = {
+    api: 2,
+    /** Trace lines of this worker and of the engine, merged by time. */
+    logs: async (n = 200) => [...Logs, ...(await engineCall({ op: "logs", n: 5000 }).catch(() => []))].sort().slice(-n),
+    clearLogs: async () => { Logs.length = 0; await engineCall({ op: "clearLogs" }); },
+    /** Everything detected so far, as the popup sees it. */
+    list: () => engineCall({ op: "list" }),
+    get: (id: number) => engineCall({ op: "get", id }),
+    /** Requests seen but not yet answered (diagnostics). */
+    pending: () => [...Requests.values()].map(r => ({ ...r })),
+    /** Push a response through the real detection and listing path, as if the browser had seen it. */
+    detect: async (url: string, contentType: string, tabId = -1, referer = "") => {
+      const req: iReq = { id: "#API" + Date.now(), source: url, referer, tabId, fileType: null };
+      const fileType = detectFiletype(contentType.toLowerCase(), req);
+      if (fileType === null)
+        return { detected: false };
+      req.fileType = fileType;
+      await enqueue(req);
+      return { detected: true, fileType: FileTypes[fileType] };
+    },
+    start: (id: number) => engineCall({ op: "start", id }),
+    pause: (id: number) => engineCall({ op: "pause", id }),
+    stop: (id: number) => engineCall({ op: "stop", id }),
+    remove: (id: number) => engineCall({ op: "remove", id }),
+    rename: (id: number, fileName: string) => engineCall({ op: "rename", id, fileName }),
+    select: (id: number, video: number, audio: number) => engineCall({ op: "select", id, video, audio }),
+    /** Resolve once item `id` reaches the named state (e.g. "IDLE", "COMPLETED", "FAILED"), or reject on timeout. */
+    waitFor: (id: number, state: string, timeoutMs = 30000) => engineCall({ op: "waitFor", id, state, timeoutMs }),
+    /** Files the browser downloaded (chrome.downloads), for tests. */
+    downloads: () => chrome.downloads.search({}),
+  };
 });

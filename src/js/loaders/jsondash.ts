@@ -78,7 +78,7 @@ export class JSONDASH extends Loader {
     this.progressMode = 1;
   }
 
-  async fetch(tabId: number) {
+  async fetch(tabTitle?: string) {
     try {
       // Fetch manifest
       let res = await safeFetch(this.playlistUrl, this.referer);
@@ -157,9 +157,10 @@ export class JSONDASH extends Loader {
       ).replace(".json", ".mp4");
 
       // Signal fetched
-      await super.fetch(tabId);
+      await super.fetch(tabTitle);
     } catch (error: any) {
       console.error("Error fetching playlist:", error.message);
+      throw error;
     }
   }
 }
