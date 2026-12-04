@@ -26,6 +26,8 @@ added or extended (the `ENC1_*` / abysscdn rules are untouched).
   before, a lone `.ts` stream was saved as a `.ts` named `.mp4`. A download is COMPLETED only once the browser has
   finished writing the file.
 - `siterules.ts`: the `.m3u8` URL rule never matched (`\\.` in a regex literal); fixed, and anchored to the path.
+- HLS audio segments (`.aac`/`.mp3`) start with an ID3 timestamp tag each; concatenated, the demuxer stopped after the
+  first segment (audio 6 s of 2082 s on the real lecture). The tags are stripped before remuxing; the test fixtures carry them too.
 - Fixed popup: audio track list was not refreshed after fetch; `downloadCompleted` fell through to `downloadFailed`.
 - Plain files take their name from the URL when there is no Content-Disposition.
 - Trace log is always on (`globalThis.__streamdlLogs`, ring buffer); control API `globalThis.__streamdl` (api 2, async,
@@ -60,4 +62,5 @@ the API; each output is checked with `ffprobe` (streams, height, duration, A/V s
 - Only the default tab-title-based file names; no templates. Referer rules are per media host and persist until the
   browser session ends; custom headers (Cookies other than the browser's, Authorization) are not replayed.
 - Firefox path untested; service-worker restart (state lives in the offscreen document, but it was not exercised);
-  the real logged-in lecture page was not tried (left to the user: `probe_streamdl.py` on it).
+  the real lecture page was downloaded once by hand with `probe_streamdl.py --hold 330 --try-download 0 <url>`: 720p,
+  2082.78 s video and audio, decodes without errors, sound present at 60/1000/2000 s (lip-sync and playback not checked by ear).
