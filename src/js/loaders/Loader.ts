@@ -46,6 +46,22 @@ interface MUX {
   audioTracks: Track[]
 }
 
+/** Drop a leading ID3v2 tag from a segment given as chunks. */
+function stripId3(chunks: Uint8Array<ArrayBufferLike>[]): Uint8Array<ArrayBufferLike>[] {
+  if (chunks.length === 0 || chunks[0].length < 10 || chunks[0][0] !== 0x49 || chunks[0][1] !== 0x44 || chunks[0][2] !== 0x33)
+    return chunks;
+  const h = chunks[0];
+  const size = ((h[6] & 0x7f) << 21) | ((h[7] & 0x7f) << 14) | ((h[8] & 0x7f) << 7) | (h[9] & 0x7f);
+  let skip = 10 + size + ((h[5] & 0x10) ? 10 : 0);
+  const out: Uint8Array<ArrayBufferLike>[] = [];
+  for (const c of chunks) {
+    if (skip >= c.length) { skip -= c.length; continue; }
+    out.push(skip > 0 ? c.subarray(skip) : c);
+    skip = 0;
+  }
+  return out;
+}
+
 const PROGRESS_UPDATE_INTERVAL = 500;
 
 export enum ProgressMode {
@@ -343,8 +359,9 @@ export class Loader {
 
     // Copy segments to bytes array
     track.segments.forEach((source) => {
-      // Copy segment
-      bytes.push(source.bytes);
+      // Copy segment (HLS audio segments carry an ID3 timestamp tag each; in a concatenation the demuxer
+      // stops at the second one and the audio ends after the first segment)
+      bytes.push(/\.(aac|mp3)(\?|#|$)/i.test(source.url) ? stripId3(source.bytes) : source.bytes);
 
       // Clear segment
       source.bytes = [];
