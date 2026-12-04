@@ -212,6 +212,6 @@ export class Downloadable {
   }
 
   destroy() {
-    this.loader.pause();
+    this.loader.discard();
   }
 }

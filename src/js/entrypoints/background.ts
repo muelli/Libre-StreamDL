@@ -311,6 +311,8 @@ export default defineBackground(() => {
     /** Trace lines of this worker and of the engine, merged by time. */
     logs: async (n = 200) => [...Logs, ...(await engineCall({ op: "logs", n: 5000 }).catch(() => []))].sort().slice(-n),
     clearLogs: async () => { Logs.length = 0; await engineCall({ op: "clearLogs" }); },
+    /** Scratch directories (OPFS) the engine still holds; empty when no download is in progress. */
+    scratch: () => engineCall({ op: "scratch" }),
     /** Everything detected so far, as the popup sees it. */
     list: () => engineCall({ op: "list" }),
     get: (id: number) => engineCall({ op: "get", id }),

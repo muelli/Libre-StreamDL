@@ -23,6 +23,7 @@ import { Downloadable } from "../Downloadable";
 import { FileTypes } from "../FileTypes";
 import { DownloadStates } from "../DownloadStates";
 import { Log, LogType } from "../common";
+import { listScratch } from "../loaders/Scratch";
 import { EngineHost, hooks } from "./hooks";
 
 /** A response the detection layer (background) decided is downloadable. */
@@ -150,6 +151,7 @@ export class Engine {
       case "waitFor": return this.waitFor(id!, cmd.state, cmd.timeoutMs);
       case "logs": return ((globalThis as any).__streamdlLogs ?? []).slice(-(cmd.n ?? 200));
       case "clearLogs": ((globalThis as any).__streamdlLogs ?? []).length = 0; return;
+      case "scratch": return listScratch();
       default: throw new Error("unknown engine command: " + cmd.op);
     }
   }

@@ -51,6 +51,25 @@ qualities/audio tracks and defaults; popup shows them; a download is started by 
 the API; each output is checked with `ffprobe` (streams, height, duration, A/V start offset) and
 `ffmpeg -v error -f null -`; quality selection (low quality gives 90p); no ERROR line in the trace; no 403 at the media origin.
 
+## Big downloads (checkpoint, ROADMAP step 1 not finished)
+
+- Segments are written to a scratch folder in OPFS by `SegmentWorker` (ID3 stripped while writing); remux reads them
+  through a mediabunny `CustomSource` and writes the MP4 in chunks to OPFS; the finished file goes to `chrome.downloads`
+  via a blob URL of the OPFS `File`. Scratch is deleted after completion/stop/failure/remove and stale scratch at start.
+- Measured on a ~280 MB, 40-segment 720p fixture (anon memory of the Chromium tree): old code +1412 MB, now +240-260 MB.
+  **Still not flat**: growth is about 0.5 per output byte at larger sizes; cause not isolated (extension renderer, partly
+  live memory). The harness prints this and reports it as KNOWN; `--strict-memory` makes it fail (target: < 40% of output).
+- Behaviour changes: the MP4's index (`moov`) is now at the end (`fastStart: false`); pause/resume no longer duplicates a
+  segment; "stop" reports stopped even if nothing was saved.
+- Not tested: pause/resume/remove on the new path; Firefox at runtime (OPFS + sync access handle in a background-page
+  Worker, StreamTarget onto an OPFS writable, downloading an OPFS File). The Firefox build compiles.
+- Next: fetch-only spike (large fetches in a worker, with and without writes) to split download from remux memory.
+
+## Licensing
+
+Target licence is AGPL-3.0-or-later; StreamDL is GPL-3.0-or-later (compatible). Headers are not changed yet; relicense in one pass.
+Code from the former free (CC0) Video DownloadHelper repository may be reused with a provenance comment; nothing has been taken so far.
+
 ## Still missing compared to a full VDH replacement
 
 - DASH `.mpd` (rule exists, no loader: `VIDEO_DASH_XML` falls back to the base `Loader`), Vimeo JSON-DASH (loader exists, untested here).

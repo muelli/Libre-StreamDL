@@ -90,8 +90,7 @@ export class JSONDASH extends Loader {
       json.video.forEach((video, index) => {
         // Get video init segment
         let init_segment = video.init_segment;
-        let init_bytes: Uint8Array<ArrayBufferLike>[] = []
-        init_bytes.push(Uint8Array.from(atob(init_segment), c => c.charCodeAt(0)));
+        let init_bytes = Uint8Array.from(atob(init_segment), c => c.charCodeAt(0));
 
         // Initialize track
         let trackId = this.addVideoTrack(video.width + "x" + video.height);
@@ -99,7 +98,8 @@ export class JSONDASH extends Loader {
         // Save init segment
         this.addVideoTrackSegment(trackId, {
           url: "#",
-          bytes: init_bytes,
+          inline: init_bytes,
+          done: true,
           alotted: true,
           persistent: true
         });
@@ -112,7 +112,6 @@ export class JSONDASH extends Loader {
           // Set track segments info
           this.addVideoTrackSegment(trackId, {
             url: url,
-            bytes: [],
             alotted: false
           });
         });
@@ -120,8 +119,7 @@ export class JSONDASH extends Loader {
       json.audio.forEach((audio, index) => {
         // Get video init segment
         let init_segment = audio.init_segment;
-        let init_bytes: Uint8Array<ArrayBufferLike>[] = []
-        init_bytes.push(Uint8Array.from(atob(init_segment), c => c.charCodeAt(0)));
+        let init_bytes = Uint8Array.from(atob(init_segment), c => c.charCodeAt(0));
 
         // Initialize track
         let trackId = this.addAudioTrack(audio.codecs + "@" + Math.round(audio.avg_bitrate / 1000) + "kbps");
@@ -129,7 +127,8 @@ export class JSONDASH extends Loader {
         // Save init segment
         this.addAudioTrackSegment(trackId, {
           url: "#",
-          bytes: init_bytes,
+          inline: init_bytes,
+          done: true,
           alotted: true,
           persistent: true
         });
@@ -142,7 +141,6 @@ export class JSONDASH extends Loader {
           // Set track segments info
           this.addAudioTrackSegment(trackId, {
             url: url,
-            bytes: [],
             alotted: false
           });
         });

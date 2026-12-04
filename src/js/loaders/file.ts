@@ -30,7 +30,6 @@ export class FileLoader extends Loader {
     this.addVideoTrackSegment(this.addVideoTrack("File"),
       {
         url: source,
-        bytes: [],
         alotted: false
       }
     );

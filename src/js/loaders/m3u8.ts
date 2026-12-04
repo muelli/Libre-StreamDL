@@ -28,7 +28,6 @@ import { hooks } from "../engine/hooks";
 interface Segment {
   url: string,
   range?: { start: number, end: number },
-  bytes: Uint8Array<ArrayBufferLike>[],
   alotted: boolean,
   persistent?: boolean
 }
@@ -91,7 +90,7 @@ export class M3U8Loader extends Loader {
         out.push({
           url: new URL(map.uri, playlistUrl).href,
           range: map.byterange && { start: map.byterange.offset, end: map.byterange.offset + map.byterange.length - 1 },
-          bytes: [], alotted: false
+          alotted: false
         });
       }
       let range = undefined;
@@ -101,7 +100,7 @@ export class M3U8Loader extends Loader {
         previousOffset = offset + length;
         range = { start: offset, end: offset + (length - 1) };
       }
-      out.push({ url: new URL(s.uri, playlistUrl).href, range, bytes: [], alotted: false });
+      out.push({ url: new URL(s.uri, playlistUrl).href, range, alotted: false });
     }
     return out;
   }

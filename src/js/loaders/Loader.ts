@@ -23,7 +23,8 @@ import { EventEmitter } from "eventemitter3";
 import WorkerModule from "./SegmentWorker?worker";
 import { Log, LogType, safeFilename } from "../common";
 import { hooks } from "../engine/hooks";
-import { ALL_FORMATS, BlobSource, BufferTarget, Conversion, Input, Mp4OutputFormat, Output } from "mediabunny";
+import { concatSource, newScratch, removeScratch, scratchDir } from "./Scratch";
+import { ALL_FORMATS, Conversion, Input, Mp4OutputFormat, Output, StreamTarget } from "mediabunny";
 
 interface Segment {
   url: string,
@@ -31,8 +32,13 @@ interface Segment {
     start: number,
     end: number
   },
-  bytes: Uint8Array<ArrayBufferLike>[],
+  /** Assigned when the segment is handed to a worker; names its file in the scratch directory. */
+  id?: number,
   alotted: boolean,
+  /** The segment is in its scratch file (or in `inline`) and complete. */
+  done?: boolean,
+  /** Bytes known in advance (no download): e.g. an init segment. */
+  inline?: Uint8Array<ArrayBufferLike>,
   persistent?: boolean
 };
 
@@ -46,23 +52,9 @@ interface MUX {
   audioTracks: Track[]
 }
 
-/** Drop a leading ID3v2 tag from a segment given as chunks. */
-function stripId3(chunks: Uint8Array<ArrayBufferLike>[]): Uint8Array<ArrayBufferLike>[] {
-  if (chunks.length === 0 || chunks[0].length < 10 || chunks[0][0] !== 0x49 || chunks[0][1] !== 0x44 || chunks[0][2] !== 0x33)
-    return chunks;
-  const h = chunks[0];
-  const size = ((h[6] & 0x7f) << 21) | ((h[7] & 0x7f) << 14) | ((h[8] & 0x7f) << 7) | (h[9] & 0x7f);
-  let skip = 10 + size + ((h[5] & 0x10) ? 10 : 0);
-  const out: Uint8Array<ArrayBufferLike>[] = [];
-  for (const c of chunks) {
-    if (skip >= c.length) { skip -= c.length; continue; }
-    out.push(skip > 0 ? c.subarray(skip) : c);
-    skip = 0;
-  }
-  return out;
-}
-
 const PROGRESS_UPDATE_INTERVAL = 500;
+/** Chunk size for the output written to the scratch file (memory used while writing it). */
+const WRITE_CHUNK = 4 << 20;
 
 export enum ProgressMode {
   BYTES = 0,
@@ -85,7 +77,14 @@ export class Loader {
   /** Always remux the downloaded segments into an MP4 (HLS: MPEG-TS/ADTS/fMP4 segments are not an MP4 as they are). */
   remux = false;
   private saving = false;
-  workers: { worker: Worker, active: boolean }[];
+  /** The output was handed to the browser. */
+  private finished = false;
+  /** Scratch directory (OPFS) of the current download: segment files and the output. */
+  private scratch?: string;
+  private segmentIds = 0;
+  private lastProgressEmit = 0;
+  private byId = new Map<number, Segment>();
+  workers: { worker: Worker, active: boolean, ack?: () => void }[];
 
   get videoTrack(): Track { return this.muxTracks.videoTracks[this.videoTrackSelected] }
   get audioTrack(): Track { return this.muxTracks.audioTracks[this.audioTrackSelected] }
@@ -138,25 +137,25 @@ export class Loader {
       this.workers.forEach(worker => {
         worker.worker.onmessage = (e) => {
           switch (e.data.message) {
-            case "complete":
-              // Save video or audio track segment bytes
-              // segments.length = videoTrackSegments.length + audioTrackSegments.length in that order
-              if (e.data.index < this.videoTrack.segments.length)
-                this.videoTrack.segments[e.data.index].bytes = e.data.data.bytes;
-              else
-                this.audioTrack.segments[e.data.index - this.videoTrack.segments.length].bytes = e.data.data.bytes;
-
-              // Free worker
+            case "complete": {
+              // The segment is in its file; its id names the file
               worker.active = false;
-
-              // Assign next segment
-              this.startWorkers();
+              const segment = this.byId.get(e.data.index);
+              if (segment) {
+                segment.done = true;
+                this.startWorkers();
+              }
               break;
+            }
             case "progress":
               this.updateProgress(e.data.data.deltaBytes, e.data.data.segmentDone);
               break;
             case "interrupt":
               this.interruptDownload();
+              break;
+            case "cleared":
+              worker.ack?.();
+              worker.ack = undefined;
               break;
           }
         }
@@ -202,9 +201,11 @@ export class Loader {
     this.progress.doneBytes = 0;
     this.progress.doneSegments = 0;
     this.paused = false;
+    this.finished = false;
 
     try {
       await this.ensureWorkers();
+      this.scratch ??= await newScratch();
       await hooks.host.setReferer(this.requestUrls(), this.referer);
     } catch (e: any) {
       Log(LogType.ERROR, "#loader", "start failed: " + (e?.message ?? e));
@@ -229,56 +230,45 @@ export class Loader {
     return this.requestUrls();
   }
 
-  async startWorkers() {
-    if (this.paused)
+  startWorkers() {
+    if (this.paused || !this.scratch)
       return;
 
-    // Iterate through non alotted segments
-    for (const source of this.videoTrack.segments.filter(source => !source.alotted)) {
-      // Iterate through non active workers
-      for (const worker of this.workers.filter(worker => !worker.active)) {
-        // Assign segment to worker
-        worker.worker.postMessage({
-          message: "start",
-          index: this.videoTrack.segments.indexOf(source),
-          url: source.url,
-          referer: this.referer,
-          range: source.range
-        });
-        source.alotted = true;
-        worker.active = true;
-        this.emit("started");
+    // Hand the segments that have no worker yet to the free workers: video first, then audio
+    const pending = [...this.videoTrack.segments, ...this.audioTrack.segments].filter(s => !s.alotted);
+    for (const source of pending) {
+      const worker = this.workers.find(w => !w.active);
+      if (!worker)
         break;
-      }
-    }
-    // Iterate through non alotted segments
-    for (const source of this.audioTrack.segments.filter(source => !source.alotted)) {
-      // Iterate through non active workers
-      for (const worker of this.workers.filter(worker => !worker.active)) {
-        // Assign segment to worker
-        worker.worker.postMessage({
-          message: "start",
-          index: this.videoTrack.segments.length + this.audioTrack.segments.indexOf(source),
-          url: source.url,
-          referer: this.referer,
-          range: source.range
-        });
-        source.alotted = true;
-        worker.active = true;
-        this.emit("started");
-        break;
-      }
+      source.id = ++this.segmentIds;
+      this.byId.set(source.id, source);
+      worker.worker.postMessage({
+        message: "start",
+        index: source.id,
+        url: source.url,
+        referer: this.referer,
+        range: source.range,
+        dir: this.scratch,
+        file: source.id + ".seg",
+        // HLS audio segments carry an ID3 timestamp tag each; the tag is dropped while writing
+        strip: /\.(aac|mp3)(\?|#|$)/i.test(source.url)
+      });
+      source.alotted = true;
+      worker.active = true;
+      this.emit("started");
     }
 
     // Update progress
     this.updateProgress();
 
-    // Save concatenated file
-    if (!this.saving && this.videoTrack.segments.filter(source => source.bytes.length == 0).length == 0 && this.audioTrack.segments.filter(source => source.bytes.length == 0).length == 0) {
+    // Save the output once every segment of the selected tracks is complete
+    const complete = (t: Track) => t.segments.every(s => s.done || s.inline !== undefined);
+    if (!this.saving && !this.finished && complete(this.videoTrack) && complete(this.audioTrack)) {
       this.saving = true;
-      this.save().then(() => {
-        // Clear stored bytes
-        this.clear();
+      this.save().then(async () => {
+        this.finished = true;
+        // The browser has the file: the scratch files are no longer needed
+        await this.release();
 
         // Emit completed event
         this.emit("completed");
@@ -299,15 +289,14 @@ export class Loader {
   }
 
   stop() {
-    // Pause workers, save download and clear
+    // Pause workers, save what is complete, then delete the scratch files
     this.pause();
-    this.save().then(() => {
-      // Clear stored bytes
-      this.clear();
-
-      // Emit stopped event
-      this.emit("stopped");
-    });
+    this.save()
+      .catch((e: any) => Log(LogType.WARN, "#loader", "stop: nothing saved: " + (e?.message ?? e)))
+      .finally(async () => {
+        await this.release();
+        this.emit("stopped");
+      });
   }
 
   resume() {
@@ -321,73 +310,74 @@ export class Loader {
   }
 
   interruptDownload() {
-    // Pause workers, clear download and emit error
+    // Pause workers, delete the download and emit error
     this.pause();
-    this.clear();
+    void this.release();
     this.emit("error");
   }
 
-  clear() {
-    // Clear sources bytes and worker bytes
-    for (let i = 0; i < this.muxTracks.videoTracks.length; i++) {
-      this.muxTracks.videoTracks[i].segments.forEach(source => {
-        if (!source.persistent) {
-          source.bytes = [];
-          source.alotted = false;
+  /** The item is removed from the list: stop and delete what it holds on disk. */
+  discard() {
+    this.pause();
+    void this.release();
+  }
+
+  /**
+   * Forget the download's segments and delete its scratch directory. The workers close their files first, so
+   * the directory can be removed.
+   */
+  async release() {
+    const name = this.scratch;
+    this.scratch = undefined;
+    this.byId.clear();
+    for (const t of [...this.muxTracks.videoTracks, ...this.muxTracks.audioTracks])
+      for (const s of t.segments)
+        if (!s.persistent) {
+          s.alotted = false;
+          s.done = false;
+          s.id = undefined;
         }
-      });
-    }
-    for (let i = 0; i < this.muxTracks.audioTracks.length; i++) {
-      this.muxTracks.audioTracks[i].segments.forEach(source => {
-        if (!source.persistent) {
-          source.bytes = [];
-          source.alotted = false;
-        }
-      });
-    }
-    this.workers.forEach(worker => {
+
+    await Promise.all(this.workers.map(worker => new Promise<void>(resolve => {
+      const timer = setTimeout(resolve, 5000);
+      worker.ack = () => { clearTimeout(timer); resolve(); };
+      worker.active = false;
       worker.worker.postMessage({
         message: "clear"
       });
-      worker.active = false;
-    });
+    })));
+    if (name)
+      await removeScratch(name);
   }
 
-  trackToBlob(track: Track): Blob {
-    // Bytes array
-    let bytes: Uint8Array<ArrayBufferLike>[][] = [];
-
-    // Copy segments to bytes array
-    track.segments.forEach((source) => {
-      // Copy segment (HLS audio segments carry an ID3 timestamp tag each; in a concatenation the demuxer
-      // stops at the second one and the audio ends after the first segment)
-      bytes.push(/\.(aac|mp3)(\?|#|$)/i.test(source.url) ? stripId3(source.bytes) : source.bytes);
-
-      // Clear segment
-      source.bytes = [];
-      source.alotted = false;
-    });
-
-    // Concat bytes array and create blob
-    let blob = new Blob(([] as Uint8Array[]).concat(...bytes) as BlobPart[]);
-
-    // Clear bytes array
-    bytes = [];
-
-    // Send blob
-    return blob;
+  /** The segments of a track in order, as parts of one file: segment files, or the bytes known in advance. */
+  private async partsOf(track: Track): Promise<Blob[]> {
+    const parts: Blob[] = [];
+    const dir = this.scratch ? await scratchDir(this.scratch) : undefined;
+    for (const s of track.segments) {
+      if (s.inline !== undefined)
+        parts.push(new Blob([s.inline as BlobPart]));
+      else if (s.done && s.id !== undefined && dir)
+        parts.push(await (await dir.getFileHandle(s.id + ".seg")).getFile());
+    }
+    return parts;
   }
 
-  /** Remux one or two inputs (separate video and audio) into a single MP4. */
-  async MUX(videoBlob: Blob, audioBlob: Blob | null) {
+  /** Remux one or two inputs (separate video and audio) into one MP4 written to `writable`. */
+  async MUX(videoParts: Blob[], audioParts: Blob[] | null, writable: FileSystemWritableFileStream) {
     const output = new Output({
-      format: new Mp4OutputFormat({ fastStart: "in-memory" }),
-      target: new BufferTarget()
+      format: new Mp4OutputFormat({ fastStart: false }),   // moov at the end: 'reserve' needs maximumPacketCount, which Conversion does not give
+      // Writes are awaited one at a time (highWaterMark 1): no queue of unwritten chunks builds up in memory
+      target: new StreamTarget(new WritableStream<any>({
+        write: (chunk) => writable.write(chunk),
+        close: () => writable.close(),
+        abort: (reason) => writable.abort(reason)
+      }, { highWaterMark: 1 }), { chunked: true, chunkSize: WRITE_CHUNK })
     });
 
-    if (audioBlob) {
-      const videoInput = new Input({ formats: ALL_FORMATS, source: new BlobSource(videoBlob) });
-      const audioInput = new Input({ formats: ALL_FORMATS, source: new BlobSource(audioBlob) });
+    if (audioParts) {
+      const videoInput = new Input({ formats: ALL_FORMATS, source: concatSource(videoParts) });
+      const audioInput = new Input({ formats: ALL_FORMATS, source: concatSource(audioParts) });
       const videoConversion = await Conversion.init({
         input: videoInput, output: output, composable: true, audio: { discard: true }
       });
@@ -397,31 +387,50 @@ export class Loader {
       Log(LogType.TRACE, "#mux", "video+audio, discarded: " + JSON.stringify([...videoConversion.discardedTracks, ...audioConversion.discardedTracks].map(t => t.reason)));
       await output.start();
       await Promise.all([videoConversion.execute(), audioConversion.execute()]);
+      // Composable conversions leave finalizing to us; finalize() closes the writable
       await output.finalize();
     } else {
-      const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(videoBlob) });
+      const input = new Input({ formats: ALL_FORMATS, source: concatSource(videoParts) });
       const conversion = await Conversion.init({ input, output });
       Log(LogType.TRACE, "#mux", "single input, discarded: " + JSON.stringify(conversion.discardedTracks.map(t => t.reason)));
       if (!conversion.isValid)
         throw new Error("remux: nothing to convert");
       await conversion.execute();
     }
+  }
 
-    return new Blob([output.target.buffer as ArrayBuffer], { type: "video/mp4" });
+  /** Copy the parts one after another into `writable` (no remux). */
+  private async copyParts(parts: Blob[], writable: FileSystemWritableFileStream) {
+    let at = 0;
+    for (const p of parts) {
+      for (let o = 0; o < p.size; o += WRITE_CHUNK) {
+        const data = new Uint8Array(await p.slice(o, Math.min(o + WRITE_CHUNK, p.size)).arrayBuffer());
+        await writable.write({ type: "write", position: at + o, data });
+      }
+      at += p.size;
+    }
+    await writable.close();
   }
 
   async save() {
-    // Save downloaded file
+    // Save downloaded file: write it to the scratch directory, then hand the browser a URL for that file
+    if (!this.scratch)
+      throw new Error("nothing downloaded");
     const hasAudio = this.audioTrack && this.audioTrack.segments.length > 0;
-    const videoBlob = this.trackToBlob(this.videoTrack);
-    const audioBlob = hasAudio ? this.trackToBlob(this.audioTrack) : null;
-
-    let blob: Blob;
-    if (this.remux || audioBlob)
-      blob = await this.MUX(videoBlob, audioBlob);
-    else
-      blob = videoBlob;
-    const blobURL = URL.createObjectURL(blob);
+    const videoParts = await this.partsOf(this.videoTrack);
+    const audioParts = hasAudio ? await this.partsOf(this.audioTrack) : [];
+    const dir = await scratchDir(this.scratch);
+    const outHandle = await dir.getFileHandle("output.mp4", { create: true });
+    const writable: FileSystemWritableFileStream = await outHandle.createWritable();
+    try {
+      if (this.remux || audioParts.length > 0)
+        await this.MUX(videoParts, audioParts.length > 0 ? audioParts : null, writable);
+      else
+        await this.copyParts(videoParts, writable);
+    } catch (e) {
+      await writable.abort().catch(() => { });
+      throw e;
+    }
 
     // Set progress
     this.progress.eta = 0;
@@ -429,6 +438,7 @@ export class Loader {
     this.progressMode = 0;
 
     // Browser downloading; resolves when the file is on disk
+    const blobURL = URL.createObjectURL(await outHandle.getFile());
     try {
       await hooks.host.saveBlob(blobURL, this.fileName);
     } finally {
@@ -442,7 +452,7 @@ export class Loader {
 
     this.progress.doneSegments = 0;
     this.videoTrack.segments.forEach((source, i) => {
-      if (source.bytes.length > 0) {
+      if (source.done || source.inline !== undefined) {
         this.progress.segmentsStatus[i] = "complete";
         this.progress.doneSegments++;
       }
@@ -455,7 +465,7 @@ export class Loader {
     });
     this.audioTrack.segments.forEach((source, i) => {
       let j = this.videoTrack.segments.length + i;
-      if (source.bytes.length > 0) {
+      if (source.done || source.inline !== undefined) {
         this.progress.segmentsStatus[j] = "complete";
         this.progress.doneSegments++;
       }
@@ -486,7 +496,12 @@ export class Loader {
       this.progress.percent = 1;
     }
 
-    this.emit("progress", this.progress);
+    // One message per chunk is far too many for the browser's message channel; a few per second is enough
+    const now = Date.now();
+    if (now - this.lastProgressEmit >= PROGRESS_UPDATE_INTERVAL || this.progress.percent >= 1) {
+      this.lastProgressEmit = now;
+      this.emit("progress", this.progress);
+    }
   }
 
   addVideoTrack(name: string) {

@@ -69,7 +69,6 @@ export class M3U8ELoader extends Loader {
       this.addVideoTrackSegment(this.videoTrackSelected, {
         url: s.uri,
         range: range,
-        bytes: [],
         alotted: false
       });
     });
