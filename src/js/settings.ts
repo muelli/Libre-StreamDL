@@ -38,6 +38,8 @@ export interface Settings {
   links: boolean;
   /** "auto" follows the system. Other values are "light" and "dark". */
   theme: "auto" | "light" | "dark";
+  /** Keep a list of finished, failed and cancelled downloads (history.ts). */
+  keepHistory: boolean;
 }
 
 export const DEFAULTS: Settings = {
@@ -48,7 +50,8 @@ export const DEFAULTS: Settings = {
   subfolder: "",
   filenameTemplate: "{title}_{name}",
   links: true,
-  theme: "auto"
+  theme: "auto",
+  keepHistory: true
 };
 
 const clamp = (v: unknown, lo: number, hi: number, d: number) => {
@@ -66,7 +69,8 @@ export function normalize(raw: Record<string, any>): Settings {
     subfolder: typeof raw.subfolder === "string" ? cleanFolder(raw.subfolder) : DEFAULTS.subfolder,
     filenameTemplate: typeof raw.filenameTemplate === "string" && raw.filenameTemplate.trim() ? raw.filenameTemplate.trim() : DEFAULTS.filenameTemplate,
     links: raw.links === undefined ? DEFAULTS.links : !!raw.links,
-    theme: ["light", "dark"].includes(raw.theme) ? raw.theme : "auto"
+    theme: ["light", "dark"].includes(raw.theme) ? raw.theme : "auto",
+    keepHistory: raw.keepHistory === undefined ? DEFAULTS.keepHistory : !!raw.keepHistory
   };
 }
 
@@ -78,5 +82,6 @@ export function cleanFolder(folder: string): string {
 }
 
 export async function loadSettings(): Promise<Settings> {
-  return normalize(await browser.storage.local.get());
+  // Only the setting keys. storage.local also has the history.
+  return normalize(await browser.storage.local.get(Object.keys(DEFAULTS)));
 }

@@ -36,6 +36,7 @@ ap.add_argument("--headed", action="store_true", help="show the browser window (
 ap.add_argument("--strict-memory", action="store_true", help="fail when memory growth exceeds the target (known gap, off by default)")
 ap.add_argument("--keep", action="store_true", help="keep the profile and downloads directory and print where they are")
 ap.add_argument("--quick", action="store_true", help="skip the main detection/download/memory part (iteration on the later sections)")
+ap.add_argument("--only-new", action="store_true", help="with --quick: only the history and restart-recovery sections")
 args = ap.parse_args()
 
 FAILURES: list[str] = []
@@ -676,7 +677,8 @@ BIGS = (BIG_URL, BIGAV_URL)
 media_log = {"ok": 0, "denied": 0, "denied_urls": []}
 # /slow/ counts sent bytes. Thus a test sees transfers after pause, cancel or remove.
 SLOW_RATE = 3_000_000
-slow = {"active": 0, "bytes": 0, "requests": 0, "lock": threading.Lock()}
+# fast: no throttling (set by a test once the throttled part is checked)
+slow = {"active": 0, "bytes": 0, "requests": 0, "lock": threading.Lock(), "fast": False}
 # /flaky/ segments fail while flaky["fail"]. /once/ segments fail one time.
 flaky = {"fail": True, "seen": set()}
 
@@ -713,7 +715,8 @@ def serve_slow(h, method, rel):
                 left -= len(chunk)
                 with slow["lock"]:
                     slow["bytes"] += len(chunk)
-                time.sleep(len(chunk) / SLOW_RATE)
+                if not slow.get("fast"):
+                    time.sleep(len(chunk) / SLOW_RATE)
     except (BrokenPipeError, ConnectionResetError):
         pass
     finally:
@@ -843,6 +846,7 @@ DASH = {"dashnum": "dashnum/manifest.mpd", "dashtl": "dashtl/manifest.mpd", "das
 DRM_URL = "dashnum/drm.mpd"
 
 with sync_playwright() as p:
+    pw = p   # later code reuses the name p
     ctx = p.chromium.launch_persistent_context(
         profile, channel="chromium", headless=not args.headed,
         args=[f"--disable-extensions-except={args.ext}", f"--load-extension={args.ext}"],
@@ -1256,6 +1260,258 @@ with sync_playwright() as p:
     def entry(page, iid: int):
         return page.locator(f'.entry[data-id="{iid}"]')
 
+    # ------------------------------------------------------------- step 5: history and recovery after a restart
+    def ext_worker_targets(cdp):
+        return [t for t in cdp.send("Target.getTargets")["targetInfos"] if t["type"] == "service_worker" and ext_id in t["url"]]
+
+    def restart_worker(label: str):
+        """Stops the service worker as Chromium does when it is idle. Returns the new worker (woken by engine signals)."""
+        global sw
+        sw.evaluate("() => { globalThis.__testMarker = 1; }")
+        helper = ctx.new_page()
+        cdp = ctx.new_cdp_session(helper)
+        try:
+            for t in ext_worker_targets(cdp):
+                cdp.send("Target.closeTarget", {"targetId": t["targetId"]})
+            time.sleep(1.0)
+            # Wake the worker before an evaluate: an evaluate in a stopped worker does not return.
+            helper.goto(f"chrome-extension://{ext_id}/popup.html")
+            time.sleep(1.0)
+            sw = [w for w in ctx.service_workers if w.url.startswith(f"chrome-extension://{ext_id}/")][-1]
+            check(sw.evaluate("() => globalThis.__testMarker") is None, f"{label}: the service worker restarted (globals gone)")
+        except Exception as e:
+            check(False, f"{label}: the service worker restarted", str(e)[:200])
+        finally:
+            cdp.detach()
+            helper.close()
+
+    def slow_item(key: str):
+        """A page in a new tab and the throttled big playlist listed in it. Returns (page, tab id, item)."""
+        pg = ctx.new_page()
+        url = f"http://127.0.0.1:{page_port}/det.html?k=tracking&r={key}"
+        pg.goto(url)
+        pg.wait_for_function("document.title.includes('[')", timeout=15_000)
+        tab = api("tabIdOf", f"r={key}")
+        api("detect", M + "slow/" + BIG_URL, "application/x-mpegURL", tab, url)
+        it = wait_for(lambda: next((i for i in listing() if i["url"] == M + "slow/" + BIG_URL and i["tabId"] == tab and i["state"] == 1), None), 15)
+        check(it is not None, f"{key}: throttled big playlist listed")
+        return pg, tab, it
+
+    def run_to(iid: int, pct: float):
+        api("start", iid)
+        return wait_for(lambda: (api("get", iid)["progress"]["percent"] or 0) >= pct, 60)
+
+    def new_sections():
+        global sw, ctx
+        print("\n=== history")
+        api("clearLogs")
+        hp = ctx.new_page()
+        h_tab, h_items = det_page(hp, "links", {"det/f.mp4", "det/e.mp3"})
+        hf, he = h_items.get("det/f.mp4"), h_items.get("det/e.mp3")
+        page_url = f"http://127.0.0.1:{page_port}/det.html?k=links"
+        h0 = len(api("history"))
+        if hf and he:
+            api("start", hf["id"])
+            check(wait_state(hf["id"], "COMPLETED", 30_000), "history: small download COMPLETED")
+            hist = wait_for(lambda: len(api("history")) > h0 and api("history"), 5) or []
+            h = hist[0] if hist else {}
+            check(h.get("state") == "completed" and h.get("url") == M + "det/f.mp4" and h.get("page") == page_url and h.get("fileName") == hf["fileName"]
+                  and h.get("size", 0) > 0 and abs(h.get("date", 0) / 1000 - time.time()) < 60 and h.get("downloadId") is not None and h.get("title"),
+                  "history: completed download stored (title, url, page, date, size, file name, download id)", str(h)[:300])
+        _, _, sl = slow_item("hist")
+        if sl:
+            run_to(sl["id"], 0.05)
+            api("cancel", sl["id"])
+            check(wait_for(lambda: api("history")[0]["state"] == "cancelled" and api("history")[0]["url"] == M + "slow/" + BIG_URL, 5),
+                  "history: cancelled download stored", str(api("history")[:1])[:200])
+            api("remove", sl["id"])
+        flaky["fail"] = True
+        api("detect", M + "flaky/" + HLS3["disc"], "application/x-mpegURL", h_tab, page_url)
+        fl = wait_for(lambda: next((i for i in listing() if i["url"] == M + "flaky/" + HLS3["disc"] and i["tabId"] == h_tab and i["state"] == 1), None), 15)
+        if fl:
+            api("start", fl["id"])
+            wait_state(fl["id"], "FAILED", 20_000)
+            hist = api("history")
+            check(hist[0]["state"] == "failed" and "HTTP 404" in hist[0]["error"], "history: failed download stored with its error", str(hist[:1])[:200])
+            api("remove", fl["id"])
+        flaky["fail"] = False
+        check(not any(h["url"] == M + "det/e.mp3" for h in api("history")), "history: items that were not downloaded are not stored")
+
+        pp = popup(h_tab)
+        pp.locator("#view-history").click()
+        hist = api("history")
+        rows = pp.locator("#history .history-entry")
+        check(pp.locator("#history").is_visible() and pp.locator("#dl-entries").is_hidden() and rows.count() == len(hist),
+              "popup: 'History' view lists every stored entry", f"{rows.count()} of {len(hist)}")
+        first = rows.nth(0)
+        check(first.locator(".tag-failed").is_visible() and "HTTP 404" in first.locator(".error").inner_text(), "popup history: newest first, failed entry shows its error")
+        done = pp.locator(f'#history .history-entry[data-state="COMPLETED"]').first
+        check(done.locator('[data-action="show"]').is_visible() and done.locator('[data-action="redownload"]').is_visible(),
+              "popup history: completed entry offers 'Show file' and 'Download again'")
+        check(done.locator('[data-action="open-file"]').is_hidden(), "popup history: no 'Open' on Chromium (needs the downloads.open permission)")
+        check(pp.locator("#clearHistory").is_visible() and pp.locator("#clearButton").is_hidden(), "popup history: 'clear history' replaces 'clear list'")
+        unnamed = pp.evaluate("""() => [...document.querySelectorAll('button, select, input')].filter(b => b.offsetParent !== null)
+            .filter(b => !(b.getAttribute('aria-label') || b.title || b.textContent.trim())).map(b => b.outerHTML.slice(0, 80))""")
+        check(unnamed == [], "popup history: every visible control has a label", str(unnamed))
+        n_before = len(hist)
+        pp.locator('#history .history-entry[data-state="CANCELLED"] [data-action="remove"]').first.click()
+        check(wait_for(lambda: len(api("history")) == n_before - 1 and rows.count() == n_before - 1, 3),
+              "popup history: remove one entry", str(len(api("history"))))
+        # Download again: the item of the tab was cleared, so a new item comes from the history entry.
+        api("remove", hf["id"]) if hf else None
+        saves0 = sum(1 for l in api("logs", 5000) if "downloads.download ->" in l)
+        pp.locator('#history .history-entry[data-state="COMPLETED"] [data-action="redownload"]').first.click()
+        again = wait_for(lambda: next((i for i in listing() if i["url"] == M + "det/f.mp4" and i["via"] == "history"), None), 10)
+        check(again is not None and again["tabId"] == -1, "popup history: 'Download again' lists the item again", str(again)[:200])
+        if again:
+            check(wait_state(again["id"], "COMPLETED", 30_000), "history: download again -> COMPLETED (Referer of the stored page accepted)")
+            check(api("get", again["id"])["fileName"] == hf["fileName"], "history: download again keeps the stored file name", api("get", again["id"])["fileName"])
+            check(sum(1 for l in api("logs", 5000) if "downloads.download ->" in l) == saves0 + 1, "history: download again saves one file")
+        if os.environ.get("STREAMDL_SHOTS"):
+            pp.screenshot(path=os.path.join(os.environ["STREAMDL_SHOTS"], "popup-history.png"), full_page=True)
+        pp.locator("#clearHistory").click()
+        check(wait_for(lambda: api("history") == [], 3), "popup history: clear removes all entries")
+        check(rows.count() == 0 and pp.locator("#empty").is_visible(), "popup history: empty history shows the hint")
+        pp.close()
+
+        op = ctx.new_page()
+        op.goto(f"chrome-extension://{ext_id}/options.html")
+        op.wait_for_selector("#keepHistory")
+        check(op.locator("#keepHistory").is_checked(), "options: 'keep history' on by default")
+        api("start", again["id"]) if again else None
+        wait_state(again["id"], "COMPLETED", 30_000) if again else None
+        check(wait_for(lambda: len(api("history")) == 1, 3), "history: new entry after a download")
+        op.locator("#keepHistory").uncheck()
+        check(wait_for(lambda: api("history") == [] and api("settings")["keepHistory"] is False, 3), "options: 'keep history' off deletes the history")
+        if again:
+            api("start", again["id"])
+            wait_state(again["id"], "COMPLETED", 30_000)
+            time.sleep(0.5)
+            check(api("history") == [], "history: nothing stored while 'keep history' is off")
+        op.locator("#keepHistory").check()
+        time.sleep(0.3)
+        op.close()
+        if again:
+            api("remove", again["id"])
+        hp.close()
+
+        print("\n=== recovery: service worker restart during a download")
+        slow["fast"] = False
+        pg1, t1, it1 = slow_item("sw")
+        if it1:
+            pp = popup(t1)
+            dls0 = len(api("downloads"))
+            run_to(it1["id"], 0.1)
+            restart_worker("worker restart")
+            check(api("get", it1["id"])["state"] in (2, 3), "worker restart: the download still runs in the engine", str(api("get", it1["id"])["state"]))
+            p0 = api("get", it1["id"])["progress"]["doneBytes"]
+            check(wait_for(lambda: api("get", it1["id"])["progress"]["doneBytes"] > p0, 10), "worker restart: progress goes on")
+            slow["fast"] = True
+            check(wait_state(it1["id"], "COMPLETED", 120_000), "worker restart: the download COMPLETED")
+            dls = api("downloads")
+            check(len(dls) == dls0 + 1, "worker restart: one file saved", str(len(dls) - dls0))
+            if len(dls) == dls0 + 1:
+                verify_media(max(dls, key=lambda d: d["id"])["filename"], "download across a worker restart", 720, True, 385.0, 405.0)
+            check(wait_for(lambda: entry(pp, it1["id"]).locator(".tag-done").is_visible(), 5), "worker restart: the open popup connects again and shows 'Completed'")
+            check(api("history")[0]["state"] == "completed" and api("history")[0]["url"] == M + "slow/" + BIG_URL, "worker restart: history entry of the download")
+            check(scratch_empty() == [], "worker restart: no scratch left", str(api("scratch")))
+            pp.close()
+            # The new worker must not reuse the ids of the session rules (Referer) of the old one.
+            api("remove", it1["id"])
+            slow["fast"] = False
+            restart_worker("worker restart while idle")
+            _, _, it1b = slow_item("sw2")
+            if it1b:
+                slow["fast"] = True
+                api("start", it1b["id"])
+                check(wait_state(it1b["id"], "COMPLETED", 60_000), "worker restart: a new download after the restart COMPLETED (Referer rule set)")
+                api("remove", it1b["id"])
+        pg1.close()
+
+        print("\n=== recovery: engine restart (offscreen document closed) during a download")
+        slow["fast"] = False
+        pg2, t2, it2 = slow_item("eng")
+        if it2:
+            run_to(it2["id"], 0.1)
+            check(any(r["source"] == M + "slow/" + BIG_URL and r["state"] in ("STARTED", "INITIALIZING") for r in api("active")),
+                  "engine restart: the running download is stored", str(api("active"))[:200])
+            check(api("scratch") != [], "engine restart: the download has scratch data before the restart")
+            sw.evaluate("() => chrome.offscreen.closeDocument()")
+            items = wait_for(lambda: [i for i in listing() if i["url"] == M + "slow/" + BIG_URL and i["tabId"] == t2], 15) or []
+            rec = items[0] if items else None
+            check(len(items) == 1 and rec["state"] == 5 and rec["error"].startswith("Interrupted"),
+                  "engine restart: the download comes back as FAILED 'Interrupted', not lost and not RUNNING", str(items)[:300])
+            check(scratch_empty() == [], "engine restart: stale scratch of the dead download removed", str(api("scratch")))
+            quiet_network("engine restart")
+            check(any(h["state"] == "failed" and h["error"].startswith("Interrupted") for h in api("history")[:1]), "engine restart: history entry 'Interrupted'")
+            if rec:
+                check(rec["fileName"] == it2["fileName"], "engine restart: file name kept", rec["fileName"])
+                pp = popup(t2)
+                e2 = entry(pp, rec["id"])
+                check(e2.locator(".tag-failed").is_visible() and e2.locator('[data-action="retry"]').is_visible() and "Interrupted" in e2.locator(".error").inner_text(),
+                      "popup: interrupted download shows 'Failed', the reason and Retry")
+                # A second engine restart must not lose the interrupted item or add it to the history again.
+                n_hist = len(api("history"))
+                sw.evaluate("() => chrome.offscreen.closeDocument()")
+                rec2 = wait_for(lambda: next((i for i in listing() if i["url"] == M + "slow/" + BIG_URL and i["tabId"] == t2), None), 15)
+                check(rec2 is not None and rec2["state"] == 5, "engine restart again: the interrupted item stays")
+                check(len(api("history")) == n_hist, "engine restart again: no second history entry")
+                pp.close()
+                pp = popup(t2)
+                slow["fast"] = True
+                dls0 = len(api("downloads"))
+                entry(pp, rec2["id"]).locator('[data-action="retry"]').click()
+                check(wait_state(rec2["id"], "COMPLETED", 120_000), "engine restart: Retry from the popup -> COMPLETED")
+                dls = api("downloads")
+                if len(dls) == dls0 + 1:
+                    verify_media(max(dls, key=lambda d: d["id"])["filename"], "retried interrupted download", 720, True, 385.0, 405.0)
+                check(api("active") == [], "engine restart: nothing stored as running after the retry", str(api("active"))[:200])
+                pp.close()
+                api("remove", rec2["id"])
+        pg2.close()
+
+        print("\n=== recovery and history after a browser restart")
+        slow["fast"] = False
+        pg3, t3, it3 = slow_item("br")
+        hist_before = api("history")
+        if it3:
+            run_to(it3["id"], 0.1)
+            time.sleep(0.3)
+        ctx.close()
+        ctx = pw.chromium.launch_persistent_context(
+            profile, channel="chromium", headless=not args.headed,
+            args=[f"--disable-extensions-except={args.ext}", f"--load-extension={args.ext}"],
+            ignore_default_args=["--disable-extensions"], downloads_path=dl_dir, accept_downloads=True)
+        sw = next((w for w in ctx.service_workers if w.url.startswith("chrome-extension://")), None) \
+            or ctx.wait_for_event("serviceworker", timeout=15_000)
+        rec3 = wait_for(lambda: next((i for i in listing() if i["url"] == M + "slow/" + BIG_URL), None), 15)
+        hist = api("history")
+        check(len(hist_before) > 0 and hist[1:] == hist_before, "browser restart: the history is still there", f"{len(hist)} vs {len(hist_before)}")
+        if it3:
+            check(rec3 is not None and rec3["state"] == 5 and rec3["error"].startswith("Interrupted"), "browser restart: the running download shows as FAILED 'Interrupted'", str(rec3)[:200])
+            check(hist[0]["state"] == "failed" and hist[0]["url"] == M + "slow/" + BIG_URL, "browser restart: history entry of the interrupted download")
+            check(scratch_empty() == [], "browser restart: no scratch left", str(api("scratch")))
+            pp = popup(-1)
+            pp.locator("#view-history").click()
+            check(pp.locator("#history .history-entry").count() == len(api("history")), "browser restart: popup shows the history")
+            pp.close()
+            if rec3:
+                slow["fast"] = True
+                api("start", rec3["id"])
+                check(wait_state(rec3["id"], "COMPLETED", 120_000), "browser restart: Retry of the interrupted download -> COMPLETED")
+        slow["fast"] = False
+        logs = api("logs", 5000)
+        errors = [l for l in logs if " - ERROR - " in l and "segment failed: " not in l]
+        check(not errors, "recovery: no ERROR lines in the trace log after the restart", "\n    " + "\n    ".join(e[:300] for e in errors[:8]))
+
+    if args.only_new:
+        new_sections()
+        ctx.close()
+        shutil.rmtree(profile, ignore_errors=True)
+        shutil.rmtree(dl_dir, ignore_errors=True)
+        print("\n" + ("ALL PASSED" if not FAILURES else f"{len(FAILURES)} FAILED:\n  - " + "\n  - ".join(FAILURES)))
+        sys.exit(1 if FAILURES else 0)
+
     sw.evaluate("() => globalThis.__streamdl.clearLogs()")
     denied0 = media_log["denied"]
     shots = os.environ.get("STREAMDL_SHOTS", "")
@@ -1580,6 +1836,7 @@ with sync_playwright() as p:
     errors = [l for l in logs5 if " - ERROR - " in l and "segment failed: " not in l]
     check(not errors, "usability: no ERROR lines in the trace log (besides the provoked segment failures)", "\n    " + "\n    ".join(e[:300] for e in errors[:8]))
     check(media_log["denied"] == denied0, "usability: no request refused by the media origin", str(media_log["denied_urls"][-3:]))
+    new_sections()
     ctx.close()
 
 if not args.keep:

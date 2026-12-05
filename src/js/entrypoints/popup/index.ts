@@ -33,10 +33,11 @@
  * LICENSES/GPL-3.0-or-later.txt).
  */
 
-// The popup shows the items of this tab, of all tabs, or the active downloads.
+// The popup shows the items of this tab, of all tabs, the active downloads, or the download history.
 // The engine has the state. This page only draws the entries that it gets and sends commands.
 // Port "popup" sends "list" first, then entryAdded/entryUpdated/entryRemoved/progressChanged.
 // All text from pages (names, URLs, track names) goes in with textContent, never as HTML.
+// The history comes from storage.local (history.ts). Changes to it go to the background, the only writer.
 
 import "@fortawesome/fontawesome-free/css/all.css";
 import "./style.css";
@@ -44,8 +45,9 @@ import "./style.css";
 import { FileTypes } from "../../FileTypes";
 import { DownloadStates } from "../../DownloadStates";
 import { applyTheme, localize, t } from "../../i18n";
+import { HISTORY_KEY, loadHistory, type HistoryEntry } from "../../history";
 
-type View = "tab" | "all" | "downloads";
+type View = "tab" | "all" | "downloads" | "history";
 interface Entry {
   id: number; type: string; url: string; fileName: string; state: DownloadStates; tabId: number;
   progress: any; drm: boolean; protected: boolean; live: boolean; startable: boolean; fetched: boolean;
@@ -59,6 +61,10 @@ const ACTIVE = new Set([S.INITIALIZING, S.STARTED, S.PAUSED, S.QUEUED]);
 const entries = new Map<number, Entry>();
 const panel = document.querySelector<HTMLElement>("#dl-entries")!;
 const template = document.querySelector<HTMLTemplateElement>("#entry-template")!;
+const historyPanel = document.querySelector<HTMLElement>("#history")!;
+const historyTemplate = document.querySelector<HTMLTemplateElement>("#history-template")!;
+let history: HistoryEntry[] = [];
+let keepHistory = true;
 let view: View = "tab";
 let viewPicked = false;
 let activeTabId: number | undefined;
@@ -89,7 +95,7 @@ function host(url: string): string {
   try { return new URL(url).hostname; } catch { return ""; }
 }
 
-function kindOf(e: Entry): { icon: string, label: string, category: string } {
+function kindOf(e: { type: string | FileTypes }): { icon: string, label: string, category: string } {
   switch (e.type as any) {
     case FileTypes.VIDEO_M3U8_REMOTE: case FileTypes.VIDEO_M3U8_INLINE: return { icon: "fa-tower-broadcast", label: "HLS", category: "stream" };
     case FileTypes.VIDEO_DASH_XML: case FileTypes.VIDEO_DASH_JSON: return { icon: "fa-satellite-dish", label: "DASH", category: "stream" };
@@ -265,7 +271,7 @@ function visible(e: Entry): boolean {
 }
 
 function refreshView() {
-  const counts: Record<View, number> = { tab: 0, all: 0, downloads: 0 };
+  const counts: Record<View, number> = { tab: 0, all: 0, downloads: 0, history: history.length };
   for (const e of entries.values()) {
     counts.all++;
     if (e.tabId === activeTabId) counts.tab++;
@@ -276,6 +282,18 @@ function refreshView() {
     b.setAttribute("aria-selected", String(v === view));
     b.tabIndex = v === view ? 0 : -1;
     b.querySelector(".count")!.textContent = counts[v] ? String(counts[v]) : "";
+  }
+  const inHistory = view === "history";
+  panel.hidden = inHistory;
+  historyPanel.hidden = !inHistory;
+  document.querySelector<HTMLElement>("#clearButton")!.hidden = inHistory;
+  document.querySelector<HTMLElement>("#clearHistory")!.hidden = !inHistory || history.length === 0;
+  if (inHistory) {
+    const empty = document.querySelector<HTMLElement>("#empty")!;
+    empty.hidden = history.length > 0;
+    empty.textContent = keepHistory ? t("emptyHistory") : t("historyOff");
+    document.querySelector<HTMLElement>("#downloadAll")!.hidden = true;
+    return;
   }
   panel.setAttribute("aria-labelledby", "view-" + view);
   let shown = 0, idle = 0;
@@ -306,6 +324,87 @@ function defaultView() {
     return;
   const inTab = [...entries.values()].some(e => e.tabId === activeTabId);
   setView(inTab || entries.size === 0 ? "tab" : "all", false);
+}
+
+// ---- history -------------------------------------------------------------------------------------------------------
+
+const HISTORY_TAG: Record<HistoryEntry["state"], [string, string]> = {
+  completed: ["tag-done", "stateCompleted"], failed: ["tag-failed", "stateFailed"], cancelled: ["tag-cancelled", "stateCancelled"]
+};
+
+/** Draws the history list again. It has at most HISTORY_MAX entries, so this is fast. */
+function drawHistory() {
+  historyPanel.replaceChildren(...history.map(h => {
+    const el = historyTemplate.content.firstElementChild!.cloneNode(true) as HTMLElement;
+    el.dataset.hid = h.id;
+    el.dataset.state = h.state.toUpperCase();
+    localize(el);
+    el.querySelector(".type")!.className = "type fas " + kindOf(h).icon;
+    const name = el.querySelector<HTMLElement>(".name")!;
+    name.textContent = h.fileName || h.title;
+    name.title = h.title;
+    const [cls, key] = HISTORY_TAG[h.state] ?? HISTORY_TAG.failed;
+    const tag = document.createElement("span");
+    tag.className = "tag " + cls;
+    tag.textContent = t(key);
+    el.querySelector(".tags")!.replaceChildren(tag);
+    const meta = el.querySelector<HTMLElement>(".meta")!;
+    meta.textContent = [host(h.page || h.url), h.size !== null && h.size !== undefined ? bytes(h.size) : "", new Date(h.date).toLocaleString()].filter(Boolean).join(" · ");
+    meta.title = h.url;
+    const err = el.querySelector<HTMLElement>(".error")!;
+    err.hidden = !h.error;
+    err.textContent = h.error;
+    const saved = h.state === "completed" && h.downloadId !== undefined && h.downloadId !== null;
+    // Chromium needs the extra "downloads.open" permission for this. We do not ask for it (PERMISSIONS.md).
+    el.querySelector<HTMLElement>('[data-action="open-file"]')!.hidden = !saved || !!import.meta.env.CHROME;
+    el.querySelector<HTMLElement>('[data-action="show"]')!.hidden = !saved;
+    el.querySelector(".actions")!.addEventListener("click", ev => void onHistoryAction(h, (ev.target as HTMLElement).closest<HTMLElement>("[data-action]")?.dataset.action));
+    return el;
+  }));
+  refreshView();
+}
+
+/** True when the browser still has the file of this download. */
+async function fileExists(downloadId: number): Promise<boolean> {
+  try {
+    const [d] = await browser.downloads.search({ id: downloadId });
+    return !!d && d.exists !== false && d.state === "complete";
+  } catch {
+    return false;
+  }
+}
+
+async function onHistoryAction(h: HistoryEntry, action: string | undefined) {
+  switch (action) {
+    case "open-file": case "show":
+      if (h.downloadId === undefined || !await fileExists(h.downloadId)) {
+        notify(t("fileGone"));
+        return;
+      }
+      try {
+        await (action === "show" ? browser.downloads.show(h.downloadId) : browser.downloads.open(h.downloadId));
+      } catch {
+        notify(t("fileGone"));
+      }
+      break;
+    case "redownload":
+      send("historyRedownload", { id: h.id });
+      notify(t("redownloadStarted"));
+      break;
+    case "copy":
+      try {
+        await navigator.clipboard.writeText(h.url);
+        notify(t("urlCopied"));
+      } catch {
+        notify(t("copyFailed"));
+      }
+      break;
+    case "remove":
+      send("historyRemove", { id: h.id });
+      history = history.filter(x => x.id !== h.id);
+      drawHistory();
+      break;
+  }
 }
 
 // ---- commands ------------------------------------------------------------------------------------------------------
@@ -482,11 +581,36 @@ async function main() {
       if (visible(e) && e.state === S.IDLE && e.startable && !e.protected)
         send("start", { downloadId: e.id });
   });
+  document.querySelector("#clearHistory")!.addEventListener("click", () => {
+    send("historyClear");
+    history = [];
+    drawHistory();
+  });
   document.querySelector("#optionsButton")!.addEventListener("click", () => browser.runtime.openOptionsPage());
 
+  try {
+    keepHistory = (await browser.storage.local.get("keepHistory")).keepHistory !== false;
+    history = await loadHistory();
+  } catch { }
+  browser.storage.onChanged.addListener((changes: any, area: string) => {
+    if (area !== "local")
+      return;
+    if (changes.keepHistory)
+      keepHistory = changes.keepHistory.newValue !== false;
+    if (changes[HISTORY_KEY] || changes.keepHistory) {
+      history = Array.isArray(changes[HISTORY_KEY]?.newValue) ? changes[HISTORY_KEY].newValue : changes[HISTORY_KEY] ? [] : history;
+      drawHistory();
+    }
+  });
+  drawHistory();
+  connect();
+}
+
+/** A new service worker closes the old port. Connect again. The background then sends the full list. */
+function connect() {
   port = browser.runtime.connect({ name: "popup" });
   port.onMessage.addListener(onSignal);
-  refreshView();
+  port.onDisconnect.addListener(() => setTimeout(connect, 200));
 }
 
 void main();

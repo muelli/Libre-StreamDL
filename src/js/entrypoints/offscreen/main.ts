@@ -44,18 +44,35 @@ import { Log, LogType } from "../../common";
 
 const toBackground = (m: any) => chrome.runtime.sendMessage({ target: "sw", ...m });
 
+/** The service worker stopped before it answered. A new worker starts with the next message. */
+const workerGone = (e: any) => /message channel closed|message port closed|Receiving end does not exist/i.test(String(e?.message ?? e));
+
 async function hostCall(m: any) {
-  const r = await toBackground(m);
-  if (!r?.ok)
-    throw new Error(r?.error ?? "background did not answer");
-  return r.result;
+  // Each host call can run again: saveBlob finds its earlier download (background.ts).
+  for (let attempt = 1; ; attempt++) {
+    let r: any;
+    try {
+      r = await toBackground(m);
+    } catch (e) {
+      if (attempt >= 3 || !workerGone(e))
+        throw e;
+      Log(LogType.WARN, "#ENGINE", m.host + ": the service worker stopped, call " + (attempt + 1));
+      continue;
+    }
+    if (!r?.ok)
+      throw new Error(r?.error ?? "background did not answer");
+    return r.result;
+  }
 }
 
 const engine = new Engine({
   emit: (signal) => { toBackground({ signal }).catch(() => { /* popup closed: nobody listens */ }); },
   saveBlob: (url, filename) => hostCall({ host: "saveBlob", url, filename }),
   setReferer: (urls, referer) => hostCall({ host: "setReferer", urls, referer }),
-  getSettings: () => hostCall({ host: "getSettings" })
+  getSettings: () => hostCall({ host: "getSettings" }),
+  saveActive: (list) => hostCall({ host: "saveActive", list }),
+  loadActive: () => hostCall({ host: "loadActive" }),
+  addHistory: (entry) => hostCall({ host: "addHistory", entry })
 });
 
 self.addEventListener("error", (e: any) => Log(LogType.ERROR, "#ENGINE", "uncaught: " + e.message + " @" + e.filename + ":" + e.lineno));

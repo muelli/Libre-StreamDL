@@ -226,5 +226,35 @@
  },
  "optSaved": {
   "message": "Gespeichert"
+ },
+ "viewHistory": {
+  "message": "Verlauf"
+ },
+ "clearHistory": {
+  "message": "Verlauf leeren"
+ },
+ "openFile": {
+  "message": "Öffnen"
+ },
+ "removeFromHistory": {
+  "message": "Aus dem Verlauf entfernen"
+ },
+ "stateCancelled": {
+  "message": "Abgebrochen"
+ },
+ "emptyHistory": {
+  "message": "Noch keine beendeten Downloads. Abgeschlossene, fehlgeschlagene und abgebrochene Downloads erscheinen hier."
+ },
+ "historyOff": {
+  "message": "Der Verlauf ist ausgeschaltet (Einstellungen)."
+ },
+ "redownloadStarted": {
+  "message": "Download erneut gestartet"
+ },
+ "optHistory": {
+  "message": "Download-Verlauf speichern"
+ },
+ "optHistoryHint": {
+  "message": "Abgeschlossene, fehlgeschlagene und abgebrochene Downloads (Name, Adresse, Seite, Datum, Größe). Nur in diesem Browser gespeichert, höchstens 200 Einträge. Ausschalten löscht den Verlauf."
  }
 }

@@ -39,6 +39,7 @@ function show(s: Settings) {
   field("threads").value = String(s.threads);
   field("minFileSizeKiB").value = String(Math.round(s.minFileSize / 1024));
   field("links").checked = s.links;
+  field("keepHistory").checked = s.keepHistory;
   field<HTMLSelectElement>("theme").value = s.theme;
   example(s);
   applyTheme(s.theme);
@@ -58,6 +59,7 @@ function read(): Settings {
     threads: field("threads").value,
     minFileSize: Number(field("minFileSizeKiB").value) * 1024,
     links: field("links").checked,
+    keepHistory: field("keepHistory").checked,
     theme: field<HTMLSelectElement>("theme").value
   });
 }

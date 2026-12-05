@@ -41,6 +41,7 @@ import { DownloadStates } from "../DownloadStates";
 import { Log, LogType, safeFilename } from "../common";
 import { listScratch } from "../loaders/Scratch";
 import { EngineHost, hooks } from "./hooks";
+import type { ActiveRecord, HistoryEntry } from "../history";
 
 /** A response that the background detection marks as downloadable. */
 export interface DetectedReq {
@@ -58,6 +59,9 @@ export interface DetectedReq {
 
 /** These states use one of the `maxDownloads` slots. */
 const ACTIVE = new Set([DownloadStates.INITIALIZING, DownloadStates.STARTED]);
+/** These states have data that a new engine cannot get back. Engine.persist stores them. */
+const RUNNING = new Set([DownloadStates.INITIALIZING, DownloadStates.STARTED, DownloadStates.PAUSED, DownloadStates.QUEUED]);
+export const INTERRUPTED_ERROR = "Interrupted: the download engine stopped (browser or extension restart). Retry to download again.";
 const FILE_TYPES = new Set([FileTypes.VIDEO_FILE, FileTypes.AUDIO_FILE]);
 const STREAM_TYPES = new Set([FileTypes.VIDEO_M3U8_REMOTE, FileTypes.VIDEO_M3U8_INLINE, FileTypes.VIDEO_DASH_XML, FileTypes.VIDEO_DASH_JSON]);
 /** Smaller media files are tracking pixels, ad beacons, UI sounds or probes (settings: minFileSize). */
@@ -87,9 +91,154 @@ export class Engine {
   /** Tabs that use EME (MediaKeys attached). Their streams are marked as possibly DRM-protected. */
   private drmTabs = new Set<number>();
   private queue: Promise<unknown> = Promise.resolve();
+  /** Resolves when the downloads of an earlier engine are in the list. Commands wait for it. */
+  readonly ready: Promise<void>;
 
   constructor(host: EngineHost) {
     hooks.host = host;
+    this.ready = this.recover().catch(e => Log(LogType.ERROR, "#ENGINE", "recovery failed: " + errStr(e)));
+  }
+
+  /** Makes an item. State changes update the queue, the stored state and the history. */
+  private makeItem(id: number, source: string, tabId: number, type: FileTypes, referer: string | undefined): Downloadable {
+    let last: DownloadStates | undefined;
+    const d: Downloadable = new Downloadable(id, source, tabId, type, referer, (type, data) => {
+      hooks.host.emit({ type, data });
+      if (type !== "entryUpdated")
+        return;
+      const state: DownloadStates = data.entry.state;
+      // A download ended or paused, so a queued download can start.
+      if (!ACTIVE.has(state))
+        this.schedulePump();
+      if (state === last)
+        return;
+      last = state;
+      this.persist();
+      if (state === DownloadStates.COMPLETED || state === DownloadStates.STOPPED)
+        this.record(d, "completed");
+      else if (state === DownloadStates.FAILED)
+        this.record(d, "failed");
+    });
+    return d;
+  }
+
+  /**
+   * The previous engine (offscreen document or background page) stopped while downloads ran.
+   * Their OPFS files are gone: Scratch.ts removes stale directories at start.
+   * Each download comes back as a FAILED item with Retry. Thus no download vanishes or stays RUNNING.
+   */
+  private async recover() {
+    const list = await hooks.host.loadActive();
+    for (const rec of list) {
+      let d: Downloadable;
+      try {
+        d = this.makeItem(this.Downloadables.length, rec.source, rec.tabId, rec.type, rec.referer);
+      } catch (e) {
+        Log(LogType.ERROR, "#ENGINE", "could not recover " + rec.source + ": " + errStr(e));
+        continue;
+      }
+      d.via = rec.via ?? "";
+      d.tabTitle = rec.tabTitle;
+      d.needsFetch = true;
+      d.interrupted = true;
+      d.restore = { fileName: rec.fileName, selected: rec.selected };
+      d.loader.fileName = rec.fileName || d.loader.fileName;
+      d.loader.error = INTERRUPTED_ERROR;
+      // Only the first engine that finds the download adds it to the history.
+      if (rec.state !== "INTERRUPTED")
+        d.startedAt = Date.now();
+      this.Downloadables.push(d);
+      d.announced = true;
+      d.state = DownloadStates.FAILED;
+      hooks.host.emit({ type: "entryAdded", data: { downloadId: d.id, entry: d.serialize() } });
+      Log(LogType.WARN, "#" + d.id, "RECOVERED as interrupted (was " + rec.state + "): " + rec.source);
+    }
+    this.persist();
+  }
+
+  private persistChain: Promise<unknown> = Promise.resolve();
+  private persistTimer?: ReturnType<typeof setTimeout>;
+  /** Stores the running and interrupted downloads. One write for a group of changes, in sequence. */
+  private persist() {
+    this.persistTimer ??= setTimeout(() => {
+      this.persistTimer = undefined;
+      const list: ActiveRecord[] = this.Downloadables.filter(d => d && d.announced && (RUNNING.has(d.state) || d.interrupted)).map(d => ({
+        source: d.source, type: d.type, referer: d.referer, tabId: d.tabId, tabTitle: d.tabTitle,
+        fileName: d.restore?.fileName ?? d.loader.fileName,
+        selected: d.restore?.selected ?? { video: d.loader.videoTrackSelected, audio: d.loader.audioTrackSelected, subtitle: d.loader.subtitleSelected },
+        via: d.via, state: d.interrupted ? "INTERRUPTED" : DownloadStates[d.state]
+      }));
+      this.persistChain = this.persistChain.then(() => hooks.host.saveActive(list))
+        .catch(e => Log(LogType.WARN, "#ENGINE", "could not store the running downloads: " + errStr(e)));
+    }, 0);
+  }
+
+  /** Adds the end of a download to the history. Only downloads that ran, one entry for each run. */
+  private record(d: Downloadable, state: HistoryEntry["state"]) {
+    if (d.startedAt === undefined)
+      return;
+    d.startedAt = undefined;
+    const e = d.serialize();
+    const entry: HistoryEntry = {
+      id: Date.now().toString(36) + "-" + d.id + "-" + Math.random().toString(36).slice(2, 6),
+      title: d.tabTitle || d.loader.fileName, url: d.source, page: d.referer, date: Date.now(),
+      size: state === "completed" ? e.size : null, fileName: d.loader.fileName, state,
+      error: state === "failed" ? d.loader.error : "", downloadId: state === "completed" ? d.loader.downloadId : undefined,
+      type: d.type, selected: e.selected
+    };
+    hooks.host.addHistory(entry).catch(err => Log(LogType.WARN, "#" + d.id, "could not add to the history: " + errStr(err)));
+  }
+
+  /** Gets the playlist data of an item that has none (recovered, or from the history). False when this fails. */
+  private async prepare(d: Downloadable): Promise<boolean> {
+    d.needsFetch = false;
+    d.loader.error = "";
+    d.state = DownloadStates.FETCHING;
+    try {
+      await hooks.host.setReferer([d.source], d.referer);
+    } catch (e) {
+      Log(LogType.WARN, "#" + d.id, "could not set the Referer for " + d.source + ": " + errStr(e));
+    }
+    await d.start0(d.tabTitle);
+    if (d.state === DownloadStates.FAILED) {
+      d.needsFetch = true;
+      return false;
+    }
+    const r = d.restore;
+    d.restore = undefined;
+    if (r?.fileName)
+      d.loader.fileName = r.fileName;
+    if (r?.selected)
+      this.select(d.id, r.selected.video, r.selected.audio, r.selected.subtitle);
+    const key = norm(d.source);
+    for (const u of d.loader.claimedUrls())
+      if (norm(u) !== key && !this.claimed.has(norm(u)))
+        this.claimed.set(norm(u), d.id);
+    d.update();
+    return true;
+  }
+
+  /** Downloads a history entry again. It uses a listed item with the same URL that does not run. */
+  private async redownload(h: HistoryEntry): Promise<number> {
+    const key = norm(h.url);
+    let d = this.Downloadables.find(x => x && x.announced && norm(x.source) === key && !RUNNING.has(x.state) && x.state !== DownloadStates.FETCHING);
+    if (!d) {
+      d = this.makeItem(this.Downloadables.length, h.url, -1, h.type, h.page);
+      d.via = "history";
+      d.tabTitle = h.title;
+      d.needsFetch = true;
+      d.restore = { fileName: h.fileName, selected: h.selected };
+      d.loader.fileName = h.fileName || d.loader.fileName;
+      this.Downloadables.push(d);
+      d.announced = true;
+      hooks.host.emit({ type: "entryAdded", data: { downloadId: d.id, entry: d.serialize() } });
+      Log(LogType.SUCCESS, "#" + d.id, "LISTING (from the history) " + h.url);
+      // A new item is in state FETCHING. start() does not prepare such an item.
+      if (!await this.prepare(d))
+        return d.id;
+    }
+    await this.start(d);
+    return d.id;
   }
 
   /** Processes one detection at a time, so a master playlist claims its variants before they arrive. */
@@ -128,12 +277,7 @@ export class Engine {
     const id = this.Downloadables.length;
     let d: Downloadable;
     try {
-      d = new Downloadable(id, req.source, req.tabId, req.fileType, req.referer, (type, data) => {
-        hooks.host.emit({ type, data });
-        // A download ended or paused, so a queued download can start.
-        if (type === "entryUpdated" && !ACTIVE.has(data.entry.state))
-          this.schedulePump();
-      });
+      d = this.makeItem(id, req.source, req.tabId, req.fileType, req.referer);
     } catch (e) {
       Log(LogType.ERROR, req.id, "Downloadable constructor threw for " + req.source + ": " + errStr(e));
       return;
@@ -176,12 +320,23 @@ export class Engine {
     const d = this.Downloadables[id];
     if (!d)
       return;
+    if (RUNNING.has(d.state))
+      this.record(d, "cancelled");
     d.destroy();
     delete this.Downloadables[id];
     for (const [u, owner] of this.claimed)
       if (owner === id)
         this.claimed.delete(u);
     hooks.host.emit({ type: "entryRemoved", data: { downloadId: id, tabId: d.tabId } });
+    this.persist();
+  }
+
+  /** Stops a download and deletes its data (back to IDLE). */
+  private async cancel(d: Downloadable) {
+    if (RUNNING.has(d.state))
+      this.record(d, "cancelled");
+    await d.cancelDownload();
+    this.persist();
   }
 
   private inactive(d: Downloadable): boolean {
@@ -193,7 +348,7 @@ export class Engine {
     this.mseTabs.delete(tabId);
     this.drmTabs.delete(tabId);
     for (const d of this.Downloadables)
-      if (d && d.tabId === tabId && this.inactive(d)) {
+      if (d && d.tabId === tabId && this.inactive(d) && !d.interrupted) {
         Log(LogType.TRACE, "#" + d.id, "REMOVE (tab navigated) " + d.source);
         this.remove(d.id);
       }
@@ -247,6 +402,8 @@ export class Engine {
 
   /** Starts or resumes a download. Queues it when `maxDownloads` downloads run. */
   private async start(d: Downloadable) {
+    if (d.needsFetch && d.state !== DownloadStates.FETCHING && !await this.prepare(d))
+      return;
     if (ACTIVE.has(d.state) || d.state == DownloadStates.FETCHING || d.state == DownloadStates.QUEUED)
       return;
     if (d.state != DownloadStates.PAUSED && this.activeCount() >= await this.maxDownloads()) {
@@ -279,7 +436,10 @@ export class Engine {
     if (ext && !name.toLowerCase().endsWith(ext.toLowerCase()))
       name += ext;
     d.loader.fileName = name;
+    if (d.restore)
+      d.restore.fileName = name;
     d.update();
+    this.persist();
   }
 
   select(id: number, videoTrack: number, audioTrack: number, subtitle?: number) {
@@ -289,6 +449,7 @@ export class Engine {
     loader.videoTrackSelected = Math.max(0, Math.min(Number(videoTrack), loader.muxTracks.videoTracks.length - 1));
     loader.audioTrackSelected = Math.max(0, Math.min(Number(audioTrack), loader.muxTracks.audioTracks.length - 1));
     loader.updateSize();
+    this.persist();
   }
 
   waitFor(id: number, stateName: string, timeoutMs = 30000): Promise<any> {
@@ -308,13 +469,15 @@ export class Engine {
 
   /** One entry point for popup commands and the test/control API. */
   async handle(cmd: any): Promise<any> {
+    await this.ready;
     const id = cmd.id !== undefined ? Number(cmd.id) : undefined;
     switch (cmd.op) {
       case "detected": await this.detected(cmd.req); return;
       case "start": return this.start(this.item(id!));
       case "pause": this.item(id!).pauseDownload(); return;
       case "stop": this.item(id!).stopDownload(); return;
-      case "cancel": return this.item(id!).cancelDownload();
+      case "cancel": return this.cancel(this.item(id!));
+      case "redownload": return this.redownload(cmd.entry);
       case "remove": this.remove(id!); return;
       case "clearTab": return this.queued(() => this.clearTab(Number(cmd.tabId)));
       case "mse": return this.queued(() => this.mse(Number(cmd.tabId)));

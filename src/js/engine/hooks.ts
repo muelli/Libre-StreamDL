@@ -36,6 +36,7 @@
  */
 
 import { DEFAULTS, type Settings } from "../settings";
+import type { ActiveRecord, HistoryEntry } from "../history";
 
 /**
  * What the engine needs from its environment.
@@ -51,6 +52,11 @@ export interface EngineHost {
   /** Sets this Referer and Origin on extension requests to these URLs. */
   setReferer(urls: string[], referer: string | undefined): Promise<void>;
   getSettings(): Promise<Settings>;
+  /** Stores the running downloads. A new engine reads them (see Engine.recover). */
+  saveActive(list: ActiveRecord[]): Promise<void>;
+  loadActive(): Promise<ActiveRecord[]>;
+  /** Adds a finished, failed or cancelled download to the history (if the user keeps a history). */
+  addHistory(entry: HistoryEntry): Promise<void>;
 }
 
 export const hooks: { host: EngineHost } = {
@@ -58,6 +64,9 @@ export const hooks: { host: EngineHost } = {
     emit() { },
     async saveBlob() { throw new Error("no engine host installed"); },
     async setReferer() { },
-    async getSettings() { return { ...DEFAULTS }; }
+    async getSettings() { return { ...DEFAULTS }; },
+    async saveActive() { },
+    async loadActive() { return []; },
+    async addHistory() { }
   }
 };

@@ -66,6 +66,17 @@ export class Downloadable {
   drmPage = false;
   /** True when the list shows the item. The item stays hidden while its size check runs. */
   announced = false;
+  referer: string;
+  /** Page title at detection. The file name template uses it. */
+  tabTitle?: string;
+  /** Start time of the current download. Not set when no download ran since the last history entry. */
+  startedAt?: number;
+  /** An earlier engine ran this download and stopped. The data is gone, so it must start again. */
+  interrupted = false;
+  /** The loader has no playlist data yet (recovered or from the history). Engine.prepare gets it. */
+  needsFetch = false;
+  /** File name and tracks to set again after Engine.prepare gets the playlist data. */
+  restore?: { fileName: string, selected?: { video: number, audio: number, subtitle: number } };
 
   private _state: any;
   private _signalSender: (signalType: string, signalData: any) => void;
@@ -75,6 +86,7 @@ export class Downloadable {
     this.source = source;
     this.tabId = tabId;
     this.type = type;
+    this.referer = referer ?? "";
     this._signalSender = signalSender;
 
     let ext = "";
@@ -131,6 +143,7 @@ export class Downloadable {
 
   /** Gets the download data (playlists, sizes). It does not reject. A failure sets the state to FAILED. */
   async start0(tabTitle?: string) {
+    this.tabTitle = tabTitle;
     try {
       await this.loader.fetch(tabTitle);
     } catch (e: any) {
@@ -196,10 +209,12 @@ export class Downloadable {
     let state = this.state;
 
     this.state = DownloadStates.INITIALIZING;
+    this.interrupted = false;
 
     if (state == DownloadStates.PAUSED) {
       this.loader.resume();
     } else {
+      this.startedAt = Date.now();
       this.loader.start();
     }
   }
@@ -212,6 +227,7 @@ export class Downloadable {
   /** Waits for a free slot in the Engine queue. */
   queue() {
     this.loader.error = "";
+    this.interrupted = false;
     this.state = DownloadStates.QUEUED;
   }
 
