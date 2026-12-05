@@ -45,8 +45,12 @@ that passes unattended; a step is not done before that.
   and Retry, rename, copy/open URL, download all, clear; pause/resume/cancel/remove tested on the OPFS path (scratch
   removed, no request left running). Light/dark from the system, en/de strings. Tests: `tests/test_streamdl.py` (control,
   errors, popup, options, spa), `tests/test_firefox.py --fmt control`. (2026-12-04)
-- [ ] History that survives restarts.
-- [ ] Recovery after a service-worker restart (state lives in the offscreen document; add a test that kills the worker).
+- [x] History that survives restarts (storage.local, at most 200, popup view "History" with show/open/download
+  again/remove/clear, option "keep history"). Tests: `tests/test_streamdl.py` (history). (2026-12-05)
+- [x] Recovery after a service-worker or engine restart: the worker restart does not touch the engine (popup port,
+  DNR rule ids, host calls sent again); an engine restart lists running downloads as FAILED "Interrupted" with Retry,
+  stale scratch removed. Tests: `tests/test_streamdl.py` (recovery: worker killed with CDP, offscreen document
+  closed, browser restarted). Resuming from the old data is not done (the scratch of a dead engine is deleted). (2026-12-05)
 
 ## 6. Other browsers and release
 - [x] Firefox build tested with the same harness (`tests/test_firefox.py`, geckodriver; fmts ts/fmp4/av/dash/dashsb/aes/detect/control). (2026-12-04)
@@ -59,7 +63,9 @@ that passes unattended; a step is not done before that.
   `store/AMO.md`, PRIVACY.md); then upload to AMO (steps in `store/AMO.md`).
 - [ ] Chrome Web Store packaging (`pnpm zip:chrome`): listing, privacy form; Chromium manifest still carries Firefox keys
   (harmless warnings).
-- [ ] Firefox MV3 (event page) only after state recovery exists (see PERMISSIONS.md, "why MV2").
+- [ ] Firefox MV3 (event page): state recovery exists now, but a suspended event page still loses a running download
+  (it becomes "Interrupted"); needs resume from stored data first (see PERMISSIONS.md, "why MV2").
+- [x] Test control API only in test builds (`STREAMDL_TEST=1`), checked by `pnpm release-check`. (2026-12-05)
 
 ## Out of scope
 - Anything that works around DRM or content protection.

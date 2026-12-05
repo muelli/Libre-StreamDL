@@ -10,7 +10,7 @@ First release of the fork. Licence: AGPL-3.0-or-later for the whole (upstream pa
 ### Release notes (for AMO "Release notes")
 
 First release of this StreamDL fork. Downloads HLS (.m3u8) and DASH (.mpd) streams and plain video/audio files from
-web pages and saves them as MP4 – also long videos, without holding them in memory. Picks quality, audio track and
+web pages and saves them as MP4, also long videos, without holding them in memory. Picks quality, audio track and
 subtitles; AES-128 encrypted HLS (key in the playlist) and live recording supported. DRM-protected streams are only
 marked, never downloaded. No data collection, no remote requests besides the media you download.
 
@@ -32,7 +32,13 @@ marked, never downloaded. No data collection, no remote requests besides the med
 - Options page: folder inside the download folder, ask where to save, file name template, parallel downloads,
   connections per download, minimum size, media links on/off, theme.
 - Download queue (default 3 at a time); failed segments retried twice.
+- Download history (popup view "History": show file, open (Firefox), download again, remove, clear; at most 200
+  entries, stored only in the browser, option to switch it off).
+- Restart recovery: downloads cut by a browser, extension or engine restart show as "Interrupted" with Retry instead
+  of vanishing; a Chromium service-worker restart no longer disturbs running downloads.
 - Chromium (MV3) build with an offscreen document (not published on AMO).
+- The test control API (`globalThis.__streamdl`) is only in test builds (`STREAMDL_TEST=1`); `pnpm release-check`
+  fails on a build that has it.
 
 ### Fixed (compared with upstream 1.3.1)
 - Background crashed on every request in Chromium (missing import); `.m3u8` URL rule never matched.
