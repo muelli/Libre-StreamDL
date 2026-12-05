@@ -40,6 +40,8 @@ import path from "path";
 import pkg from './package.json';
 
 const browser = process.env.WXT_BROWSER || "firefox";
+// Only test builds (build-chrome.sh, tests/test_firefox.py) set STREAMDL_TEST=1 and get the control API.
+const TEST_BUILD = process.env.STREAMDL_TEST === "1";
 
 // The add-on id cannot change after the first upload to AMO.
 // `pnpm release-check` fails while the id is a placeholder.
@@ -55,6 +57,8 @@ if (!fs.existsSync(profilePath)) {
 // See https://wxt.dev/api/config.html
 export default defineConfig({
     entrypointsDir: "./src/js/entrypoints",
+    // The Firefox test build has its own folder. It must not replace a release build.
+    ...(process.env.STREAMDL_OUTDIR ? { outDir: process.env.STREAMDL_OUTDIR } : {}),
     // `pnpm zip` writes the Firefox zip and the sources zip for the AMO review (see BUILD.md).
     // WXT excludes dotfiles, node_modules and .output.
     zip: {
@@ -121,6 +125,7 @@ export default defineConfig({
     vite: () => ({
         // No minification, so that AMO reviewers can compare the shipped code with the sources.
         build: { minify: false },
+        define: { __STREAMDL_TEST__: JSON.stringify(TEST_BUILD) },
         plugins: [
             nodePolyfills(),
             {

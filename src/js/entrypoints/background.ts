@@ -43,6 +43,9 @@ import type { DetectedReq } from "../engine/Engine";
 declare const chrome: any;
 import type { EngineHost } from "../engine/hooks";
 import { loadSettings } from "../settings";
+import { addHistory, clearHistory, loadActive, loadHistory, removeHistory, saveActive, type HistoryEntry } from "../history";
+// Vite sets this (wxt.config.ts). It is true only in test builds (build-chrome.sh, tests/test_firefox.py).
+declare const __STREAMDL_TEST__: boolean;
 
 /**
  * Background: detects downloadable responses and connects popup and engine.
@@ -121,10 +124,23 @@ let creatingOffscreen: Promise<void> | undefined;
 
 let nextRuleId = 1;
 const refererRules = new Map<string, number>();   // host -> DNR rule id
+let rulesLoaded: Promise<void> | undefined;
+
+/** Session rules stay when the service worker restarts. A new worker must not use their ids again. */
+function loadRules(): Promise<void> {
+  return rulesLoaded ??= (async () => {
+    for (const r of await chrome.declarativeNetRequest.getSessionRules()) {
+      nextRuleId = Math.max(nextRuleId, r.id + 1);
+      for (const host of r.condition?.requestDomains ?? [])
+        refererRules.set(host, r.id);
+    }
+  })().catch(e => Log(LogType.WARN, "#SW", "could not read the session rules: " + errStr(e)));
+}
 
 async function setReferer(urls: string[], referer: string | undefined) {
   if (!referer || !import.meta.env.CHROME)
     return;
+  await loadRules();
   let origin: string;
   try { origin = new URL(referer).origin; } catch { return; }
   const hosts: string[] = [...new Set(urls.map(u => { try { return new URL(u).hostname; } catch { return ""; } }).filter(Boolean))];
@@ -160,7 +176,12 @@ async function saveBlob(url: string, filename: string): Promise<number | undefin
   const settings = await loadSettings();
   const path = settings.subfolder ? settings.subfolder + "/" + filename : filename;
   let downloadId: number;
-  try {
+  // The engine sends the call again when a service worker stopped during the save. Do not save the file two times.
+  const earlier = (await browser.downloads.search({ url }).catch(() => [])).find((d: any) => d.state !== "interrupted");
+  if (earlier) {
+    downloadId = earlier.id;
+    Log(LogType.TRACE, "#SW", "downloads.download was already called -> " + downloadId);
+  } else try {
     downloadId = await browser.downloads.download({ url, filename: path, conflictAction: "uniquify", ...(settings.saveAs && { saveAs: true }) });
   } catch (e: any) {
     // The user closed the save dialog. Firefox rejects, Chromium reports an interrupted download.
@@ -168,7 +189,8 @@ async function saveBlob(url: string, filename: string): Promise<number | undefin
   }
   if (downloadId === undefined)
     throw new Error("the browser refused the download: " + ((globalThis as any).chrome?.runtime?.lastError?.message ?? "no download id"));
-  Log(LogType.TRACE, "#SW", "downloads.download -> " + downloadId + " as " + path);
+  if (!earlier)
+    Log(LogType.TRACE, "#SW", "downloads.download -> " + downloadId + " as " + path);
   await new Promise<void>((resolve, reject) => {
     const listener = (delta: any) => {
       if (delta.id !== downloadId || !delta.state)
@@ -191,6 +213,11 @@ async function saveBlob(url: string, filename: string): Promise<number | undefin
 
 async function getSettings() {
   return loadSettings();
+}
+
+async function addToHistory(entry: HistoryEntry) {
+  if ((await loadSettings()).keepHistory)
+    await addHistory(entry);
 }
 
 // ---- badge: number of items of a tab ----------------------------------------------------------------------------
@@ -223,7 +250,8 @@ function onEngineSignal(signal: any) {
 /** Host in the same context, for Firefox, where the engine runs in this page. */
 const localHost: EngineHost = {
   emit: onEngineSignal,
-  saveBlob, setReferer, getSettings
+  saveBlob, setReferer, getSettings, saveActive, loadActive,
+  addHistory: addToHistory
 };
 
 // ---- page-side detection (content script) -------------------------------------------------------------------------
@@ -345,6 +373,9 @@ export default defineBackground(() => {
     const run = signal.host === "saveBlob" ? saveBlob(signal.url, signal.filename)
       : signal.host === "setReferer" ? setReferer(signal.urls, signal.referer)
       : signal.host === "getSettings" ? getSettings()
+      : signal.host === "saveActive" ? saveActive(signal.list)
+      : signal.host === "loadActive" ? loadActive()
+      : signal.host === "addHistory" ? addToHistory(signal.entry)
       : Promise.reject(new Error("unknown host call"));
     run.then(result => sendResponse({ ok: true, result }), e => { Log(LogType.ERROR, "#SW", "host call failed: " + errStr(e)); sendResponse({ ok: false, error: errStr(e) }); });
     return true;
@@ -367,6 +398,18 @@ export default defineBackground(() => {
           cmd = { op: "rename", id, fileName: signal.data.fileName }; break;
         case "qualitySelect":
           cmd = { op: "select", id, video: signal.data.videoTrack, audio: signal.data.audioTrack, subtitle: signal.data.subtitle }; break;
+        case "historyRemove":
+          removeHistory(String(signal.data.id)).catch(e => Log(LogType.ERROR, "#SW", "history remove failed: " + errStr(e)));
+          return;
+        case "historyClear":
+          clearHistory().catch(e => Log(LogType.ERROR, "#SW", "history clear failed: " + errStr(e)));
+          return;
+        case "historyRedownload":
+          loadHistory().then(list => {
+            const entry = list.find(h => h.id === String(signal.data.id));
+            return entry && engineCall({ op: "redownload", entry });
+          }).catch(e => Log(LogType.ERROR, "#SW", "redownload failed: " + errStr(e)));
+          return;
         case "sendLogs":
           Promise.all([engineCall({ op: "logs", n: 5000 }).catch(() => []), Promise.resolve(Logs)])
             .then(([e, sw]) => port.postMessage({ type: "logs", data: [...sw, ...e].sort() }));
@@ -445,6 +488,12 @@ export default defineBackground(() => {
   browser.webRequest.onResponseStarted.addListener(onResponse, filters, ["responseHeaders"]);
   browser.webRequest.onErrorOccurred.addListener((details) => { Requests.delete(details.requestId); }, filters);
 
+  // "Keep history" switched off: delete the stored history (PRIVACY.md).
+  browser.storage.onChanged.addListener((changes: any, area: string) => {
+    if (area === "local" && changes.keepHistory?.newValue === false)
+      clearHistory().catch(e => Log(LogType.ERROR, "#SW", "history clear failed: " + errStr(e)));
+  });
+
   browser.tabs.onRemoved.addListener((tabId: number) => { Tabs.delete(tabId); mainNav.delete(tabId); pageUrl.delete(tabId); });
 
   // Single-page apps change the URL with history.pushState. There is no request, but the page has new media.
@@ -465,7 +514,8 @@ export default defineBackground(() => {
 
   // Control interface for tests and tools (Playwright worker.evaluate, CDP Runtime.evaluate on the worker).
   // All calls are async, because the engine can be in a different document.
-  (globalThis as any).__streamdl = {
+  // Release builds do not have it: Rollup removes the block, scripts/release-check.mjs makes sure.
+  if (__STREAMDL_TEST__) (globalThis as any).__streamdl = {
     api: 2,
     /** Trace lines of this worker and of the engine, sorted by time. */
     logs: async (n = 200) => [...new Set([...Logs, ...(await engineCall({ op: "logs", n: 5000 }).catch(() => []))])].sort().slice(-n),   // one Set, because on Firefox the engine shares this page and its log
@@ -508,5 +558,9 @@ export default defineBackground(() => {
     tabIdOf: async (part: string) => (await browser.tabs.query({})).find(t => t.url?.includes(part))?.id ?? -1,
     /** Files the browser downloaded (chrome.downloads), for tests. */
     downloads: () => browser.downloads.search({}),
+    /** Stored download history, newest first. */
+    history: () => loadHistory(),
+    /** Stored running and interrupted downloads (what a new engine recovers). */
+    active: () => loadActive(),
   };
 });

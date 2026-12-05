@@ -153,7 +153,8 @@ button { font: inherit; color: inherit; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
 .btn:disabled { opacity: 0.55; cursor: not-allowed; }
 
-#dl-entries { padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+#dl-entries, #history { padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+#dl-entries[hidden], #history[hidden] { display: none; }
 
 .entry {
   background: var(--card);
@@ -162,6 +163,7 @@ button { font: inherit; color: inherit; }
   padding: 8px 9px 6px;
 }
 .entry[data-state="FAILED"] { border-color: var(--bad); }
+.history-entry .name { cursor: default; }
 
 .head { display: flex; align-items: flex-start; gap: 7px; }
 .head .type { color: var(--muted); margin-top: 2px; width: 16px; text-align: center; }
@@ -184,7 +186,7 @@ button { font: inherit; color: inherit; }
 .tag-live { background: var(--bad-bg); color: var(--bad); }
 .tag-done { color: var(--ok); }
 .tag-failed { background: var(--bad-bg); color: var(--bad); }
-.tag-paused, .tag-queued { background: var(--warn-bg); color: var(--warn); }
+.tag-paused, .tag-queued, .tag-cancelled { background: var(--warn-bg); color: var(--warn); }
 
 .meta { color: var(--muted); font-size: 12px; margin: 2px 0 0 23px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 

@@ -1,10 +1,11 @@
 // Copyright (C) 2026 Tobias Mueller
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Stops a release if the built Firefox manifest has placeholders.
-// Usage: pnpm release-check (after `pnpm zip`)
+// Stops a release if the built Firefox manifest has placeholders, or if a build has the test control API.
+// Usage: pnpm release-check (after `pnpm zip`, and `pnpm zip:chrome` for the Chromium build)
 
 import fs from "node:fs";
+import path from "node:path";
 
 const mf = JSON.parse(fs.readFileSync(".output/firefox-mv2/manifest.json", "utf8"));
 const problems = [];
@@ -15,6 +16,15 @@ const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
 if (/TODO/.test(JSON.stringify([pkg.repository, pkg.bugs, pkg.homepage]))) problems.push("package.json repository/bugs/homepage are TODO");
 if (mf.version !== pkg.version) problems.push(`manifest version ${mf.version} != package.json ${pkg.version}`);
 if (!fs.readFileSync("CHANGELOG.md", "utf8").includes(`## ${pkg.version}`)) problems.push(`CHANGELOG.md has no "## ${pkg.version}" section`);
+// Only test builds (STREAMDL_TEST=1: build-chrome.sh, tests/test_firefox.py) may have globalThis.__streamdl.
+const TEST_API = /__streamdl\b|__streamdlTest|testbridge|__STREAMDL_TEST__/;
+function files(dir) {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory() ? files(path.join(dir, e.name)) : [path.join(dir, e.name)]);
+}
+for (const dir of [".output/firefox-mv2", ".output/chrome-mv3"].filter(d => fs.existsSync(d)))
+  for (const f of files(dir).filter(f => /\.(js|html|json)$/.test(f)))
+    if (TEST_API.test(fs.readFileSync(f, "utf8")))
+      problems.push(`${f} has the test control API (a test build?): build again with pnpm zip / pnpm zip:chrome`);
 if (problems.length) {
   console.error("release-check FAILED:\n- " + problems.join("\n- "));
   process.exit(1);

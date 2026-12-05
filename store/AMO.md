@@ -115,8 +115,8 @@ Permissions are explained in PERMISSIONS.md. No remote code, no data collection;
 network requests only to media URLs referenced by the visited page (PRIVACY.md).
 DRM-protected streams (EME, Widevine/PlayReady/FairPlay, SAMPLE-AES, DASH ContentProtection)
 are detected and refused; nothing is circumvented.
-globalThis.__streamdl in the background page is a control API used by the automated tests
-(reachable only from extension code).
+The automated tests use a control API (globalThis.__streamdl) that exists only in test builds
+(STREAMDL_TEST=1); this release build does not contain it (pnpm release-check verifies this).
 To test: open a page with an HLS stream, e.g. a test stream from https://test-streams.mux.dev/
 (public HLS test streams by Mux), click the toolbar icon, press Download.
 ```

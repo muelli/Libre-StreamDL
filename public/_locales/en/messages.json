@@ -226,5 +226,35 @@
  },
  "optSaved": {
   "message": "Saved"
+ },
+ "viewHistory": {
+  "message": "History"
+ },
+ "clearHistory": {
+  "message": "Clear the history"
+ },
+ "openFile": {
+  "message": "Open"
+ },
+ "removeFromHistory": {
+  "message": "Remove from the history"
+ },
+ "stateCancelled": {
+  "message": "Cancelled"
+ },
+ "emptyHistory": {
+  "message": "No finished downloads yet. Finished, failed and cancelled downloads show here."
+ },
+ "historyOff": {
+  "message": "The history is off (settings)."
+ },
+ "redownloadStarted": {
+  "message": "Download started again"
+ },
+ "optHistory": {
+  "message": "Keep a download history"
+ },
+ "optHistoryHint": {
+  "message": "Finished, failed and cancelled downloads (name, address, page, date, size). Stored only in this browser, at most 200 entries. Off deletes the history."
  }
 }

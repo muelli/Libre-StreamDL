@@ -3,8 +3,11 @@
 # requires-python = ">=3.10"
 # dependencies = ["selenium>=4.25"]
 # ///
-"""Test the Firefox build (.output/firefox-mv2) as a temporary add-on through geckodriver.
+"""Test the Firefox test build as a temporary add-on through geckodriver.
 
+Without --ext it makes the test build first (`./build-chrome.sh firefox` -> .output-test/firefox-mv2, with the test
+control API). Release builds (.output/firefox-mv2) do not have that API and cannot be tested here.
+geckodriver: $GECKODRIVER, else geckodriver on PATH, else /snap/bin/geckodriver.
 The profile is in this directory, because snap Firefox cannot read hidden folders.
 """
 import argparse, http.server, json, os, re, shutil, socketserver, subprocess, sys, tempfile, threading, time
@@ -15,7 +18,7 @@ from selenium.webdriver.firefox.service import Service
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ap = argparse.ArgumentParser()
-ap.add_argument("--ext", default=os.path.join(HERE, "..", ".output", "firefox-mv2"))
+ap.add_argument("--ext", default="", help="a test build (STREAMDL_TEST=1); default: build one into .output-test/firefox-mv2")
 ap.add_argument("--segments", type=int, default=6)
 ap.add_argument("--fmt", default="ts", choices=["ts", "aes", "fmp4", "av", "dash", "dashsb", "detect", "control"],
                 help="ts/fmp4: one media playlist with muxed audio; aes: ts with every segment AES-128 encrypted (IV from the media "
@@ -302,6 +305,14 @@ def anon_pids(root):
     return res
 
 
+if not args.ext:
+    if subprocess.run([os.path.join(HERE, "..", "build-chrome.sh"), "firefox"], stdout=subprocess.DEVNULL).returncode:
+        sys.exit("test build failed: ./build-chrome.sh firefox")
+    args.ext = os.path.join(HERE, "..", ".output-test", "firefox-mv2")
+if "__streamdl " not in open(os.path.join(args.ext, "background.js")).read():
+    sys.exit(args.ext + " has no test control API (release build?). Build it with ./build-chrome.sh firefox")
+GECKODRIVER = os.environ.get("GECKODRIVER") or shutil.which("geckodriver") or "/snap/bin/geckodriver"
+
 # A fixed add-on id gives a known moz-extension uuid.
 ext_copy = os.path.join(work, "ext")
 shutil.copytree(args.ext, ext_copy)
@@ -339,7 +350,7 @@ opts.set_preference("browser.download.useDownloadDir", True)
 opts.set_preference("browser.helperApps.neverAsk.saveToDisk", "video/mp4,application/octet-stream")
 opts.set_preference("extensions.webextensions.uuids", json.dumps({"streamdl@test": UUID}))
 opts.set_preference("xpinstall.signatures.required", False)
-svc = Service(executable_path="/snap/bin/geckodriver", log_output=os.path.join(work, "gecko.log"))
+svc = Service(executable_path=GECKODRIVER, log_output=os.path.join(work, "gecko.log"))
 drv = None
 ok = True
 try:
@@ -565,6 +576,20 @@ try:
                 time.sleep(1)
                 drv.switch_to.default_content()
                 chk(items() == {}, "popup (Firefox): clear empties the tab's list", str(sorted(items())))
+                hist = ok_(api("history")) or []
+                chk(bool(hist) and hist[0]["state"] == "completed" and hist[0]["fileName"] == "Firefox renamed.mp4" and hist[0].get("downloadId") is not None,
+                    "history (Firefox): completed download stored", str(hist[:1])[:200])
+                chk(any(h["state"] == "cancelled" for h in hist), "history (Firefox): cancelled download stored")
+                drv.switch_to.frame(drv.find_element(By.ID, "pp"))
+                drv.find_element(By.ID, "view-history").click()
+                time.sleep(0.5)
+                rows = [r for r in drv.find_elements(By.CSS_SELECTOR, "#history .history-entry") if r.is_displayed()]
+                chk(len(rows) == len(hist), "popup history (Firefox): every entry shown", f"{len(rows)} of {len(hist)}")
+                if rows:
+                    chk(rows[0].find_element(By.CSS_SELECTOR, '[data-action="open-file"]').is_displayed()
+                        and rows[0].find_element(By.CSS_SELECTOR, '[data-action="show"]').is_displayed(),
+                        "popup history (Firefox): 'Open' and 'Show file' for the completed entry")
+                drv.switch_to.default_content()
         except Exception as ex:
             chk(False, "popup (Firefox) in an iframe", repr(ex)[:300])
         finally:

@@ -48,14 +48,17 @@
         <button type="button" role="tab" id="view-tab" data-view="tab" aria-selected="true"><span data-i18n="viewTab">This tab</span> <span class="count"></span></button>
         <button type="button" role="tab" id="view-all" data-view="all" aria-selected="false"><span data-i18n="viewAll">All</span> <span class="count"></span></button>
         <button type="button" role="tab" id="view-downloads" data-view="downloads" aria-selected="false"><span data-i18n="viewDownloads">Downloads</span> <span class="count"></span></button>
+        <button type="button" role="tab" id="view-history" data-view="history" aria-selected="false"><span data-i18n="viewHistory">History</span> <span class="count"></span></button>
       </div>
       <span class="spacer"></span>
       <button type="button" class="icon-btn" id="downloadAll" data-i18n-title="downloadAll" hidden><i class="fas fa-download" aria-hidden="true"></i></button>
       <button type="button" class="icon-btn" id="clearButton" data-i18n-title="clearList"><i class="fas fa-broom" aria-hidden="true"></i></button>
+      <button type="button" class="icon-btn" id="clearHistory" data-i18n-title="clearHistory" hidden><i class="fas fa-broom" aria-hidden="true"></i></button>
       <button type="button" class="icon-btn" id="optionsButton" data-i18n-title="openOptions"><i class="fas fa-gear" aria-hidden="true"></i></button>
     </header>
 
     <main id="dl-entries" role="tabpanel" aria-labelledby="view-tab"></main>
+    <section id="history" role="tabpanel" aria-labelledby="view-history" hidden></section>
     <p id="empty" class="empty" hidden></p>
     <div id="notify" role="status" aria-live="polite"></div>
 
@@ -97,6 +100,26 @@
           <button type="button" class="icon-btn" data-action="copy" data-i18n-title="copyUrl"><i class="fas fa-copy" aria-hidden="true"></i></button>
           <button type="button" class="icon-btn" data-action="open" data-i18n-title="openUrl"><i class="fas fa-up-right-from-square" aria-hidden="true"></i></button>
           <button type="button" class="icon-btn" data-action="remove" data-i18n-title="remove"><i class="fas fa-trash-can" aria-hidden="true"></i></button>
+        </div>
+      </article>
+    </template>
+
+    <template id="history-template">
+      <article class="entry history-entry">
+        <div class="head">
+          <i class="type fas" aria-hidden="true"></i>
+          <div class="title"><span class="name"></span></div>
+          <span class="tags"></span>
+        </div>
+        <div class="meta"></div>
+        <div class="error" role="alert" hidden></div>
+        <div class="actions">
+          <button type="button" class="btn" data-action="open-file"><i class="fas fa-file-video" aria-hidden="true"></i> <span data-i18n="openFile">Open</span></button>
+          <button type="button" class="btn" data-action="show"><i class="fas fa-folder-open" aria-hidden="true"></i> <span data-i18n="showFile">Show file</span></button>
+          <button type="button" class="btn" data-action="redownload"><i class="fas fa-rotate-right" aria-hidden="true"></i> <span data-i18n="downloadAgain">Download again</span></button>
+          <span class="spacer"></span>
+          <button type="button" class="icon-btn" data-action="copy" data-i18n-title="copyUrl"><i class="fas fa-copy" aria-hidden="true"></i></button>
+          <button type="button" class="icon-btn" data-action="remove" data-i18n-title="removeFromHistory"><i class="fas fa-trash-can" aria-hidden="true"></i></button>
         </div>
       </article>
     </template>

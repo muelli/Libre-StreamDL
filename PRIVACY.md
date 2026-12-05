@@ -9,8 +9,16 @@ The manifest declares `data_collection_permissions: { required: ["none"] }`.
 ## What stays on your computer
 
 - **Settings** (options page) in the extension's `storage.local`.
-- **The list of found media** per tab, download state and a short trace log: in memory only, gone when the browser
-  (or the extension) restarts.
+- **The list of found media** per tab and a short trace log: in memory only, gone when the browser (or the extension)
+  restarts.
+- **Download history** (option "Keep a download history", on by default): for each finished, failed or cancelled
+  download the page title, media URL, page URL, date, size, output file name, state, error text and the browser's
+  download id, in the extension's `storage.local`. At most 200 entries; the oldest go first. It never leaves the
+  browser. You can remove one entry or clear all in the popup ("History"); switching the option off deletes it.
+  Removing the extension deletes it too.
+- **Running downloads** (URL, page URL, tab, file name, chosen tracks) in `storage.local` while they run, so that a
+  download cut by a browser or extension restart shows as "Interrupted" with Retry instead of vanishing. The entry
+  goes when the download ends or is removed.
 - **Temporary download files** (segments, MP4 pieces) in the extension's private origin storage (OPFS); deleted when a
   download completes, is cancelled, fails or is removed, and at start-up.
 - **Downloaded files** in your download folder, through the browser's download manager (they appear in the browser's

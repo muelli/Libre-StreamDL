@@ -69,12 +69,18 @@ sources (see `LICENSES/THIRD-PARTY.md`). No package is used only as minified cod
 
 ## Other targets
 
-- Chromium (MV3, not on AMO): `pnpm build:chrome` / `pnpm zip:chrome` -> `.output/chrome-mv3/`. `./build-chrome.sh`
-  does the same with corepack into the same place, which the test harness loads.
+- Chromium (MV3, not on AMO): `pnpm build:chrome` / `pnpm zip:chrome` -> `.output/chrome-mv3/`.
+- Test builds: `./build-chrome.sh` (Chromium, into `.output/chrome-mv3/`, which `tests/test_streamdl.py` loads) and
+  `./build-chrome.sh firefox` (into `.output-test/firefox-mv2/`, which `tests/test_firefox.py` makes and loads). They
+  set `STREAMDL_TEST=1`; `wxt.config.ts` turns this into the constant `__STREAMDL_TEST__`, and only then the
+  background has the test control API `globalThis.__streamdl` (list, start, waitFor, scratch, history, ...). Release
+  builds (`pnpm build`, `pnpm zip`, `pnpm zip:chrome`) leave the variable unset; Rollup removes the API code.
+  Do not release a test build: `pnpm release-check` fails when `.output/firefox-mv2` or `.output/chrome-mv3` has it.
 - Type check: `pnpm compile`.
 - AMO linter: `pnpm dlx web-ext@8 lint -s .output/firefox-mv2`.
 - Before a release: `pnpm release-check` (fails while the add-on id/homepage placeholders in `wxt.config.ts` or
-  TODOs in `package.json` are left, or the version has no CHANGELOG entry).
+  TODOs in `package.json` are left, the version has no CHANGELOG entry, or a build in `.output` has the test control
+  API).
 - Licence notices shipped in the extension: `pnpm notices` regenerates `public/THIRD-PARTY-NOTICES.txt`;
   `public/COPYING.txt` is a copy of `COPYING`.
 
@@ -86,9 +92,10 @@ GitHub Actions (`.github/`), Node.js 22 and pnpm from `packageManager` through c
   - `build`: `pnpm install --frozen-lockfile`, `pnpm compile`, `pnpm zip`, `pnpm zip:chrome`, `pnpm release-check`,
     `web-ext lint --warnings-as-errors`, `pnpm notices` must not change `public/THIRD-PARTY-NOTICES.txt`,
     `scripts/verify-reproducible.sh`. Artifacts: the Firefox zip, the sources zip, the Chromium zip.
-  - `e2e-chromium`: ffmpeg (apt), uv, Playwright Chromium, `./build-chrome.sh`, `tests/test_streamdl.py` (headless).
-  - `e2e-firefox` (may fail without failing the run): the runner's Firefox and geckodriver (linked to
-    `/snap/bin/geckodriver`, the path the test uses), `tests/test_firefox.py --fmt ts` and `--fmt control`.
+  - `e2e-chromium`: ffmpeg (apt), uv, Playwright Chromium, `./build-chrome.sh` (test build),
+    `tests/test_streamdl.py` (headless).
+  - `e2e-firefox` (may fail without failing the run): the runner's Firefox and geckodriver (path in `$GECKODRIVER`),
+    `./build-chrome.sh firefox` (test build), `tests/test_firefox.py --fmt ts` and `--fmt control`.
 - `release.yml` (tag `v<version>`, must equal `package.json` version): the same build and checks, then a GitHub
   Release with the three zips and `SHA256SUMS`. The job `amo` submits to AMO (`web-ext sign --channel=listed`) only
   when the repository variable `AMO_PUBLISH` is `true`; it needs the secrets `AMO_JWT_ISSUER` and `AMO_JWT_SECRET`
