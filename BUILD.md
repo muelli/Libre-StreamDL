@@ -78,6 +78,23 @@ sources (see `LICENSES/THIRD-PARTY.md`). No package is used only as minified cod
 - Licence notices shipped in the extension: `pnpm notices` regenerates `public/THIRD-PARTY-NOTICES.txt`;
   `public/COPYING.txt` is a copy of `COPYING`.
 
+## CI
+
+GitHub Actions (`.github/`), Node.js 22 and pnpm from `packageManager` through corepack:
+
+- `ci.yml` (every push and pull request):
+  - `build`: `pnpm install --frozen-lockfile`, `pnpm compile`, `pnpm zip`, `pnpm zip:chrome`, `pnpm release-check`,
+    `web-ext lint --warnings-as-errors`, `pnpm notices` must not change `public/THIRD-PARTY-NOTICES.txt`,
+    `scripts/verify-reproducible.sh`. Artifacts: the Firefox zip, the sources zip, the Chromium zip.
+  - `e2e-chromium`: ffmpeg (apt), uv, Playwright Chromium, `./build-chrome.sh`, `tests/test_streamdl.py` (headless).
+  - `e2e-firefox` (may fail without failing the run): the runner's Firefox and geckodriver (linked to
+    `/snap/bin/geckodriver`, the path the test uses), `tests/test_firefox.py --fmt ts` and `--fmt control`.
+- `release.yml` (tag `v<version>`, must equal `package.json` version): the same build and checks, then a GitHub
+  Release with the three zips and `SHA256SUMS`. The job `amo` submits to AMO (`web-ext sign --channel=listed`) only
+  when the repository variable `AMO_PUBLISH` is `true`; it needs the secrets `AMO_JWT_ISSUER` and `AMO_JWT_SECRET`
+  (environment `amo`).
+- `dependabot.yml`: weekly updates for the actions and the npm dependencies.
+
 ## Tests
 
 Not needed for the build; they live in tests/ (`tests/test_streamdl.py` for Chromium,

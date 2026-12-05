@@ -73,6 +73,9 @@ pnpm build && tests/test_firefox.py --fmt ts --segments 6   # Firefox (geckodriv
 tests/test_firefox.py --fmt control --segments 20             # Firefox: pause/resume/cancel/remove, popup, options
 ```
 
+GitHub Actions runs the build checks and these tests on every push and pull request (see "CI" in
+[BUILD.md](BUILD.md)).
+
 `test_firefox.py --fmt` also takes `fmp4`, `av`, `dash`, `dashsb`, `aes`, `detect`. What each scenario covers is in
 [PORTING.md](PORTING.md); open work in [ROADMAP.md](ROADMAP.md).
 

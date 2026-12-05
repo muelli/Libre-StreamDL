@@ -1,0 +1,116 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CI: "1"
+  COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Type check
+        run: pnpm compile
+      # zip also builds .output/firefox-mv2 and the sources zip
+      - name: Build Firefox (MV2) and zip
+        run: pnpm zip
+      - name: Build Chromium (MV3) and zip
+        run: pnpm zip:chrome
+      - name: Release check
+        run: pnpm release-check
+      - name: web-ext lint (AMO rules)
+        run: pnpm dlx web-ext@8 lint --warnings-as-errors -s .output/firefox-mv2
+      - name: Third-party notices are current
+        run: |
+          pnpm notices
+          git diff --exit-code public/THIRD-PARTY-NOTICES.txt
+      - name: Reproducible build
+        run: scripts/verify-reproducible.sh "$RUNNER_TEMP/repro"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: firefox
+          path: .output/*-firefox.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sources
+          path: .output/*-sources.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: chrome
+          path: .output/*-chrome.zip
+          if-no-files-found: error
+
+  e2e-chromium:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          ffmpeg -version | head -n 1
+      # use the Playwright version that the test script pins
+      - name: Install Playwright Chromium
+        run: |
+          pw=$(grep -oP 'playwright==\K[0-9.]+' tests/test_streamdl.py)
+          uv run --with "playwright==$pw" playwright install --with-deps chromium
+      - name: Build Chromium (MV3)
+        run: ./build-chrome.sh
+      - name: End-to-end test (headless Chromium)
+        run: uv run tests/test_streamdl.py
+
+  e2e-firefox:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+      # tests/test_firefox.py starts /snap/bin/geckodriver; link the runner's geckodriver there
+      - name: Link geckodriver
+        run: |
+          gd=$(command -v geckodriver || echo "${GECKOWEBDRIVER:-}/geckodriver")
+          test -x "$gd"
+          sudo mkdir -p /snap/bin
+          sudo ln -sf "$gd" /snap/bin/geckodriver
+          /snap/bin/geckodriver --version | head -n 1
+          firefox --version
+      - name: Build Firefox (MV2)
+        run: pnpm build
+      - name: End-to-end test (HLS ts)
+        run: uv run tests/test_firefox.py --fmt ts --segments 6
+      - name: End-to-end test (controls, popup, options)
+        if: ${{ !cancelled() }}
+        run: uv run tests/test_firefox.py --fmt control --segments 20
