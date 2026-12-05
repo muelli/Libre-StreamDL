@@ -1,6 +1,6 @@
 # Roadmap
 
-Goal: a free (AGPL) stand-in for Video DownloadHelper, Chromium first. Each step ends with a case in `../test_streamdl.py`
+Goal: a free (AGPL) stand-in for Video DownloadHelper, Chromium first. Each step ends with a case in `tests/test_streamdl.py`
 that passes unattended; a step is not done before that.
 
 ## 1. Big downloads (do first: it can make a download fail today)
@@ -12,7 +12,7 @@ that passes unattended; a step is not done before that.
 ## 2. DASH (`.mpd`)
 - [x] `VIDEO_DASH_XML` loader (`loaders/mpd.ts`): SegmentTemplate/SegmentTimeline/SegmentList/SegmentBase/BaseURL, multiple
   Periods, video and audio adaptation sets as tracks, same quality/audio choice as HLS; ContentProtection marked, not
-  downloaded. Fixtures (ffmpeg `-f dash`) in `../test_streamdl.py` (dash*), `../test_firefox.py --fmt dash|dashsb`. (2026-12-04)
+  downloaded. Fixtures (ffmpeg `-f dash`) in `tests/test_streamdl.py` (dash*), `tests/test_firefox.py --fmt dash|dashsb`. (2026-12-04)
 - [ ] Check the existing Vimeo JSON-DASH loader with a fixture too (currently untested).
 - [ ] DASH subtitles (text AdaptationSets are skipped), live (`type="dynamic"`, refused).
 
@@ -22,7 +22,7 @@ that passes unattended; a step is not done before that.
 - [ ] Optional embedding of subtitles into the MP4.
 - [x] AES-128 with `EXT-X-KEY` only where the key is an ordinary URL in the playlist; SAMPLE-AES/DRM key formats marked and
   refused, nothing DRM-related. `EXT-X-BYTERANGE`/`EXT-X-MAP` byte ranges, audio-group naming/defaults, quality names.
-  Fixtures in `../test_streamdl.py` (aes, aesiv, sampleaes, brts, brfmp4, disc, hlssubs, live), `../test_firefox.py --fmt aes`. (2026-12-04)
+  Fixtures in `tests/test_streamdl.py` (aes, aesiv, sampleaes, brts, brfmp4, disc, hlssubs, live), `tests/test_firefox.py --fmt aes`. (2026-12-04)
 - [x] Progress in bytes/time, not only segment counts (size estimate, speed, time left, media time). (2026-12-04)
 - [ ] Live A+V alignment by `EXT-X-PROGRAM-DATE-TIME`; LL-HLS.
 
@@ -33,7 +33,7 @@ that passes unattended; a step is not done before that.
   Content-Length/Content-Range, files under 64 KiB dropped (`minFileSize`), one item per resource and tab. List per tab:
   badge count, cleared on navigation (items not downloaded), popup opens on the current tab's items. File names from
   og:title, else the tab title. EME (MediaKeys attached) marks the page's streams "DRM" (marked only).
-  `content-m3u8` uses the sending tab (was: the active tab). Tests: `../test_streamdl.py` (det_*), `../test_firefox.py --fmt detect`. (2026-12-04)
+  `content-m3u8` uses the sending tab (was: the active tab). Tests: `tests/test_streamdl.py` (det_*), `tests/test_firefox.py --fmt detect`. (2026-12-04)
 - [x] SPA navigations (pushState) clear and refresh the tab's list; `<a href>` links to media files. (2026-12-04)
 - [ ] Inline manifests beyond a VOD `#EXTM3U` in the page source (JSON player configs, data: URLs).
 - [ ] Per-site rules (`src/siterules.ts`): headers, URL patterns, title extraction. Keep rules declarative.
@@ -43,13 +43,13 @@ that passes unattended; a step is not done before that.
   (options page). (2026-12-04)
 - [x] Popup: per-tab list, chosen quality/audio/subtitles in the item, size/duration, DRM/LIVE tags, errors with the cause
   and Retry, rename, copy/open URL, download all, clear; pause/resume/cancel/remove tested on the OPFS path (scratch
-  removed, no request left running). Light/dark from the system, en/de strings. Tests: `../test_streamdl.py` (control,
-  errors, popup, options, spa), `../test_firefox.py --fmt control`. (2026-12-04)
+  removed, no request left running). Light/dark from the system, en/de strings. Tests: `tests/test_streamdl.py` (control,
+  errors, popup, options, spa), `tests/test_firefox.py --fmt control`. (2026-12-04)
 - [ ] History that survives restarts.
 - [ ] Recovery after a service-worker restart (state lives in the offscreen document; add a test that kills the worker).
 
 ## 6. Other browsers and release
-- [x] Firefox build tested with the same harness (`../test_firefox.py`, geckodriver; fmts ts/fmp4/av/dash/dashsb/aes/detect/control). (2026-12-04)
+- [x] Firefox build tested with the same harness (`tests/test_firefox.py`, geckodriver; fmts ts/fmp4/av/dash/dashsb/aes/detect/control). (2026-12-04)
 - [x] AMO readiness (2026-12-05): relicensed AGPL-3.0-or-later (upstream files keep their GPL-3.0-or-later notice, SPDX
   line in every file, `LICENSES/`, `public/THIRD-PARTY-NOTICES.txt` shipped), manifest (gecko id placeholder,
   `strict_min_version` 140 / Android 142, PNG icons, `tabs` permission dropped, unminified build), PERMISSIONS.md,

@@ -127,7 +127,7 @@ TODO: check that the test-stream page above is still online before pasting, or n
 
 In `store/screenshots/` (PNG, 1280x800). Made from the Chromium test run against local fixtures (hence the test file
 names) and composed by `scripts/store-screenshots.py`:
-`STREAMDL_SHOTS=$HOME/.cache/streamdl-shots ../test_streamdl.py && scripts/store-screenshots.py`. The popup is the
+`STREAMDL_SHOTS=$HOME/.cache/streamdl-shots tests/test_streamdl.py && scripts/store-screenshots.py`. The popup is the
 same HTML/CSS in Firefox.
 
 | File | Caption (EN) | Caption (DE) |

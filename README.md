@@ -68,9 +68,9 @@ HLS/DASH fixtures, serve them from local servers (media on a different origin th
 extension and check every output with `ffprobe` and a full decode:
 
 ```bash
-./build-chrome.sh && cd .. && ./test_streamdl.py          # Chromium (Playwright), all scenarios
-cd streamdl && pnpm build && cd .. && ./test_firefox.py --fmt ts --segments 6   # Firefox (geckodriver)
-./test_firefox.py --fmt control --segments 20             # Firefox: pause/resume/cancel/remove, popup, options
+./build-chrome.sh && tests/test_streamdl.py          # Chromium (Playwright), all scenarios
+pnpm build && tests/test_firefox.py --fmt ts --segments 6   # Firefox (geckodriver)
+tests/test_firefox.py --fmt control --segments 20             # Firefox: pause/resume/cancel/remove, popup, options
 ```
 
 `test_firefox.py --fmt` also takes `fmp4`, `av`, `dash`, `dashsb`, `aes`, `detect`. What each scenario covers is in

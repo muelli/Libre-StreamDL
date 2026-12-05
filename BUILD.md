@@ -70,7 +70,7 @@ sources (see `LICENSES/THIRD-PARTY.md`). No package is used only as minified cod
 ## Other targets
 
 - Chromium (MV3, not on AMO): `pnpm build:chrome` / `pnpm zip:chrome` -> `.output/chrome-mv3/`. `./build-chrome.sh`
-  does the same with corepack and copies it to `../streamdl-build` for the test harness.
+  does the same with corepack into the same place, which the test harness loads.
 - Type check: `pnpm compile`.
 - AMO linter: `pnpm dlx web-ext@8 lint -s .output/firefox-mv2`.
 - Before a release: `pnpm release-check` (fails while the add-on id/homepage placeholders in `wxt.config.ts` or
@@ -80,6 +80,6 @@ sources (see `LICENSES/THIRD-PARTY.md`). No package is used only as minified cod
 
 ## Tests
 
-Not needed for the build; they live one directory up in the development checkout (`../test_streamdl.py` for Chromium,
-`../test_firefox.py` for Firefox; both are `uv` scripts that need ffmpeg/ffprobe, Playwright Chromium resp.
+Not needed for the build; they live in tests/ (`tests/test_streamdl.py` for Chromium,
+`tests/test_firefox.py` for Firefox; both are `uv` scripts that need ffmpeg/ffprobe, Playwright Chromium resp.
 geckodriver + Firefox). See README.md.

@@ -36,13 +36,13 @@ added or extended (the `ENC1_*` / abysscdn rules are untouched).
 ## Build and test
 
 ```bash
-./build-chrome.sh                 # pnpm via corepack (pinned to 10), builds .output/chrome-mv3, copies to ../streamdl-build
-../test_streamdl.py               # uv script: fixtures with ffmpeg, local servers, Chromium headless=new, asserts, exit status
-../test_streamdl.py --headed      # same with a visible window
+./build-chrome.sh                 # pnpm via corepack (pinned to 10), builds .output/chrome-mv3
+tests/test_streamdl.py               # uv script: fixtures with ffmpeg, local servers, Chromium headless=new, asserts, exit status
+tests/test_streamdl.py --headed      # same with a visible window
 ```
 `test_streamdl.py` needs ffmpeg/ffprobe and the Playwright Chromium; it uses a throw-away profile (so no stale cached
 service worker; `probe_streamdl.py` deletes `<profile>/Service Worker` for that reason). Fixtures (~1.2 MB) are cached in
-`../streamdl-fixtures`. No Xvfb needed (`xvfb-run` is not installed here).
+`tests/.fixtures`. No Xvfb needed (`xvfb-run` is not installed here).
 
 What the harness asserts: page and media on different origins, media origin answers 403 unless the page is the Referer;
 akamai-like master (video-only `.ts` layer + audio-only ADTS `.aac` layer), standard fMP4 master with two qualities +
@@ -89,7 +89,7 @@ Code from the former free (CC0) Video DownloadHelper repository may be reused wi
   2082.78 s video and audio, decodes without errors, sound present at 60/1000/2000 s (lip-sync and playback not checked by ear).
 
 ## Big downloads: where the memory goes (fetch-only spike, 2026-12-04)
-Measured with `../spike_fetch_memory.py` and `../spike_extension_memory.py` (private anonymous memory per Chromium process type).
+Measured with `tests/spike_fetch_memory.py` and `tests/spike_extension_memory.py` (private anonymous memory per Chromium process type).
 - Fetching and writing segments is cheap: in a plain Chromium, 900 MB fetched and discarded grows the renderer by 33 MB,
   300 MB written to OPFS from a Worker by 22-30 MB. In the extension the whole fetch phase (300 MB, 4 in flight) costs 10-56 MB.
 - Playwright inflates what it watches: a Playwright-driven page grows ~0.8 per fetched byte even when it only fetches and discards
@@ -104,7 +104,7 @@ Measured with `../spike_fetch_memory.py` and `../spike_extension_memory.py` (pri
 - Options: find and fix the retention in mediabunny (upstream), remux per segment where the format allows, or write raw `.ts` when
   the input is large (no memory, plays everywhere), or test the fMP4 path first: it may not be affected.
 
-## Firefox runtime (first run, 2026-12-04; Firefox 161, `../test_firefox.py`)
+## Firefox runtime (first run, 2026-12-04; Firefox 161, `tests/test_firefox.py`)
 Selenium + geckodriver load `.output/firefox-mv2` as a temporary add-on (test-only copy with a fixed add-on id and a bridge:
 page postMessage -> content script -> second background script -> `globalThis.__streamdl`; Marionette cannot open moz-extension pages).
 - Works: detection, listing, 4 parallel fetches into OPFS from Workers spawned by the background page (sync access handles),
@@ -116,7 +116,7 @@ page postMessage -> content script -> second background script -> `globalThis.__
   7x. Firefox would not survive a 1 GB download. Cause not isolated; same bisect as for Chromium is needed (fetch only, read only,
   demux only), plus whether it is garbage-collection lag (a forced GC or a longer run would show it).
 
-### Firefox memory bisect (2026-12-04, 40 segments, 300 MB, peak growth of the add-on's content process; `../test_firefox.py --spike MODE`, temporary switches since removed)
+### Firefox memory bisect (2026-12-04, 40 segments, 300 MB, peak growth of the add-on's content process; `tests/test_firefox.py --spike MODE`, temporary switches since removed)
 | mode | growth |
 |---|---|
 | fetch + OPFS write only | +201 MB |

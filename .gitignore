@@ -27,3 +27,7 @@ web-ext.config.ts
 *.njsproj
 *.sln
 *.sw?
+# test caches
+tests/.fixtures/
+tests/.popup-test.png
+tests/__pycache__/

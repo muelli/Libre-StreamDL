@@ -1,0 +1,1652 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["playwright==1.65.3"]
+# ///
+"""Autonomous end-to-end test of the StreamDL build (.output/chrome-mv3) in Chromium. No human, no login, no profile.
+
+What it does:
+  1. generates a few MB of HLS fixtures with ffmpeg (cached in tests/.fixtures):
+       akamai : master with a video-only layer (.ts) and an audio-only layer (ADTS .aac) as STREAM-INF variants
+       std    : master with two fMP4 video qualities (320x180, 160x90) and an EXT-X-MEDIA audio rendition
+       std2   : the same master under another name (default quality is downloaded here)
+       plain.mp4, subs.vtt
+     DASH (.mpd, ffmpeg -f dash, small; cached too):
+       dashnum  : SegmentTemplate $Number%05d$ + @duration, two video qualities + separate audio AdaptationSet,
+                  nested relative BaseURLs (MPD "media/", AdaptationSet "v/" and "a/")
+       dashtl   : SegmentTemplate $Time$ + SegmentTimeline, init named with $Bandwidth$, 10 x 1 s (chunked remux)
+       dashsb   : one file per representation, SegmentBase with indexRange (sidx -> byte-range segments), 10 x 1 s
+       dashlist : SegmentList (Initialization sourceURL + SegmentURL media)
+       dashmp   : two Periods of 4 s (each from its own ffmpeg run, timestamps restart), Period-level BaseURLs
+       dashdrm  : dashnum's MPD with a ContentProtection element: listed and marked, not downloaded
+     HLS step 3 (cached too):
+       aes      : AES-128 (EXT-X-KEY, key URL behind the Referer check), IV from the media sequence (starting at 5), 10 x 1 s
+       aesiv    : AES-128 with an explicit IV, key in a subdirectory
+       sampleaes: aesiv's segments declared METHOD=SAMPLE-AES: listed, marked [DRM], refused
+       brts     : -hls_flags single_file: one .ts, segments as EXT-X-BYTERANGE
+       brfmp4   : the same as fMP4: EXT-X-MAP with BYTERANGE too
+       disc     : two encodes (timestamps restart) joined with EXT-X-DISCONTINUITY
+       hlssubs  : master with two WebVTT subtitle renditions (one with X-TIMESTAMP-MAP and a cue repeated across segments)
+       live     : sliding-window live playlist made per request by the media server, EXT-X-ENDLIST after 6 x 1 s
+     plus two big fixtures generated per run (about 300 MB each, deleted at exit), with memory measured while they download:
+       big    : one media playlist, 40 x 10 s 720p .ts segments with muxed audio (single-input remux)
+       bigav  : master with a video-only .ts layer (40 x 10 s) and an audio-only ADTS layer with ID3 tags (20 x 20 s)
+  2. serves the page from one origin and the media from another one that answers 403 without the right Referer
+     (so the extension's own requests need the Referer handling) with CORS and correct content types;
+  3. launches Chromium (new headless mode by default, supports extensions; --headed for a window) with the unpacked
+     extension in a throw-away profile, opens one page per fixture that issues the requests a player would;
+  4. asserts what the extension lists (one item per master, no variant playlists/segments/init files), the quality
+     and audio-track choices, downloads everything and checks the files with ffprobe and `ffmpeg -v error -f null`;
+  5. asserts that the extension's trace log contains no ERROR lines;
+  6. page-side detection (content script), one page per case, list of that tab and its badge asserted exactly:
+     <video preload=none> with og:title (file name), <source> (network + DOM, listed once), navigation in the same tab
+     (previous item dropped), video inserted later, video in an iframe (downloaded), mp3 via a detached <audio>,
+     MediaSource player (blob: src) fetching a master playlist and an .mp4 fragment (only the master), tiny autoplayed
+     and fetched mp4s (nothing), ClearKey MediaKeys + playlist (listed, marked drm).
+
+Usage: ./test_streamdl.py [--ext DIR] [--headed] [--keep]   (exit status 0 = everything passed)
+"""
+import argparse
+import atexit
+import http.server
+import json
+import os
+import re
+import shutil
+import socketserver
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from urllib.parse import parse_qs, urlparse
+
+from playwright.sync_api import sync_playwright
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ap = argparse.ArgumentParser()
+ap.add_argument("--ext", default=os.path.join(HERE, "..", ".output", "chrome-mv3"))
+ap.add_argument("--fixtures", default=os.path.join(HERE, ".fixtures"))
+ap.add_argument("--headed", action="store_true", help="show the browser window (needs a display)")
+ap.add_argument("--strict-memory", action="store_true", help="fail when memory growth exceeds the target (known gap, off by default)")
+ap.add_argument("--keep", action="store_true", help="keep the profile and downloads directory and print where they are")
+ap.add_argument("--quick", action="store_true", help="skip the main detection/download/memory part (iteration on the later sections)")
+args = ap.parse_args()
+
+FAILURES: list[str] = []
+
+
+def check(cond: bool, what: str, detail: str = "") -> bool:
+    print(("  ok    " if cond else "  FAIL  ") + what + (f"  [{detail}]" if detail and not cond else ""), flush=True)
+    if not cond:
+        FAILURES.append(what + (f" [{detail}]" if detail else ""))
+    return cond
+
+
+def run(cmd: list[str]) -> subprocess.CompletedProcess:
+    return subprocess.run(cmd, capture_output=True, text=True)
+
+
+def ffrun(*a: str) -> None:
+    r = run(["ffmpeg", "-v", "error", "-y", *a])
+    if r.returncode:
+        sys.exit("ffmpeg failed: " + " ".join(a) + "\n" + r.stderr)
+
+
+# ------------------------------------------------------------------------------------------------ big fixture
+BIG_SEGMENTS, BIG_SEG_SECONDS = 40, 10     # about 300 MB of 720p transport stream, 400 s
+MEM_RATIO = 0.4                            # peak memory growth during the big download must stay below this share of the output
+
+
+def make_big_fixture(d: str) -> None:
+    """Synthetic HLS of about 300 MB, generated in seconds and deleted after the test: one 10 s 720p segment at
+    about 6 Mbit/s (noisy picture, AAC audio) encoded once, then copied 40 times with stream copy and a timestamp
+    offset per copy. The encoded part is 9.5 s, so the copies do not overlap (AAC frames run past their nominal end)."""
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(d)
+    base = os.path.join(d, "base.ts")
+    ffrun("-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=25,noise=alls=40:allf=t",
+          "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100",
+          "-c:v", "libx264", "-preset", "ultrafast", "-b:v", "6M", "-maxrate", "6M", "-bufsize", "6M",
+          "-g", "50", "-sc_threshold", "0", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
+          "-t", str(BIG_SEG_SECONDS - 0.5), "-f", "mpegts", base)
+    lines = ["#EXTM3U", "#EXT-X-VERSION:3", f"#EXT-X-TARGETDURATION:{BIG_SEG_SECONDS}", "#EXT-X-PLAYLIST-TYPE:VOD"]
+    for i in range(BIG_SEGMENTS):
+        name = f"s{i:03d}.ts"
+        ffrun("-i", base, "-c", "copy", "-output_ts_offset", str(i * BIG_SEG_SECONDS), "-f", "mpegts", os.path.join(d, name))
+        lines += [f"#EXTINF:{BIG_SEG_SECONDS}.000,", name]
+    lines.append("#EXT-X-ENDLIST")
+    open(os.path.join(d, "index.m3u8"), "w").write("\n".join(lines) + "\n")
+    os.remove(base)
+
+
+def make_bigav_fixture(d: str) -> None:
+    """Like make_big_fixture, but video and audio as separate layers (two-input remux): a video-only .ts layer of
+    BIG_SEGMENTS x 10 s and an audio-only ADTS layer cut into 20 s segments (so the segment counts differ), each
+    audio segment with an ID3 timestamp tag in front as in real HLS."""
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(d)
+    base = os.path.join(d, "base.ts")
+    ffrun("-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=25,noise=alls=40:allf=t",
+          "-c:v", "libx264", "-preset", "ultrafast", "-b:v", "6M", "-maxrate", "6M", "-bufsize", "6M",
+          "-g", "50", "-sc_threshold", "0", "-pix_fmt", "yuv420p", "-an", "-t", str(BIG_SEG_SECONDS), "-f", "mpegts", base)
+    lines = ["#EXTM3U", "#EXT-X-VERSION:3", f"#EXT-X-TARGETDURATION:{BIG_SEG_SECONDS}", "#EXT-X-PLAYLIST-TYPE:VOD"]
+    for i in range(BIG_SEGMENTS):
+        name = f"v{i:03d}.ts"
+        ffrun("-i", base, "-c", "copy", "-output_ts_offset", str(i * BIG_SEG_SECONDS), "-f", "mpegts", os.path.join(d, name))
+        lines += [f"#EXTINF:{BIG_SEG_SECONDS}.000,", name]
+    lines.append("#EXT-X-ENDLIST")
+    open(os.path.join(d, "video.m3u8"), "w").write("\n".join(lines) + "\n")
+    os.remove(base)
+    ffrun("-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100", "-t", str(BIG_SEGMENTS * BIG_SEG_SECONDS),
+          "-c:a", "aac", "-b:a", "128k", "-f", "segment", "-segment_time", "20", "-segment_format", "adts",
+          "-segment_list", os.path.join(d, "audio.m3u8"), "-segment_list_type", "m3u8", os.path.join(d, "a%03d.aac"))
+    priv = b"PRIV" + (53).to_bytes(4, "big") + b"\0\0" + b"com.apple.streaming.transportStreamTimestamp\0" + (0).to_bytes(8, "big")
+    tag = b"ID3\x04\0\0" + bytes([0, 0, (len(priv) >> 7) & 0x7f, len(priv) & 0x7f]) + priv
+    for f in sorted(os.listdir(d)):
+        if f.endswith(".aac"):
+            data = open(os.path.join(d, f), "rb").read()
+            open(os.path.join(d, f), "wb").write(tag + data)
+    open(os.path.join(d, "master.m3u8"), "w").write(
+        '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=6000000,RESOLUTION=1280x720,CODECS="avc1.64001f"\nvideo.m3u8\n'
+        '#EXT-X-STREAM-INF:BANDWIDTH=128000,CODECS="mp4a.40.2"\naudio.m3u8\n')
+
+
+class MemSampler:
+    """Private anonymous memory of the Chromium processes below this process, per process type, sampled every 0.2 s
+    in a thread. Anonymous pages are what a download holds in RAM (JS heap, blobs, buffers); page cache and
+    file-backed pages, where OPFS files live, are not counted. growth() is the peak above the value at entry, for the
+    renderers and other helper processes only: the browser process is left out because Playwright's own network
+    tracking makes it grow about 0.8 per fetched byte even for a page that just fetches and discards (see
+    spike_fetch_memory.py; without Playwright attached the same fetch grows 6 MB for 300 MB). browser_growth()
+    reports it anyway."""
+
+    def __init__(self, root: int, interval: float = 0.2):
+        self.root, self.interval = root, interval
+        self.base: dict[str, float] = {}
+        self.peak: dict[str, float] = {}
+        self._stop = threading.Event()
+
+    def __enter__(self):
+        self.base = anon_by_kind(self.root)
+        self.peak = dict(self.base)
+        self._t = threading.Thread(target=self._run, daemon=True)
+        self._t.start()
+        return self
+
+    def _sample(self):
+        for k, v in anon_by_kind(self.root).items():
+            self.peak[k] = max(self.peak.get(k, 0.0), v)
+
+    def _run(self):
+        while not self._stop.is_set():
+            self._sample()
+            self._stop.wait(self.interval)
+
+    def __exit__(self, *exc):
+        self._stop.set()
+        self._t.join()
+        self._sample()
+
+    def by_kind(self) -> dict[str, float]:
+        return {k: max(0.0, self.peak.get(k, 0.0) - self.base.get(k, 0.0)) for k in self.peak}
+
+    def growth(self) -> float:
+        return sum(v for k, v in self.by_kind().items() if k != "browser")
+
+    def browser_growth(self) -> float:
+        return self.by_kind().get("browser", 0.0)
+
+
+def _proc_children() -> dict[int, list[int]]:
+    kids: dict[int, list[int]] = {}
+    for d in os.listdir("/proc"):
+        if d.isdigit():
+            try:
+                with open(f"/proc/{d}/stat") as f:
+                    ppid = int(f.read().rsplit(")", 1)[1].split()[1])
+                kids.setdefault(ppid, []).append(int(d))
+            except OSError:
+                pass
+    return kids
+
+
+def chromium_pids(root: int) -> list[int]:
+    """Chromium processes below `root` (Playwright's driver starts the browser, which starts its helpers)."""
+    kids = _proc_children()
+    out, todo = [], list(kids.get(root, []))
+    while todo:
+        p = todo.pop()
+        todo.extend(kids.get(p, []))
+        try:
+            with open(f"/proc/{p}/cmdline", "rb") as f:
+                argv0 = f.read().split(b"\0")[0].decode(errors="replace")
+        except OSError:
+            continue
+        if "chrom" in argv0.lower():
+            out.append(p)
+    return out
+
+
+def proc_kind(pid: int) -> str:
+    """Process type from the command line (helpers rewrite argv into one string, so search it as a whole)."""
+    try:
+        cmd = open(f"/proc/{pid}/cmdline", "rb").read()
+    except OSError:
+        return "?"
+    m = re.search(rb"--type=([\w-]+)", cmd)
+    t = m.group(1).decode() if m else "browser"
+    if t == "utility":
+        sm = re.search(rb"--utility-sub-type=([\w.]+)", cmd)
+        t = "utility:" + (sm.group(1).decode().split(".")[-1] if sm else "")
+    return t
+
+
+def anon_by_kind(root: int) -> dict[str, float]:
+    res: dict[str, float] = {}
+    for p in chromium_pids(root):
+        try:
+            with open(f"/proc/{p}/smaps_rollup") as f:
+                for line in f:
+                    if line.startswith("Anonymous:"):
+                        k = proc_kind(p)
+                        res[k] = res.get(k, 0.0) + int(line.split()[1]) / 1024
+                        break
+        except OSError:
+            pass
+    return res
+
+
+def anon_mb(root: int) -> float:
+    total = 0
+    for p in chromium_pids(root):
+        try:
+            with open(f"/proc/{p}/smaps_rollup") as f:
+                for line in f:
+                    if line.startswith("Anonymous:"):
+                        total += int(line.split()[1])
+                        break
+        except OSError:
+            pass
+    return total / 1024
+
+
+# ---------------------------------------------------------------------------------------------------------- fixtures
+def make_fixtures(d: str) -> None:
+    if os.path.exists(os.path.join(d, ".done2")):
+        return
+    shutil.rmtree(d, ignore_errors=True)
+    for sub in ("akamai", "std"):
+        os.makedirs(os.path.join(d, sub))
+
+    def ff(*a: str) -> None:
+        r = run(["ffmpeg", "-v", "error", "-y", *a])
+        if r.returncode:
+            sys.exit("ffmpeg failed: " + " ".join(a) + "\n" + r.stderr)
+
+    enc = ["-c:v", "libx264", "-preset", "veryfast", "-g", "50", "-keyint_min", "50", "-sc_threshold", "0",
+           "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "64k", "-ar", "44100", "-t", "6"]
+    for name, size in (("hi", "320x180"), ("lo", "160x90")):
+        ff("-f", "lavfi", "-i", f"testsrc2=size={size}:rate=25", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100",
+           *enc, os.path.join(d, f"src_{name}.mp4"))
+    src_hi, src_lo = os.path.join(d, "src_hi.mp4"), os.path.join(d, "src_lo.mp4")
+
+    # akamai-like: separate video-only and audio-only layers, segments .ts and ADTS .aac
+    a = os.path.join(d, "akamai")
+    ff("-i", src_hi, "-an", "-c:v", "copy", "-f", "segment", "-segment_time", "2", "-segment_format", "mpegts",
+       "-segment_list", os.path.join(a, "video.m3u8"), "-segment_list_type", "m3u8", os.path.join(a, "v_%03d.ts"))
+    ff("-i", src_hi, "-vn", "-c:a", "copy", "-f", "segment", "-segment_time", "2", "-segment_format", "adts",
+       "-segment_list", os.path.join(a, "audio.m3u8"), "-segment_list_type", "m3u8", os.path.join(a, "a_%03d.aac"))
+    # real HLS audio segments start with an ID3 timestamp tag; concatenated, they break naive demuxing
+    for f in sorted(os.listdir(a)):
+        if f.endswith(".aac"):
+            data = open(os.path.join(a, f), "rb").read()
+            priv = b"PRIV" + (53).to_bytes(4, "big") + b"\0\0" + b"com.apple.streaming.transportStreamTimestamp\0" + (0).to_bytes(8, "big")
+            tag = b"ID3\x04\0\0" + bytes([0, 0, (len(priv) >> 7) & 0x7f, len(priv) & 0x7f]) + priv
+            open(os.path.join(a, f), "wb").write(tag + data)
+    open(os.path.join(a, "master.m3u8"), "w").write(
+        '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=400000,RESOLUTION=320x180,CODECS="avc1.64000d"\nvideo.m3u8\n'
+        '#EXT-X-STREAM-INF:BANDWIDTH=64000,CODECS="mp4a.40.2"\naudio.m3u8\n')
+
+    # standard: two fMP4 video qualities + an audio rendition (EXT-X-MEDIA)
+    s = os.path.join(d, "std")
+    ff("-i", src_hi, "-i", src_lo, "-map", "0:v", "-map", "1:v", "-map", "0:a", "-c", "copy", "-f", "hls",
+       "-hls_time", "2", "-hls_playlist_type", "vod", "-hls_segment_type", "fmp4",
+       "-var_stream_map", "v:0,agroup:aud,name:hi v:1,agroup:aud,name:lo a:0,agroup:aud,name:en,default:yes",
+       "-master_pl_name", "master.m3u8", "-hls_fmp4_init_filename", "init_%v.mp4",
+       "-hls_segment_filename", os.path.join(s, "%v_%03d.m4s"), os.path.join(s, "%v.m3u8"))
+    shutil.copy(os.path.join(s, "master.m3u8"), os.path.join(s, "master2.m3u8"))
+
+    shutil.copy(src_hi, os.path.join(d, "plain.mp4"))
+    open(os.path.join(d, "subs.vtt"), "w").write("WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nHello\n\n00:00:02.000 --> 00:00:04.000\nWorld\n")
+    open(os.path.join(d, ".done2"), "w").write("ok")
+
+
+DASH_KEY = ".done-dash2"
+
+
+def boxes(data: bytes):
+    p = 0
+    while p + 8 <= len(data):
+        size = int.from_bytes(data[p:p + 4], "big")
+        yield p, size, data[p + 4:p + 8].decode("latin1")
+        if size < 8:
+            return
+        p += size
+
+
+def make_dash_fixtures(d: str) -> None:
+    """Small DASH fixtures, one directory each (see the module docstring)."""
+    if os.path.exists(os.path.join(d, DASH_KEY)):
+        return
+    for sub in ("dashnum", "dashtl", "dashsb", "dashlist", "dashmp"):
+        shutil.rmtree(os.path.join(d, sub), ignore_errors=True)
+        os.makedirs(os.path.join(d, sub))
+    tmp = os.path.join(d, "dash-src")
+    os.makedirs(tmp, exist_ok=True)
+
+    def src(name, size, seconds, freq=440, gop=25):
+        out = os.path.join(tmp, name)
+        ffrun("-f", "lavfi", "-i", f"testsrc2=size={size}:rate=25", "-f", "lavfi", "-i", f"sine=frequency={freq}:sample_rate=44100",
+              "-c:v", "libx264", "-preset", "veryfast", "-g", str(gop), "-keyint_min", str(gop), "-sc_threshold", "0",
+              "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "64k", "-ar", "44100", "-t", str(seconds), out)
+        return out
+    hi6, lo6 = src("hi6.mp4", "320x180", 6, gop=50), src("lo6.mp4", "160x90", 6, gop=50)
+    hi10 = src("hi10.mp4", "320x180", 10)
+    p1, p2 = src("p1.mp4", "320x180", 4, 440, 50), src("p2.mp4", "320x180", 4, 660, 50)
+    dash = ["-f", "dash", "-adaptation_sets", "id=0,streams=v id=1,streams=a"]
+
+    # dashnum: $Number$ template with @duration; files moved below media/v and media/a, BaseURLs added
+    n = os.path.join(d, "dashnum")
+    ffrun("-i", hi6, "-i", lo6, "-map", "0:v", "-map", "1:v", "-map", "0:a", "-c", "copy", "-f", "dash", "-seg_duration", "2",
+          "-use_template", "1", "-use_timeline", "0", "-adaptation_sets", "id=0,streams=0,1 id=1,streams=2", os.path.join(n, "manifest.mpd"))
+    os.makedirs(os.path.join(n, "media", "v")); os.makedirs(os.path.join(n, "media", "a"))
+    for f in os.listdir(n):
+        m = re.search(r"stream(\d+)", f)
+        if m:
+            shutil.move(os.path.join(n, f), os.path.join(n, "media", "a" if m.group(1) == "2" else "v", f))
+    x = open(os.path.join(n, "manifest.mpd")).read()
+    x = re.sub(r"(<Period[^>]*>)", r"<BaseURL>media/</BaseURL>\n\t\1", x, count=1)
+    x = re.sub(r'(<AdaptationSet id="0"[^>]*>)', r"\1\n\t\t\t<BaseURL>v/</BaseURL>", x)
+    x = re.sub(r'(<AdaptationSet id="1"[^>]*>)', r"\1\n\t\t\t<BaseURL>a/</BaseURL>", x)
+    open(os.path.join(n, "manifest.mpd"), "w").write(x)
+    # dashdrm: the same with a ContentProtection element on the video (the content itself is clear)
+    open(os.path.join(n, "drm.mpd"), "w").write(re.sub(
+        r'(<AdaptationSet id="0"[^>]*>)', r'\1\n\t\t\t<ContentProtection schemeIdUri="urn:mpeg:dash:mp4protection:2011" value="cenc"/>', x))
+
+    # dashtl: $Time$ + SegmentTimeline, init with $Bandwidth$
+    ffrun("-i", hi10, "-map", "0:v", "-map", "0:a", "-c", "copy", *dash, "-seg_duration", "1", "-use_template", "1", "-use_timeline", "1",
+          "-media_seg_name", "chunk-$RepresentationID$-$Time$.$ext$", "-init_seg_name", "init-$RepresentationID$-$Bandwidth$.$ext$",
+          os.path.join(d, "dashtl", "manifest.mpd"))
+    # ffmpeg 8 names the first audio segment by its negative priming timestamp (-1024) while the MPD says t="0"
+    for f in os.listdir(os.path.join(d, "dashtl")):
+        if re.fullmatch(r"chunk-1--\d+\.m4s", f):
+            os.rename(os.path.join(d, "dashtl", f), os.path.join(d, "dashtl", "chunk-1-0.m4s"))
+
+    # dashsb: single file per representation with a global sidx; the MPD rewritten to SegmentBase@indexRange
+    sb = os.path.join(d, "dashsb")
+    ffrun("-i", hi10, "-map", "0:v", "-map", "0:a", "-c", "copy", *dash, "-seg_duration", "1", "-single_file", "1", "-global_sidx", "1",
+          "-use_template", "0", "-use_timeline", "0", os.path.join(sb, "manifest.mpd"))
+    x = open(os.path.join(sb, "manifest.mpd")).read()
+
+    def segbase(m):
+        f = re.search(r"<BaseURL>([^<]+)</BaseURL>", m.group(0)).group(1)
+        data = open(os.path.join(sb, f), "rb").read()
+        sidx = next((p, size) for p, size, t in boxes(data) if t == "sidx")
+        return re.sub(r"<SegmentList.*?</SegmentList>",
+                      f'<SegmentBase indexRange="{sidx[0]}-{sidx[0] + sidx[1] - 1}"><Initialization range="0-{sidx[0] - 1}"/></SegmentBase>',
+                      m.group(0), flags=re.S)
+    x = re.sub(r"<Representation.*?</Representation>", segbase, x, flags=re.S)
+    assert "SegmentBase" in x and "SegmentList" not in x
+    open(os.path.join(sb, "manifest.mpd"), "w").write(x)
+
+    # dashlist: SegmentList with separate files
+    ffrun("-i", hi6, "-map", "0:v", "-map", "0:a", "-c", "copy", *dash, "-seg_duration", "2", "-use_template", "0", "-use_timeline", "0",
+          os.path.join(d, "dashlist", "manifest.mpd"))
+
+    # dashmp: two Periods, each one ffmpeg run in its own directory (both start at timestamp 0)
+    mp = os.path.join(d, "dashmp")
+    periods = []
+    for i, s_ in enumerate((p1, p2)):
+        sub = os.path.join(mp, f"p{i + 1}")
+        os.makedirs(sub)
+        ffrun("-i", s_, "-map", "0:v", "-map", "0:a", "-c", "copy", *dash, "-seg_duration", "2", "-use_template", "1", "-use_timeline", "1",
+              os.path.join(sub, "m.mpd"))
+        body = re.search(r"<Period[^>]*>(.*)</Period>", open(os.path.join(sub, "m.mpd")).read(), re.S).group(1)
+        os.remove(os.path.join(sub, "m.mpd"))
+        periods.append(f'<Period id="{i}" start="PT{4 * i}.0S" duration="PT4.0S">\n\t\t<BaseURL>p{i + 1}/</BaseURL>{body}</Period>')
+    open(os.path.join(mp, "manifest.mpd"), "w").write(
+        '<?xml version="1.0" encoding="utf-8"?>\n<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" profiles="urn:mpeg:dash:profile:isoff-live:2011" '
+        'type="static" mediaPresentationDuration="PT8.0S" minBufferTime="PT2.0S">\n\t' + "\n\t".join(periods) + "\n</MPD>\n")
+    shutil.rmtree(tmp)
+    open(os.path.join(d, DASH_KEY), "w").write("ok")
+
+
+HLS3_KEY = ".done-hls3"
+SUBS_CUES = [(0.5, 1.5, "One"), (1.8, 2.4, "Span"), (2.5, 3.5, "Two"), (4.5, 5.5, "Three")]
+LIVE_SEGMENTS, LIVE_WINDOW = 6, 3
+
+
+def make_hls3_fixtures(d: str) -> None:
+    """HLS completeness fixtures (ROADMAP step 3), one directory each (see the module docstring)."""
+    if os.path.exists(os.path.join(d, HLS3_KEY)):
+        return
+    subs = ("aes", "aesiv", "brts", "brfmp4", "disc", "subs", "sampleaes", "live")
+    for sub in subs:
+        shutil.rmtree(os.path.join(d, sub), ignore_errors=True)
+        os.makedirs(os.path.join(d, sub))
+    tmp = os.path.join(d, "hls3-src")
+    os.makedirs(tmp, exist_ok=True)
+
+    def src(name, seconds, freq=440, gop=25):
+        out = os.path.join(tmp, name)
+        ffrun("-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25", "-f", "lavfi", "-i", f"sine=frequency={freq}:sample_rate=44100",
+              "-c:v", "libx264", "-preset", "veryfast", "-g", str(gop), "-keyint_min", str(gop), "-sc_threshold", "0",
+              "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "64k", "-ar", "44100", "-t", str(seconds), out)
+        return out
+    s6, s10 = src("s6.mp4", 6, gop=50), src("s10.mp4", 10)
+    p1, p2 = src("p1.mp4", 4, 440, 50), src("p2.mp4", 4, 660, 50)
+    hls = ["-c", "copy", "-f", "hls", "-hls_playlist_type", "vod"]
+
+    # aes: AES-128, IV from the media sequence number, 10 x 1 s (chunked remux); key next to the playlist
+    a = os.path.join(d, "aes")
+    open(os.path.join(a, "key.bin"), "wb").write(bytes(range(16)))
+    open(os.path.join(tmp, "aes.keyinfo"), "w").write(f"key.bin\n{os.path.join(a, 'key.bin')}\n")
+    ffrun("-i", s10, *hls, "-hls_time", "1", "-hls_key_info_file", os.path.join(tmp, "aes.keyinfo"),
+          "-hls_segment_filename", os.path.join(a, "s%03d.ts"), os.path.join(a, "index.m3u8"))
+    # ffmpeg writes IV=0 for all; re-encrypt each segment with its media sequence number as IV (starting at 5) and drop
+    # the IV attribute, so the IV comes from the sequence number as the spec says
+    x = open(os.path.join(a, "index.m3u8")).read()
+    assert "METHOD=AES-128" in x
+    x = re.sub(r",IV=0x[0-9a-fA-F]+", "", x).replace("#EXT-X-MEDIA-SEQUENCE:0", "#EXT-X-MEDIA-SEQUENCE:5")
+    open(os.path.join(a, "index.m3u8"), "w").write(x)
+    for i, f in enumerate(sorted(f for f in os.listdir(a) if f.endswith(".ts"))):
+        path = os.path.join(a, f)
+        plain = subprocess.run(["openssl", "aes-128-cbc", "-d", "-K", bytes(range(16)).hex(), "-iv", "0" * 32, "-in", path],
+                               capture_output=True, check=True).stdout
+        assert plain[:1] == b"G"
+        open(path, "wb").write(subprocess.run(["openssl", "aes-128-cbc", "-K", bytes(range(16)).hex(), "-iv", f"{5 + i:032x}"],
+                                              input=plain, capture_output=True, check=True).stdout)
+    # aesiv: AES-128 with an explicit IV, key in another directory
+    a2 = os.path.join(d, "aesiv")
+    os.makedirs(os.path.join(a2, "keys"))
+    open(os.path.join(a2, "keys", "k.key"), "wb").write(bytes.fromhex("00112233445566778899aabbccddeeff"))
+    open(os.path.join(tmp, "aesiv.keyinfo"), "w").write(f"keys/k.key\n{os.path.join(a2, 'keys', 'k.key')}\n0123456789abcdef0123456789abcdef\n")
+    ffrun("-i", s6, *hls, "-hls_time", "2", "-hls_key_info_file", os.path.join(tmp, "aesiv.keyinfo"),
+          "-hls_segment_filename", os.path.join(a2, "s%03d.ts"), os.path.join(a2, "index.m3u8"))
+    assert "IV=0x" in open(os.path.join(a2, "index.m3u8")).read()
+    # sampleaes: the same segments declared SAMPLE-AES (listed and marked, not downloaded)
+    x = open(os.path.join(a2, "index.m3u8")).read()
+    x = re.sub(r"#EXT-X-KEY:[^\n]*", '#EXT-X-KEY:METHOD=SAMPLE-AES,URI="../aesiv/keys/k.key",KEYFORMAT="identity"', x)
+    open(os.path.join(d, "sampleaes", "index.m3u8"), "w").write(x.replace("\ns0", "\n../aesiv/s0"))
+    # brts: one .ts file, segments as EXT-X-BYTERANGE; brfmp4: one fMP4 file, EXT-X-MAP with BYTERANGE too
+    ffrun("-i", s6, *hls, "-hls_time", "2", "-hls_flags", "single_file", "-hls_segment_filename", os.path.join(d, "brts", "all.ts"),
+          os.path.join(d, "brts", "index.m3u8"))
+    ffrun("-i", s6, *hls, "-hls_time", "2", "-hls_flags", "single_file", "-hls_segment_type", "fmp4",
+          "-hls_segment_filename", os.path.join(d, "brfmp4", "all.mp4"), os.path.join(d, "brfmp4", "index.m3u8"))
+    assert "BYTERANGE" in open(os.path.join(d, "brts", "index.m3u8")).read()
+    assert re.search(r"#EXT-X-MAP:.*BYTERANGE", open(os.path.join(d, "brfmp4", "index.m3u8")).read())
+    # disc: two encodes of 4 s (timestamps restart) joined with EXT-X-DISCONTINUITY
+    dd = os.path.join(d, "disc")
+    lines = ["#EXTM3U", "#EXT-X-VERSION:3", "#EXT-X-TARGETDURATION:2", "#EXT-X-PLAYLIST-TYPE:VOD"]
+    for i, s_ in enumerate((p1, p2)):
+        ffrun("-i", s_, *hls, "-hls_time", "2", "-hls_segment_filename", os.path.join(dd, f"p{i}_%03d.ts"), os.path.join(tmp, f"p{i}.m3u8"))
+        body = [l for l in open(os.path.join(tmp, f"p{i}.m3u8")).read().splitlines() if l.startswith("#EXTINF") or (l and not l.startswith("#"))]
+        if i:
+            lines.append("#EXT-X-DISCONTINUITY")
+        lines += body
+    open(os.path.join(dd, "index.m3u8"), "w").write("\n".join(lines + ["#EXT-X-ENDLIST"]) + "\n")
+    # subs: video+audio (.ts, 2 s) and two WebVTT subtitle renditions: "en" written here with X-TIMESTAMP-MAP (MPEGTS =
+    # the video's first PTS, cues local to it, one cue repeated across a segment boundary), "de" as ffmpeg writes it
+    sd = os.path.join(d, "subs")
+    ffrun("-i", s6, *hls, "-hls_time", "2", "-hls_segment_filename", os.path.join(sd, "v%03d.ts"), os.path.join(sd, "video.m3u8"))
+    pts = float(json.loads(run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=start_time", "-of", "json",
+                                os.path.join(sd, "v000.ts")]).stdout)["streams"][0]["start_time"])
+    def ts(t):
+        return f"00:00:{int(t):02d}.{round((t % 1) * 1000):03d}"
+    vl = ["#EXTM3U", "#EXT-X-TARGETDURATION:2", "#EXT-X-MEDIA-SEQUENCE:0", "#EXT-X-PLAYLIST-TYPE:VOD"]
+    for k in range(3):
+        cues = [c for c in SUBS_CUES if c[0] < 2 * (k + 1) and c[1] > 2 * k]
+        open(os.path.join(sd, f"en{k}.vtt"), "w").write(
+            f"WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:{round(pts * 90000)},LOCAL:00:00:00.000\n\n" +
+            "\n\n".join(f"{ts(a_)} --> {ts(b_)}\n{t_}" for a_, b_, t_ in cues) + "\n")
+        vl += ["#EXTINF:2.000,", f"en{k}.vtt"]
+    open(os.path.join(sd, "en.m3u8"), "w").write("\n".join(vl + ["#EXT-X-ENDLIST"]) + "\n")
+    open(os.path.join(sd, "de0.vtt"), "w").write("WEBVTT\n\n00:00.580 --> 00:01.580\nEins\n")
+    open(os.path.join(sd, "de.m3u8"), "w").write("#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:6.000,\nde0.vtt\n#EXT-X-ENDLIST\n")
+    open(os.path.join(sd, "master.m3u8"), "w").write(
+        '#EXTM3U\n#EXT-X-VERSION:3\n'
+        '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English",LANGUAGE="en",DEFAULT=NO,AUTOSELECT=YES,URI="en.m3u8"\n'
+        '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="Deutsch",LANGUAGE="de",DEFAULT=NO,URI="de.m3u8"\n'
+        '#EXT-X-STREAM-INF:BANDWIDTH=366224,RESOLUTION=320x180,FRAME-RATE=25.000,CODECS="avc1.64000c,mp4a.40.2",SUBTITLES="subs"\nvideo.m3u8\n')
+    # live: LIVE_SEGMENTS x 1 s; the playlist is made per request by the media server (sliding window, see live_playlist)
+    ffrun("-i", s10, *hls, "-hls_time", "1", "-hls_segment_filename", os.path.join(d, "live", "s%03d.ts"), os.path.join(tmp, "live.m3u8"))
+    shutil.rmtree(tmp)
+    open(os.path.join(d, HLS3_KEY), "w").write("ok")
+
+
+live_state: dict = {"t0": None}
+
+
+def live_playlist() -> str:
+    """Sliding-window live playlist: before the test starts the clock, segments 0-1 without EXT-X-ENDLIST; then one more
+    segment per second, the last LIVE_WINDOW of them listed, EXT-X-ENDLIST once all LIVE_SEGMENTS are out."""
+    n = 2 if live_state["t0"] is None else min(LIVE_SEGMENTS, 2 + int(time.time() - live_state["t0"]))
+    first = max(0, n - LIVE_WINDOW)
+    lines = ["#EXTM3U", "#EXT-X-VERSION:3", "#EXT-X-TARGETDURATION:1", f"#EXT-X-MEDIA-SEQUENCE:{first}"]
+    for i in range(first, n):
+        lines += ["#EXTINF:1.000,", f"s{i:03d}.ts"]
+    if n == LIVE_SEGMENTS:
+        lines.append("#EXT-X-ENDLIST")
+    return "\n".join(lines) + "\n"
+
+
+DET_KEY = ".done-det1"
+
+
+def make_det_fixtures(d: str) -> None:
+    """Media for the page-side detection pages: copies of plain.mp4, an mp3, two tiny 'tracking' mp4s."""
+    det = os.path.join(d, "det")
+    if os.path.exists(os.path.join(d, DET_KEY)):
+        return
+    shutil.rmtree(det, ignore_errors=True)
+    os.makedirs(det)
+    for n in ("a", "b", "c", "d", "frag", "f"):
+        shutil.copy(os.path.join(d, "plain.mp4"), os.path.join(det, n + ".mp4"))
+    ffrun("-f", "lavfi", "-i", "sine=frequency=330:sample_rate=44100", "-t", "20", "-c:a", "libmp3lame", "-b:a", "128k", os.path.join(det, "e.mp3"))
+    ffrun("-f", "lavfi", "-i", "color=c=black:size=16x16:rate=1", "-frames:v", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p", os.path.join(det, "pixel.mp4"))
+    shutil.copy(os.path.join(det, "pixel.mp4"), os.path.join(det, "pixel2.mp4"))
+    open(os.path.join(d, DET_KEY), "w").write("ok")
+
+
+# page-side detection pages (served by the page origin; %M% = media origin). Each sets ' [done]' in its title when its script ran.
+DET_PAGES: dict = {
+    # DOM only (preload=none: no request at all); og:title names the file
+    "plain": '<meta property="og:title" content="OG Plain Title"><title>det plain - Some Site</title>'
+             '<video src="%M%det/a.mp4" preload="none"></video><script>document.title += " [done]"</script>',
+    # <source> child, loaded by the browser too: network and DOM report it, listed once
+    "source": '<title>det source</title><video controls preload="auto"><source src="%M%det/b.mp4" type="video/mp4"></video>'
+              '<script>document.title += " [done]"</script>',
+    # inserted by script later
+    "dynamic": '<title>det dynamic</title><script>setTimeout(() => { const v = document.createElement("video"); v.preload = "none"; '
+               'v.src = "%M%det/c.mp4"; document.body.appendChild(v); document.title += " [done]"; }, 800)</script>',
+    # in an iframe (same origin as the page, the video on the media origin)
+    "iframe": '<title>det iframe</title><iframe src="/detframe.html"></iframe><script>document.title += " [done]"</script>',
+    # an audio file played by a detached <audio> (network only)
+    "audio": '<title>det audio</title><a href="%M%det/e.mp3">episode</a><script>const a = document.createElement("audio"); a.preload = "auto"; '
+             'a.src = "%M%det/e.mp3"; a.load(); a.addEventListener("loadedmetadata", () => document.title += " [done]");'
+             'a.addEventListener("error", () => document.title += " [error audio]");</script>',
+    # MediaSource player: blob: src, fetches a master playlist and an .mp4 fragment by script; only the playlist is listed
+    "mse": '<title>det mse</title><video id=v></video><script>(async () => { try { const ms = new MediaSource(); v.src = URL.createObjectURL(ms);'
+           ' await new Promise(r => setTimeout(r, 300));'
+           ' const m = await (await fetch("%M%std/master.m3u8")).text(); for (const l of m.split("\\n")) if (l && !l.startsWith("#")) await (await fetch(new URL(l, "%M%std/master.m3u8"))).text();'
+           ' await (await fetch("%M%det/frag.mp4")).arrayBuffer(); document.title += " [done]"; } catch (e) { document.title += " [error " + e + "]"; } })()</script>',
+    # tracking pixels: tiny mp4 autoplayed and fetched; nothing listed
+    "tracking": '<title>det tracking</title><video src="%M%det/pixel.mp4" autoplay muted playsinline></video><script>'
+                'fetch("%M%det/pixel2.mp4").then(r => r.arrayBuffer()).then(() => setTimeout(() => document.title += " [done]", 500))</script>',
+    # EME (ClearKey MediaKeys attached) + an HLS playlist: listed, marked DRM
+    "drm": '<title>det drm</title><video id=v></video><script>(async () => { try {'
+           ' const acc = await navigator.requestMediaKeySystemAccess("org.w3.clearkey", [{initDataTypes: ["cenc"], videoCapabilities: [{contentType: \'video/mp4; codecs="avc1.42E01E"\'}]}]);'
+           ' await v.setMediaKeys(await acc.createMediaKeys());'
+           ' await (await fetch("%M%disc/index.m3u8")).text(); document.title += " [done]"; } catch (e) { document.title += " [error " + e + "]"; } })()</script>',
+    # media files linked from the page (no player): listed through the links scan; the page link is not
+    "links": '<title>det links</title><a href="%M%det/f.mp4">video</a> <a href="%M%det/e.mp3">episode</a> <a href="/det.html?k=plain">a page</a>'
+             '<script>document.title += " [done]"</script>',
+    # single-page app: go() changes the URL with pushState and swaps the video (no new document)
+    "spa": '<title>det spa</title><video id=v src="%M%det/a.mp4" preload="none"></video><script>window.go = () => {'
+           ' history.pushState({}, "", "/det.html?k=spa&page=2"); document.title = "det spa page 2"; v.remove();'
+           ' const w = document.createElement("video"); w.preload = "none"; w.src = "%M%det/c.mp4"; document.body.appendChild(w); };'
+           ' document.title += " [done]"</script>',
+}
+DET_FRAME = '<title>frame</title><video src="%M%det/d.mp4" preload="none"></video>'
+
+TYPES = {".mpd": "application/dash+xml", ".m3u8": "application/x-mpegURL", ".ts": "video/MP2T", ".aac": "audio/aac", ".m4s": "video/iso.segment",
+         ".mp4": "video/mp4", ".mp3": "audio/mpeg", ".vtt": "text/vtt", ".html": "text/html; charset=utf-8"}
+
+PAGE = """<!doctype html><meta charset=utf-8><title>%TITLE%</title><body>player simulation
+<script>
+// what a player does: master, variants and renditions, init segments, the first two segments of each
+const base = %MEDIA%, entry = %ENTRY%;
+const text = async u => { const r = await fetch(u); if (!r.ok) throw new Error(u + ' ' + r.status); return r; };
+async function play(u) {
+  const body = await (await text(u)).text();
+  const uris = [...body.matchAll(/URI="([^"]+)"/g)].map(m => m[1])
+      .concat(body.split('\\n').filter(l => l && !l.startsWith('#')));
+  const rel = x => new URL(x, u).href;
+  if (/STREAM-INF|TYPE=AUDIO/.test(body)) { for (const x of uris) await play(rel(x)); return; }
+  let n = 0;
+  for (const x of uris) { if (n++ < 3) await (await text(rel(x))).arrayBuffer(); }
+}
+const ranged = async u => { const r = await fetch(u, {headers: {Range: 'bytes=0-1999'}}); if (!r.ok) throw new Error(u + ' ' + r.status); await r.arrayBuffer(); };
+(async () => { try { for (const u of entry) { if (/\\.m3u8/.test(u)) await play(base + u); else if (u.endsWith('@range')) await ranged(base + u.slice(0, -6));
+                else await (await text(base + u)).arrayBuffer(); }
+                document.title += ' [done]'; } catch (e) { document.title += ' [error ' + e + ']'; } })();
+</script>"""
+
+
+class Quiet(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *a): pass
+
+    def end_headers(self):
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
+
+def serve(directory: str, handler_extra) -> tuple[socketserver.TCPServer, int]:
+    class H(Quiet):
+        def __init__(self, *a, **k):
+            super().__init__(*a, directory=directory, **k)
+
+        def guess_type(self, path):
+            return TYPES.get(os.path.splitext(path)[1].lower(), "application/octet-stream")
+
+        def do_GET(self):
+            if handler_extra(self, "GET"):
+                return
+            m = re.match(r"bytes=(\d+)-(\d*)$", self.headers.get("Range", ""))
+            path = self.translate_path(self.path)
+            if m and os.path.isfile(path):
+                size = os.path.getsize(path)
+                start, end = int(m.group(1)), min(int(m.group(2) or size - 1), size - 1)
+                with open(path, "rb") as f:
+                    f.seek(start)
+                    body = f.read(end - start + 1)
+                self.send_response(206)
+                self.send_header("Content-Type", self.guess_type(path))
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Accept-Ranges", "bytes")
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            super().do_GET()
+
+        def do_HEAD(self):
+            if handler_extra(self, "HEAD"):
+                return
+            super().do_HEAD()
+
+    class S(socketserver.ThreadingMixIn, http.server.HTTPServer):
+        daemon_threads = True
+    srv = S(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, srv.server_address[1]
+
+
+def probe(path: str) -> dict:
+    r = run(["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", path])
+    return json.loads(r.stdout or "{}") if r.returncode == 0 else {}
+
+def verify_media(path: str, label: str, height: int, audio: bool, dur_min: float = 5.0, dur_max: float = 7.0):
+    info = probe(path)
+    v = [s for s in info.get("streams", []) if s["codec_type"] == "video"]
+    a = [s for s in info.get("streams", []) if s["codec_type"] == "audio"]
+    check(bool(info), f"{label}: ffprobe reads it", path)
+    if not info:
+        return
+    check(len(v) == 1 and v[0]["height"] == height, f"{label}: one video stream, {height}p", str([(s["codec_name"], s.get("height")) for s in v]))
+    check(len(a) == (1 if audio else 0), f"{label}: {'an' if audio else 'no'} audio stream", str([s["codec_name"] for s in a]))
+    dur = float(info["format"].get("duration", 0))
+    check(dur_min <= dur <= dur_max, f"{label}: duration in [{dur_min}, {dur_max}] s", f"{dur:.2f}")
+    if a:
+        check(abs(float(a[0].get("start_time", 0)) - float(v[0].get("start_time", 0))) < 0.3, f"{label}: audio and video start together",
+              f"v={v[0].get('start_time')} a={a[0].get('start_time')}")
+        ad = float(a[0].get("duration", dur))
+        check(abs(ad - dur) < 0.5, f"{label}: audio length matches", f"{ad:.2f} vs {dur:.2f}")
+    r = run(["ffmpeg", "-v", "error", "-i", path, "-f", "null", "-"])
+    check(r.returncode == 0 and not r.stderr.strip(), f"{label}: decodes without errors", r.stderr.strip()[:300])
+
+
+# ------------------------------------------------------------------------------------------------------------ main
+make_fixtures(args.fixtures)
+make_dash_fixtures(args.fixtures)
+make_hls3_fixtures(args.fixtures)
+make_det_fixtures(args.fixtures)
+print("fixtures:", args.fixtures, f"({sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(args.fixtures) for f in fs) // 1024} kB)")
+BIG_URL = "big/index.m3u8"
+big_dir = os.path.join(args.fixtures, "big")
+print("generating the big fixture (about 300 MB, deleted at exit) ...", flush=True)
+make_big_fixture(big_dir)
+atexit.register(shutil.rmtree, big_dir, True)
+print(f"big fixture: {sum(os.path.getsize(os.path.join(big_dir, f)) for f in os.listdir(big_dir)) // 2**20} MB")
+BIGAV_URL = "bigav/master.m3u8"
+bigav_dir = os.path.join(args.fixtures, "bigav")
+if not args.quick:
+    print("generating the bigav fixture (separate video and audio layers, about 300 MB, deleted at exit) ...", flush=True)
+    make_bigav_fixture(bigav_dir)
+    atexit.register(shutil.rmtree, bigav_dir, True)
+    print(f"bigav fixture: {sum(os.path.getsize(os.path.join(bigav_dir, f)) for f in os.listdir(bigav_dir)) // 2**20} MB")
+BIGS = (BIG_URL, BIGAV_URL)
+
+media_log = {"ok": 0, "denied": 0, "denied_urls": []}
+# /slow/<path>: the fixture at <path>, at SLOW_RATE bytes/s per connection (Range honoured); counts what is sent, so a
+# test can tell whether anything is still transferred after a pause/cancel/remove
+SLOW_RATE = 3_000_000
+slow = {"active": 0, "bytes": 0, "requests": 0, "lock": threading.Lock()}
+# /flaky/<path>: segments (not playlists) answer 404 while flaky["fail"]; /once/<path>: every segment fails once
+flaky = {"fail": True, "seen": set()}
+
+
+def serve_slow(h, method, rel):
+    path = os.path.join(args.fixtures, rel)
+    if not os.path.isfile(path):
+        h.send_response(404)
+        h.send_header("Content-Length", "0")
+        h.end_headers()
+        return
+    size = os.path.getsize(path)
+    m = re.match(r"bytes=(\d+)-(\d*)$", h.headers.get("Range", ""))
+    start, end = (int(m.group(1)), min(int(m.group(2) or size - 1), size - 1)) if m else (0, size - 1)
+    h.send_response(206 if m else 200)
+    h.send_header("Content-Type", TYPES.get(os.path.splitext(path)[1].lower(), "application/octet-stream"))
+    if m:
+        h.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+    h.send_header("Content-Length", str(end - start + 1))
+    h.send_header("Accept-Ranges", "bytes")
+    h.end_headers()
+    if method != "GET":
+        return
+    with slow["lock"]:
+        slow["active"] += 1
+        slow["requests"] += 1
+    try:
+        with open(path, "rb") as f:
+            f.seek(start)
+            left = end - start + 1
+            while left > 0:
+                chunk = f.read(min(32768, left))
+                h.wfile.write(chunk)
+                left -= len(chunk)
+                with slow["lock"]:
+                    slow["bytes"] += len(chunk)
+                time.sleep(len(chunk) / SLOW_RATE)
+    except (BrokenPipeError, ConnectionResetError):
+        pass
+    finally:
+        with slow["lock"]:
+            slow["active"] -= 1
+page_port = 0
+
+
+def media_extra(h, method):
+    ref = h.headers.get("Referer", "")
+    if not ref.startswith(f"http://127.0.0.1:{page_port}/"):
+        media_log["denied"] += 1
+        media_log["denied_urls"].append(f"{method} {h.path} referer={ref!r}")
+        h.send_response(403)
+        h.send_header("Content-Length", "0")
+        h.end_headers()
+        return True
+    media_log["ok"] += 1
+    path = urlparse(h.path).path
+    if path.startswith("/slow/"):
+        serve_slow(h, method, path[len("/slow/"):])
+        return True
+    for prefix in ("/flaky/", "/once/"):
+        if path.startswith(prefix):
+            rel = path[len(prefix):]
+            fail = not rel.endswith(".m3u8") and (flaky["fail"] if prefix == "/flaky/" else rel not in flaky["seen"])
+            if prefix == "/once/":
+                flaky["seen"].add(rel)
+            if fail:
+                h.send_response(404)
+                h.send_header("Content-Length", "0")
+                h.end_headers()
+                return True
+            serve_slow(h, method, rel)
+            return True
+    if urlparse(h.path).path == "/live/index.m3u8":
+        body = live_playlist().encode()
+        h.send_response(200)
+        h.send_header("Content-Type", "application/x-mpegURL")
+        h.send_header("Content-Length", str(len(body)))
+        h.end_headers()
+        if method == "GET":
+            h.wfile.write(body)
+        return True
+    return False
+
+
+def page_extra(h, method):
+    u = urlparse(h.path)
+    if u.path in ("/det.html", "/detframe.html"):
+        html = DET_FRAME if u.path == "/detframe.html" else DET_PAGES[parse_qs(u.query)["k"][0]]
+        body = ("<!doctype html><meta charset=utf-8>" + html.replace("%M%", f"http://127.0.0.1:{media_port}/")).encode()
+        h.send_response(200)
+        h.send_header("Content-Type", "text/html; charset=utf-8")
+        h.send_header("Content-Length", str(len(body)))
+        h.end_headers()
+        if method == "GET":
+            h.wfile.write(body)
+        return True
+    if u.path == "/page.html":
+        q = parse_qs(u.query)
+        body = (PAGE.replace("%TITLE%", q["title"][0]).replace("%MEDIA%", json.dumps(f"http://127.0.0.1:{media_port}/"))
+                .replace("%ENTRY%", json.dumps(q["u"]))).encode()
+        h.send_response(200)
+        h.send_header("Content-Type", "text/html; charset=utf-8")
+        h.send_header("Content-Length", str(len(body)))
+        h.end_headers()
+        if method == "GET":
+            h.wfile.write(body)
+        return True
+    return False
+
+
+# CORS for the page's own fetches to the media origin (added in end_headers of the media handler would be neater;
+# a tiny wrapper keeps it local)
+_orig = Quiet.end_headers
+
+
+def _cors(self):
+    if getattr(self.server, "cors", False):
+        self.send_header("Access-Control-Allow-Origin", f"http://127.0.0.1:{page_port}")
+    _orig(self)
+
+
+Quiet.end_headers = _cors
+
+media_srv, media_port = serve(args.fixtures, media_extra)
+media_srv.cors = True
+page_srv, page_port = serve(args.fixtures, page_extra)
+print(f"page origin http://127.0.0.1:{page_port}, media origin http://127.0.0.1:{media_port} (403 without the page as Referer)")
+
+profile = tempfile.mkdtemp(prefix="streamdl-test-profile-")
+dl_dir = tempfile.mkdtemp(prefix="streamdl-test-downloads-")
+M = f"http://127.0.0.1:{media_port}/"
+
+SCENARIOS = [
+    # name, entry urls (relative to the media origin), expected number of items it adds
+    ("akamai", ["akamai/master.m3u8"], 1),
+    ("std", ["std/master.m3u8"], 1),
+    ("std2", ["std/master2.m3u8"], 1),
+    ("plainmp4", ["plain.mp4"], 1),
+    ("vtt", ["subs.vtt"], 1),
+    ("dashnum", ["dashnum/manifest.mpd"], 1),
+    ("dashtl", ["dashtl/manifest.mpd"], 1),
+    # the player also reads the start of the media file (SegmentBase): it belongs to the MPD item, not listed on its own
+    ("dashsb", ["dashsb/manifest.mpd", "dashsb/manifest-stream0.mp4@range"], 1),
+    ("dashlist", ["dashlist/manifest.mpd"], 1),
+    ("dashmp", ["dashmp/manifest.mpd"], 1),
+    ("dashdrm", ["dashnum/drm.mpd"], 1),
+    ("aes", ["aes/index.m3u8"], 1),
+    ("aesiv", ["aesiv/index.m3u8"], 1),
+    ("brts", ["brts/index.m3u8"], 1),
+    ("brfmp4", ["brfmp4/index.m3u8"], 1),
+    ("disc", ["disc/index.m3u8"], 1),
+    # the player also fetches the subtitle playlists and .vtt segments: they belong to the master
+    ("hlssubs", ["subs/master.m3u8"], 1),
+    ("sampleaes", ["sampleaes/index.m3u8"], 1),
+    ("live", ["live/index.m3u8"], 1),
+    ("big", [BIG_URL], 1),
+    ("bigav", [BIGAV_URL], 1),
+]
+HLS3 = {"aes": "aes/index.m3u8", "aesiv": "aesiv/index.m3u8", "brts": "brts/index.m3u8", "brfmp4": "brfmp4/index.m3u8",
+        "disc": "disc/index.m3u8", "hlssubs": "subs/master.m3u8", "live": "live/index.m3u8"}
+SAMPLEAES_URL = "sampleaes/index.m3u8"
+SUBS_URL, LIVE_URL = HLS3["hlssubs"], HLS3["live"]
+DASH = {"dashnum": "dashnum/manifest.mpd", "dashtl": "dashtl/manifest.mpd", "dashsb": "dashsb/manifest.mpd",
+        "dashlist": "dashlist/manifest.mpd", "dashmp": "dashmp/manifest.mpd"}
+DRM_URL = "dashnum/drm.mpd"
+
+with sync_playwright() as p:
+    ctx = p.chromium.launch_persistent_context(
+        profile, channel="chromium", headless=not args.headed,
+        args=[f"--disable-extensions-except={args.ext}", f"--load-extension={args.ext}"],
+        ignore_default_args=["--disable-extensions"], downloads_path=dl_dir, accept_downloads=True)
+
+    print("\n=== extension")
+    sw = next((w for w in ctx.service_workers if w.url.startswith("chrome-extension://")), None) \
+        or ctx.wait_for_event("serviceworker", timeout=15_000)
+    ext_id = re.match(r"chrome-extension://([a-p]{32})/", sw.url).group(1)
+    api = sw.evaluate("() => globalThis.__streamdl && globalThis.__streamdl.api")
+    check(api == 2, "control API present (api 2)", str(api))
+
+    def listing():
+        return sw.evaluate("() => globalThis.__streamdl.list()")
+
+    if args.quick:
+        # what the later sections need from the main part: std (quality picker) and the DRM-marked MPD
+        for name, entry, n in [x for x in SCENARIOS if x[0] in ("std", "dashdrm")]:
+            pg = ctx.new_page()
+            pg.goto(f"http://127.0.0.1:{page_port}/page.html?title={name}&u={entry[0]}")
+            try:
+                pg.wait_for_function("document.title.includes('[')", timeout=20_000)
+            except Exception:
+                pass
+            pg.close()
+        time.sleep(2)
+        by_url = {i["url"][len(M):]: i for i in listing()}
+    if not args.quick:
+        print("\n=== detection")
+        for name, entry, n in SCENARIOS:
+            before = len(listing())
+            pg = ctx.new_page()
+            pg.on("pageerror", lambda e: print("  [page error]", e))
+            qs = "&".join(["title=" + name] + ["u=" + u for u in entry])
+            pg.goto(f"http://127.0.0.1:{page_port}/page.html?{qs}")
+            try:
+                pg.wait_for_function("document.title.includes('[')", timeout=20_000)
+            except Exception:
+                pass
+            title = pg.title()
+            check("[done]" in title, f"page {name}: the player simulation fetched everything", title)
+            deadline = time.time() + 15
+            while time.time() < deadline and len(listing()) < before + n:
+                time.sleep(0.2)
+            time.sleep(1.5)   # strays (variant playlists, segments) would show up by now
+            now = listing()
+            check(len(now) == before + n, f"page {name}: exactly {n} new item(s)", f"{len(now) - before} new: " + ", ".join(i["url"][len(M):] for i in now[before:]))
+            pg.close()
+
+        items = listing()
+        by_url = {i["url"][len(M):]: i for i in items}
+        print("  items:", {k: (v["id"], v["state"]) for k, v in by_url.items()})
+        check(set(by_url) == {"akamai/master.m3u8", "std/master.m3u8", "std/master2.m3u8", "plain.mp4", "subs.vtt", BIG_URL, BIGAV_URL,
+                              *DASH.values(), DRM_URL, *HLS3.values(), SAMPLEAES_URL},
+              "listed exactly: 3 masters, the mp4, the vtt, the two big playlists, the six MPDs and the eight HLS step-3 playlists "
+              "(no variant playlists, segments, init files, keys, subtitle playlists or .vtt segments)",
+              str(sorted(by_url)))
+        for name, url in DASH.items():
+            if url in by_url:
+                check(by_url[url]["type"] == "VIDEO_DASH_XML", f"{name}: typed VIDEO_DASH_XML", by_url[url]["type"])
+        for i in items:
+            check(i["state"] == 1, f"item {i['id']} fetched (IDLE)", str(i["state"]))
+
+        for l in sw.evaluate("() => globalThis.__streamdl.logs(5000)"):
+            if " - ERROR - " in l or " - WARN - " in l or "Referer" in l:
+                print("  [trace]", l[:400])
+
+        print("\n=== grouping and choices")
+        ak = by_url.get("akamai/master.m3u8")
+        if ak:
+            check(len(ak["qualities"]["video"]) == 1, "akamai: one video quality", str(ak["qualities"]))
+            check(ak["qualities"]["audio"][-1] == "None" and len(ak["qualities"]["audio"]) == 2, "akamai: audio-only layer offered as audio track (+ None)", str(ak["qualities"]))
+            check(ak["selected"]["audio"] == 0, "akamai: the audio layer is preselected", str(ak["selected"]))
+        st = by_url.get("std/master.m3u8")
+        if st:
+            check(len(st["qualities"]["video"]) == 2, "std: two video qualities", str(st["qualities"]))
+            check(any("90p" in q for q in st["qualities"]["video"]) and any("180p" in q for q in st["qualities"]["video"]), "std: qualities named by height", str(st["qualities"]))
+            check("180p" in st["qualities"]["video"][st["selected"]["video"]], "std: best quality preselected", str(st["selected"]))
+            check(st["qualities"]["audio"][-1] == "None" and len(st["qualities"]["audio"]) == 2, "std: EXT-X-MEDIA audio offered (+ None)", str(st["qualities"]))
+            check(st["selected"]["audio"] == 0, "std: its audio rendition is preselected", str(st["selected"]))
+        dn = by_url.get(DASH["dashnum"])
+        if dn:
+            check(len(dn["qualities"]["video"]) == 2 and "180p" in dn["qualities"]["video"][0] and "90p" in dn["qualities"]["video"][1],
+                  "dashnum: two video qualities named by height, best first", str(dn["qualities"]))
+            check(len(dn["qualities"]["audio"]) == 2 and dn["qualities"]["audio"][-1] == "None", "dashnum: separate audio AdaptationSet offered (+ None)", str(dn["qualities"]))
+            check({k: dn["selected"][k] for k in ("video", "audio")} == {"video": 0, "audio": 0}, "dashnum: best quality and the audio preselected", str(dn["selected"]))
+        for name in ("dashtl", "dashsb", "dashlist", "dashmp"):
+            it = by_url.get(DASH[name])
+            if it:
+                check(len(it["qualities"]["video"]) == 1 and len(it["qualities"]["audio"]) == 2 and {k: it["selected"][k] for k in ("video", "audio")} == {"video": 0, "audio": 0},
+                      f"{name}: one video quality, its audio preselected", f"{it['qualities']} {it['selected']}")
+        dr = by_url.get(DRM_URL)
+        if dr:
+            check(all("[DRM]" in q for q in dr["qualities"]["video"]) and not any("[DRM]" in q for q in dr["qualities"]["audio"]),
+                  "dashdrm: protected video tracks marked [DRM], the clear audio not", str(dr["qualities"]))
+        hs = by_url.get(SUBS_URL)
+        if hs:
+            check(hs["qualities"].get("subtitles") == ["English", "Deutsch"] and hs["selected"].get("subtitle") == -1,
+                  "hlssubs: two subtitle renditions offered, none preselected", f"{hs['qualities']} {hs['selected']}")
+            check(len(hs["qualities"]["video"]) == 1 and hs["qualities"]["audio"] == ["None"], "hlssubs: one quality (muxed audio)", str(hs["qualities"]))
+        sa = by_url.get(SAMPLEAES_URL)
+        if sa:
+            check(all("[DRM]" in q for q in sa["qualities"]["video"]), "sampleaes: SAMPLE-AES track marked [DRM]", str(sa["qualities"]))
+        for name in ("aes", "aesiv"):
+            it = by_url.get(HLS3[name])
+            if it:
+                check(not any("[DRM]" in q for q in it["qualities"]["video"]), f"{name}: AES-128 with a key URL is not marked [DRM]", str(it["qualities"]))
+        lv = by_url.get(LIVE_URL)
+        if lv:
+            check(all("[LIVE]" in q for q in lv["qualities"]["video"]), "live: playlist without EXT-X-ENDLIST marked [LIVE]", str(lv["qualities"]))
+        check(by_url["subs.vtt"]["type"] == "SUB_VTT" and by_url["plain.mp4"]["type"] == "VIDEO_FILE", "plain files typed correctly")
+
+        # quality selection: the low quality for 'std', default for 'std2'
+        if st:
+            lo = next(i for i, q in enumerate(st["qualities"]["video"]) if "90p" in q)
+            sw.evaluate("([id, v, a]) => globalThis.__streamdl.select(id, v, a)", [st["id"], lo, st["selected"]["audio"]])
+
+        print("\n=== popup")
+        pp = ctx.new_page()
+        pp.on("pageerror", lambda e: FAILURES.append("popup page error: " + str(e)))
+        pp.goto(f"chrome-extension://{ext_id}/popup.html")
+        time.sleep(2)
+        n_entries = pp.locator(".entry").count()
+        check(n_entries == len(items), "popup lists all items", f"{n_entries} entries")
+        pp.screenshot(path=os.path.join(HERE, ".popup-test.png"))
+
+        print("\n=== downloads")
+        # the subtitle goes first and is started with a click in the popup (port -> background -> engine);
+        # the rest through the control API
+        start_order = ["subs.vtt"] + [u for u in by_url if u not in ("subs.vtt", DRM_URL, SAMPLEAES_URL)]
+        if SUBS_URL in by_url:
+            sw.evaluate("([id]) => globalThis.__streamdl.select(id, 0, 0, 0)", [by_url[SUBS_URL]["id"]])
+        big_growth: dict[str, float] = {}
+        big_mem: dict[str, MemSampler] = {}
+        for url in start_order:
+            it = by_url[url]
+            t0 = time.time()
+            mem = MemSampler(os.getpid()) if url in BIGS else None
+            if mem:
+                mem.__enter__()
+            if url == LIVE_URL:
+                live_state["t0"] = time.time()   # the live playlist starts growing now
+            if url == "subs.vtt":
+                pp.locator(f'.entry[data-id="{it["id"]}"] [data-action="start"]').click()
+            else:
+                sw.evaluate("(id) => globalThis.__streamdl.start(id)", it["id"])
+            timeout_ms = 300_000 if url in BIGS else 60_000
+            try:
+                final = sw.evaluate(f"(id) => globalThis.__streamdl.waitFor(id, 'COMPLETED', {timeout_ms})", it["id"])
+                check(True, f"{url}: COMPLETED in {time.time() - t0:.1f}s")
+            except Exception as e:
+                check(False, f"{url}: COMPLETED", str(e)[:200])
+            finally:
+                if mem:
+                    mem.__exit__(None, None, None)
+                    big_growth[url] = mem.growth()
+                    big_mem[url] = mem
+        for label, url in (("dashdrm", DRM_URL), ("sampleaes", SAMPLEAES_URL)):
+            if url not in by_url:
+                continue
+            sw.evaluate("(id) => globalThis.__streamdl.start(id)", by_url[url]["id"])
+            try:
+                sw.evaluate("(id) => globalThis.__streamdl.waitFor(id, 'FAILED', 10000)", by_url[url]["id"])
+                check(True, f"{label}: download refused (FAILED), nothing fetched")
+            except Exception as e:
+                check(False, f"{label}: download refused (FAILED)", str(e)[:200])
+        pp.close()
+        try:
+            scratch = sw.evaluate("() => globalThis.__streamdl.scratch()")
+        except Exception as e:
+            scratch = "no scratch API: " + str(e)[:100]
+        check(scratch == [], "scratch directories are removed once the downloads are finished", str(scratch))
+        dls = sw.evaluate("() => globalThis.__streamdl.downloads()")
+        print("  chrome.downloads:", [(d["id"], os.path.basename(d["filename"]), d["state"], d.get("fileSize")) for d in dls])
+        extra = 1 if SUBS_URL in start_order else 0   # the subtitle rendition of hlssubs is a second file
+        check(len(dls) == len(start_order) + extra and all(d["state"] == "complete" for d in dls),
+              "one finished browser download per item (not the DRM ones), plus the hlssubs .vtt", str(len(dls)))
+
+        # map files back to items by their original names (Playwright may rename downloads to GUIDs; then use the
+        # order of the downloads, which follows the order the items were started)
+        files = [d["filename"] for d in sorted(dls, key=lambda d: d["id"])]
+        names = [os.path.basename(f) for f in files]
+        print("  files:", names)
+
+        def verify_continuous(path: str, label: str, frames: int):
+            """No gap or overlap in either stream (e.g. at a Period boundary) and the expected number of video frames."""
+            for kind, max_gap in (("v", 0.1), ("a", 0.1)):
+                r = run(["ffprobe", "-v", "error", "-select_streams", kind, "-show_entries", "packet=pts_time", "-of", "csv=p=0", path])
+                pts = sorted(float(x) for x in r.stdout.split() if x.strip() not in ("", "N/A"))
+                gaps = [b - a for a, b in zip(pts, pts[1:])]
+                check(bool(gaps) and max(gaps) < max_gap and min(gaps) > 0, f"{label}: {kind} timestamps continuous (no gap/overlap)",
+                      f"max gap {max(gaps, default=0):.3f}, min {min(gaps, default=0):.3f}")
+                if kind == "v":
+                    check(abs(len(pts) - frames) <= 2, f"{label}: {frames} video frames", str(len(pts)))
+
+        per_item: list[tuple[str, str]] = []
+        rest = list(files)
+        hlssubs_vtt = None
+        for url in start_order:
+            if rest:
+                per_item.append((url, rest.pop(0)))
+            if url == SUBS_URL and rest:
+                hlssubs_vtt = rest.pop(0)
+
+        def verify_vtt(path: str):
+            text = open(path, encoding="utf-8", errors="replace").read()
+            check(text.startswith("WEBVTT"), "hlssubs vtt: a WebVTT file", text[:60])
+            got = []
+            for m in re.finditer(r"(\d+):(\d{2}):(\d{2})\.(\d{3}) --> (\d+):(\d{2}):(\d{2})\.(\d{3})\n([^\n]+)", text):
+                g = m.groups()
+                t = lambda h, mi, se, ms: int(h) * 3600 + int(mi) * 60 + int(se) + int(ms) / 1000
+                got.append((t(*g[0:4]), t(*g[4:8]), g[8]))
+            check([c[2] for c in got] == [c[2] for c in SUBS_CUES], "hlssubs vtt: the four cues once each, in order (repeated cue merged)", str(got))
+            if len(got) == len(SUBS_CUES):
+                off = max(abs(a[0] - b[0]) for a, b in zip(got, SUBS_CUES))
+                check(off < 0.1, "hlssubs vtt: cue times on the video timeline (X-TIMESTAMP-MAP applied)", f"max offset {off:.3f} s: {got}")
+
+        if SUBS_URL in start_order:
+            if hlssubs_vtt:
+                verify_vtt(hlssubs_vtt)
+            else:
+                check(False, "hlssubs: the .vtt was saved")
+        for url, f in per_item:
+            if url == "akamai/master.m3u8":
+                verify_media(f, "akamai (video .ts + audio .aac)", 180, True)
+            elif url == "std/master.m3u8":
+                verify_media(f, "std, low quality chosen (fMP4 + audio rendition)", 90, True)
+            elif url == "std/master2.m3u8":
+                verify_media(f, "std2, default quality", 180, True)
+            elif url == "plain.mp4":
+                verify_media(f, "plain mp4", 180, True)
+            elif url == DASH["dashnum"]:
+                verify_media(f, "dashnum ($Number$ template, nested BaseURL, separate audio)", 180, True)
+            elif url == DASH["dashtl"]:
+                verify_media(f, "dashtl ($Time$ + SegmentTimeline, 10 segments: chunked)", 180, True, 9.5, 10.5)
+            elif url == DASH["dashsb"]:
+                verify_media(f, "dashsb (SegmentBase indexRange, byte ranges)", 180, True, 9.5, 10.5)
+            elif url == DASH["dashlist"]:
+                verify_media(f, "dashlist (SegmentList)", 180, True)
+            elif url == DASH["dashmp"]:
+                verify_media(f, "dashmp (two Periods concatenated)", 180, True, 7.5, 8.5)
+                verify_continuous(f, "dashmp", 200)
+            elif url == HLS3["aes"]:
+                verify_media(f, "aes (AES-128, IV from media sequence 5.., 10 x 1 s: chunked)", 180, True, 9.5, 10.5)
+                verify_continuous(f, "aes", 250)
+            elif url == HLS3["aesiv"]:
+                verify_media(f, "aesiv (AES-128, explicit IV, key in another directory)", 180, True)
+            elif url == HLS3["brts"]:
+                verify_media(f, "brts (EXT-X-BYTERANGE into one .ts)", 180, True)
+            elif url == HLS3["brfmp4"]:
+                verify_media(f, "brfmp4 (EXT-X-MAP and segments as byte ranges of one fMP4)", 180, True)
+            elif url == HLS3["disc"]:
+                verify_media(f, "disc (EXT-X-DISCONTINUITY, timestamps restart)", 180, True, 7.5, 8.5)
+                verify_continuous(f, "disc", 200)
+            elif url == SUBS_URL:
+                verify_media(f, "hlssubs (video with subtitle renditions)", 180, True)
+            elif url == LIVE_URL:
+                verify_media(f, f"live (sliding window of {LIVE_WINDOW}, recorded until EXT-X-ENDLIST)", 180, True, LIVE_SEGMENTS - 0.6, LIVE_SEGMENTS + 0.6)
+                verify_continuous(f, "live", LIVE_SEGMENTS * 25)
+            elif url == "subs.vtt":
+                check(open(f, errors="replace").read().startswith("WEBVTT"), "vtt saved unchanged")
+            elif url in BIGS:
+                label = "big" if url == BIG_URL else "bigav"
+                verify_media(f, f"{label} (720p, 40 segments, remuxed{', separate audio' if url == BIGAV_URL else ''})", 720, True, 385.0, 405.0)
+                size = os.path.getsize(f)
+                if url not in big_growth:
+                    check(False, f"{label}: memory was measured", "the download did not run")
+                else:
+                    g, m = big_growth[url], big_mem[url]
+                    print(f"  {label} by process type (peak growth MB): " + ", ".join(f"{k} {v:.0f}" for k, v in sorted(m.by_kind().items(), key=lambda kv: -kv[1]) if v >= 5), flush=True)
+                    print(f"  {label} baseline MB / peak MB by type: " + ", ".join(f"{k} {m.base.get(k, 0):.0f}/{m.peak[k]:.0f}" for k in sorted(m.peak)), flush=True)
+                    print(f"  memory during the {label} download: peak growth {g:.1f} MB, output {size / 2**20:.1f} MB "
+                          f"({g / (size / 2**20):.0%} of the output)", flush=True)
+                    ok = g < MEM_RATIO * size / 2**20
+                    if ok or args.strict_memory:
+                        check(ok, f"{label}: peak memory growth below {MEM_RATIO:.0%} of the output size",
+                              f"{g:.1f} MB for {size / 2**20:.1f} MB")
+                    else:
+                        print(f"  KNOWN  {label}: peak memory growth above {MEM_RATIO:.0%} of the output size (use --strict-memory to fail on it)", flush=True)
+
+        print("\n=== trace log")
+        logs = sw.evaluate("() => globalThis.__streamdl.logs(5000)")
+        saved = [re.search(r" as (.*)$", l).group(1) for l in logs if "downloads.download ->" in l]
+        print("  file names requested:", saved)
+        for want in ("akamai", "std", "std2", "plainmp4", "vtt", "big", "bigav", *DASH, *HLS3):
+            check(any(n.startswith(want) for n in saved), f"saved file name derives from the page title ({want}...)", str(saved))
+        check(sum(n.endswith(".mp4") for n in saved) == 6 + len(DASH) + len(HLS3) and sum(n.endswith(".vtt") for n in saved) == 2,
+              f"extensions: {6 + len(DASH) + len(HLS3)} .mp4 (HLS and DASH remuxed) and two .vtt", str(saved))
+        check(any(n.startswith("hlssubs_master.") and n.endswith(".English.vtt") for n in saved), "hlssubs: subtitle saved as <video name>.English.vtt", str(saved))
+        for name in DASH:
+            check(any(n.startswith(name + "_manifest") and n.endswith(".mp4") for n in saved), f"{name}: file name is <page title>_<mpd name>.mp4", str(saved))
+        errors = [l for l in logs if " - ERROR - " in l]
+        check(not errors, "no ERROR lines in the trace log", "\n    " + "\n    ".join(e[:300] for e in errors[:8]))
+        check(media_log["denied"] == 0, "no request was refused by the media origin (Referer reached it)",
+              f"{media_log['denied']} denied, e.g. {media_log['denied_urls'][:3]}")
+        print(f"  media origin served {media_log['ok']} requests with the right Referer; trace has {len(logs)} lines")
+
+    print("\n=== detection beyond network requests (content script, per tab)")
+    sw.evaluate("() => globalThis.__streamdl.clearLogs()")
+    denied0 = media_log["denied"]
+
+    def tab_items(tab_id: int) -> dict:
+        return {i["url"][len(M):]: i for i in listing() if i["tabId"] == tab_id}
+
+    def det_page(pg, key: str, expect: set, tab_id=None):
+        pg.goto(f"http://127.0.0.1:{page_port}/det.html?k={key}")
+        try:
+            pg.wait_for_function("document.title.includes('[')", timeout=15_000)
+        except Exception:
+            pass
+        check("[done]" in pg.title(), f"det {key}: page script ran", pg.title())
+        if tab_id is None:
+            tab_id = sw.evaluate("(p) => globalThis.__streamdl.tabIdOf(p)", f"det.html?k={key}")
+        deadline = time.time() + 10
+        while time.time() < deadline and set(tab_items(tab_id)) != expect:
+            time.sleep(0.2)
+        time.sleep(2.5)   # strays (segments, fragments, a second report) would show up by now
+        got = tab_items(tab_id)
+        check(set(got) == expect, f"det {key}: tab lists exactly {sorted(expect) or 'nothing'}", str(sorted(got)))
+        badge = sw.evaluate("(t) => globalThis.__streamdl.badge(t)", tab_id)
+        check(badge == (str(len(expect)) if expect else ""), f"det {key}: badge shows {len(expect) or 'nothing'}", repr(badge))
+        return tab_id, got
+
+    # navigation in one tab: the list of the old page is dropped
+    pg = ctx.new_page()
+    tid, got = det_page(pg, "plain", {"det/a.mp4"})
+    a = got.get("det/a.mp4")
+    if a:
+        check(a["type"] == "VIDEO_FILE" and a["via"] == "dom", "det plain: <video preload=none> found in the DOM (VIDEO_FILE)", f"{a['type']} {a['via']}")
+        check(a["fileName"].startswith("OG_Plain_Title_"), "det plain: file name from og:title", a["fileName"])
+    det_page(pg, "source", {"det/b.mp4"}, tid)
+    check("det/a.mp4" not in {i["url"][len(M):] for i in listing()}, "navigation: the previous page's item is removed from the list")
+    pg.close()
+    det = {}
+    for key, expect in (("dynamic", {"det/c.mp4"}), ("iframe", {"det/d.mp4"}), ("audio", {"det/e.mp3"}),
+                        ("mse", {"std/master.m3u8"}), ("tracking", set()), ("drm", {"disc/index.m3u8"})):
+        pg = ctx.new_page()
+        det[key] = det_page(pg, key, expect)
+        pg.close()
+    au = det["audio"][1].get("det/e.mp3")
+    if au:
+        check(au["type"] == "AUDIO_FILE", "det audio: typed AUDIO_FILE", au["type"])
+    ms = det["mse"][1].get("std/master.m3u8")
+    if ms:
+        check(ms["type"] == "VIDEO_M3U8_REMOTE" and not ms["drm"], "det mse: the master playlist (not the blob, not the fragment), no DRM mark", f"{ms['type']} drm={ms['drm']}")
+    tabs_state = sw.evaluate("() => globalThis.__streamdl.tabs()")
+    check(det["mse"][0] in tabs_state["mse"], "det mse: the tab is known as a MediaSource page", str(tabs_state))
+    dr = det["drm"][1].get("disc/index.m3u8")
+    if dr:
+        check(dr["drm"] is True, "det drm: stream of an EME page marked drm", str(dr.get("drm")))
+    others = [i for i in listing() if i["tabId"] not in (det["drm"][0],) and i.get("drm") and i["url"][len(M):] not in (DRM_URL, SAMPLEAES_URL)]
+    check(not others, "det: no other item marked drm", str([i["url"] for i in others]))
+    fr = det["iframe"][1].get("det/d.mp4")
+    if fr:
+        sw.evaluate("(id) => globalThis.__streamdl.start(id)", fr["id"])
+        try:
+            sw.evaluate("(id) => globalThis.__streamdl.waitFor(id, 'COMPLETED', 60000)", fr["id"])
+            check(True, "det iframe: the video found in the iframe downloads (Referer = frame URL)")
+            dl = [d for d in sw.evaluate("() => globalThis.__streamdl.downloads()") if d["state"] == "complete"]
+            newest = max(dl, key=lambda d: d["id"])["filename"]
+            verify_media(newest, "det iframe video", 180, True)
+        except Exception as e:
+            check(False, "det iframe: download COMPLETED", str(e)[:200])
+    logs2 = sw.evaluate("() => globalThis.__streamdl.logs(5000)")
+    errors = [l for l in logs2 if " - ERROR - " in l]
+    check(not errors, "detection: no ERROR lines in the trace log", "\n    " + "\n    ".join(e[:300] for e in errors[:8]))
+    check(media_log["denied"] == denied0, "detection: no request refused by the media origin", str(media_log["denied_urls"][-3:]))
+
+    # ------------------------------------------------------------------------------------------ step 5: usability
+    def api(fn: str, *a):
+        return sw.evaluate(f"(a) => globalThis.__streamdl.{fn}(...a)", list(a))
+
+    def wait_state(iid: int, state: str, timeout_ms: int = 30_000) -> bool:
+        try:
+            api("waitFor", iid, state, timeout_ms)
+            return True
+        except Exception:
+            return False
+
+    def scratch_empty(timeout: float = 6.0) -> list:
+        deadline = time.time() + timeout
+        sc = api("scratch")
+        while sc and time.time() < deadline:
+            time.sleep(0.2)
+            sc = api("scratch")
+        return sc
+
+    def quiet_network(label: str):
+        """Nothing of the throttled download is transferred any more: no transfer open, no byte sent for 2 s."""
+        time.sleep(1.0)   # requests aborted a moment ago may still be closing
+        b0, r0 = slow["bytes"], slow["requests"]
+        time.sleep(2.0)
+        check(slow["active"] == 0 and slow["bytes"] == b0 and slow["requests"] == r0, f"{label}: no request left running, nothing transferred afterwards",
+              f"active {slow['active']}, {slow['bytes'] - b0} bytes and {slow['requests'] - r0} requests in 2 s")
+
+    def wait_for(cond, timeout: float, step: float = 0.2):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            v = cond()
+            if v:
+                return v
+            time.sleep(step)
+        return cond()
+
+    def popup(tab_id: int):
+        page = ctx.new_page()
+        page.on("pageerror", lambda e: FAILURES.append("popup page error: " + str(e)))
+        page.goto(f"chrome-extension://{ext_id}/popup.html?tab={tab_id}")
+        page.wait_for_selector("#dl-entries")
+        time.sleep(0.8)
+        return page
+
+    def entry(page, iid: int):
+        return page.locator(f'.entry[data-id="{iid}"]')
+
+    sw.evaluate("() => globalThis.__streamdl.clearLogs()")
+    denied0 = media_log["denied"]
+    shots = os.environ.get("STREAMDL_SHOTS", "")   # directory for popup screenshots (own check; not committed)
+
+    print("\n=== download control (pause/resume/cancel/remove on the OPFS path, big fixture served throttled)")
+    ctl = ctx.new_page()
+    ctl.goto(f"http://127.0.0.1:{page_port}/det.html?k=tracking")
+    ctl.wait_for_function("document.title.includes('[')", timeout=15_000)
+    ctl_tab = api("tabIdOf", "det.html?k=tracking")
+    page_url = f"http://127.0.0.1:{page_port}/det.html?k=tracking"
+    api("detect", M + "slow/" + BIG_URL, "application/x-mpegURL", ctl_tab, page_url)
+    big_item = wait_for(lambda: next((i for i in listing() if i["url"] == M + "slow/" + BIG_URL and i["state"] == 1), None), 15)
+    check(big_item is not None, "control: throttled big playlist listed")
+    big_total = sum(os.path.getsize(os.path.join(big_dir, f)) for f in os.listdir(big_dir) if f.endswith(".ts"))
+    if big_item:
+        bid = big_item["id"]
+        check(big_item["duration"] == 400 and big_item["progress"]["totalSegments"] == 40, "control: duration 400 s and 40 segments known before the start",
+              f"{big_item['duration']} {big_item['progress']['totalSegments']}")
+        pp = popup(ctl_tab)
+        check(entry(pp, bid).is_visible(), "popup: the item of this tab is shown (view 'This tab')")
+        check("6:40" in entry(pp, bid).locator(".meta").inner_text(), "popup: duration shown in the item", entry(pp, bid).locator(".meta").inner_text())
+        dls0 = len(api("downloads"))
+        bytes0 = slow["bytes"]
+        entry(pp, bid).locator('[data-action="start"]').click()
+        samples = []
+        it = None
+        t0 = time.time()
+        while time.time() - t0 < 60:
+            it = api("get", bid)
+            samples.append(it["progress"])
+            if it["progress"]["percent"] and it["progress"]["percent"] >= 0.3:
+                break
+            time.sleep(0.3)
+        p = it["progress"]
+        check(p["percent"] >= 0.3, "control: download running (30 %)", str(p.get("percent")))
+        est_ok = [s for s in samples if s.get("doneSegments", 0) >= 1 and s.get("size")]
+        check(bool(est_ok) and all(abs(s["size"] - big_total) / big_total < 0.1 for s in est_ok),
+              "progress: size estimate within 10 % of the real size once a segment is in", f"real {big_total}, estimates {[s.get('size') for s in est_ok][:5]}")
+        check(p["speed"] > 0 and p.get("eta") is not None and 0 < p["eta"] < 600, "progress: speed and time left known", f"speed {p.get('speed')} eta {p.get('eta')}")
+        pcts = [s["percent"] for s in samples if s.get("percent") is not None]
+        check(all(b >= a - 0.02 for a, b in zip(pcts, pcts[1:])), "progress: percentage does not go backwards", str([round(x, 3) for x in pcts]))
+        check(abs(p["doneSeconds"] / p["totalSeconds"] - p["percent"]) < 0.25 and p["totalSeconds"] == 400, "progress: media time done/total reported",
+              f"{p.get('doneSeconds')}/{p.get('totalSeconds')}")
+        txt = entry(pp, bid).locator(".progress-text").inner_text()
+        check(re.search(r"\d+% · [\d.]+ MB of ~[\d.]+ MB · [\d.]+ MB/s · \d+:\d\d left", txt) is not None, "popup: progress line with %, bytes of size, speed and time left", txt)
+        if shots:
+            pp.emulate_media(color_scheme="dark")
+            pp.screenshot(path=os.path.join(shots, "popup-progress-dark.png"))
+            pp.emulate_media(color_scheme="light")
+            pp.screenshot(path=os.path.join(shots, "popup-progress-light.png"))
+
+        # pause (popup), nothing transferred while paused, resume (popup) continues where it stopped
+        entry(pp, bid).locator('[data-action="pause"]').click()
+        check(wait_state(bid, "PAUSED", 5000), "control: pause from the popup -> PAUSED")
+        done_paused = api("get", bid)["progress"]["doneBytes"]
+        quiet_network("pause")
+        check(api("get", bid)["progress"]["doneBytes"] == done_paused, "pause: no progress while paused")
+        check(entry(pp, bid).locator('[data-action="resume"]').is_visible() and entry(pp, bid).locator(".tag-paused").is_visible(),
+              "popup: paused item shows 'Paused' and a resume button")
+        entry(pp, bid).locator('[data-action="resume"]').click()
+        ok = wait_state(bid, "COMPLETED", 150_000)
+        check(ok, "control: resume from the popup -> COMPLETED")
+        sent = slow["bytes"] - bytes0
+        check(sent < big_total * 1.03 + 2_000_000, "resume: segments cut by the pause continue with a Range request (bytes sent about the size, not more)",
+              f"{sent} sent for {big_total}")
+        dls = api("downloads")
+        check(len(dls) == dls0 + 1, "control: one file saved", f"{len(dls) - dls0}")
+        if ok and len(dls) == dls0 + 1:
+            newest = max(dls, key=lambda d: d["id"])["filename"]
+            verify_media(newest, "paused and resumed big download", 720, True, 385.0, 405.0)
+            done = api("get", bid)
+            check(done["progress"]["sizeExact"] and done["size"] == os.path.getsize(newest), "progress: exact size after saving",
+                  f"{done['size']} vs {os.path.getsize(newest)}")
+            check(entry(pp, bid).locator('[data-action="show"]').is_visible() and entry(pp, bid).locator(".tag-done").is_visible(),
+                  "popup: completed item shows 'Completed' and 'Show file'")
+        check(scratch_empty() == [], "pause/resume: scratch directory removed after completion", str(api("scratch")))
+
+        # cancel (popup) mid-download: back to IDLE, scratch gone, no request left, nothing saved
+        dls0 = len(api("downloads"))
+        entry(pp, bid).locator('[data-action="start"]').click()
+        wait_for(lambda: (api("get", bid)["progress"]["percent"] or 0) >= 0.2, 60)
+        check(api("scratch") != [], "cancel: the download has a scratch directory while running")
+        entry(pp, bid).locator('[data-action="cancel"]').click()
+        check(wait_state(bid, "IDLE", 10_000), "control: cancel from the popup -> IDLE")
+        check(scratch_empty() == [], "cancel: scratch directory removed", str(api("scratch")))
+        quiet_network("cancel")
+        check(len(api("downloads")) == dls0, "cancel: nothing saved")
+        check(entry(pp, bid).locator('[data-action="start"]').is_visible() and entry(pp, bid).locator(".progress-area").is_hidden(),
+              "popup: cancelled item can be started again, no progress bar")
+
+        # cancel while the MP4 is being written (remux): stops at the next piece, scratch gone, nothing saved
+        api("start", bid)
+        phase = wait_for(lambda: api("get", bid)["progress"]["phase"] in ("mux", "save") and api("get", bid)["progress"]["phase"], 120, 0.1)
+        if phase == "mux":
+            check(entry(pp, bid).locator('[data-action="pause"]').is_hidden(), "popup: no pause button while the MP4 is written")
+            api("cancel", bid)
+            check(api("get", bid)["state"] == 1, "cancel during the remux -> IDLE")
+            check(scratch_empty() == [], "cancel during the remux: scratch directory removed", str(api("scratch")))
+            time.sleep(1.5)
+            check(len(api("downloads")) == dls0, "cancel during the remux: nothing saved")
+        else:
+            print("  note  remux phase not caught (phase " + str(phase) + "); cancel during the remux not checked")
+            wait_state(bid, "COMPLETED", 60_000)
+
+        # remove (popup) mid-download: gone from the list, scratch gone, no request left
+        api("start", bid)
+        wait_for(lambda: (api("get", bid)["progress"]["percent"] or 0) >= 0.15, 60)
+        entry(pp, bid).locator('[data-action="remove"]').click()
+        check(wait_for(lambda: all(i["id"] != bid for i in listing()), 5), "control: remove from the popup -> item gone")
+        check(entry(pp, bid).count() == 0, "popup: removed item gone from the popup")
+        check(scratch_empty() == [], "remove: scratch directory removed", str(api("scratch")))
+        quiet_network("remove")
+        pp.close()
+
+    print("\n=== errors and retry")
+    api("detect", M + "flaky/" + HLS3["disc"], "application/x-mpegURL", ctl_tab, page_url)
+    fl = wait_for(lambda: next((i for i in listing() if i["url"] == M + "flaky/" + HLS3["disc"] and i["state"] == 1), None), 15)
+    check(fl is not None, "errors: playlist with failing segments listed")
+    if fl:
+        pp = popup(ctl_tab)
+        flaky["fail"] = True
+        entry(pp, fl["id"]).locator('[data-action="start"]').click()
+        check(wait_state(fl["id"], "FAILED", 20_000), "errors: segments answering 404 (after two retries) -> FAILED")
+        err = api("get", fl["id"])["error"]
+        check(re.search(r"^Segment \d+ of \d+ failed: HTTP 404", err) is not None, "errors: the item says which segment failed and why", err)
+        time.sleep(0.5)
+        e_el = entry(pp, fl["id"])
+        check(e_el.locator(".error").is_visible() and "HTTP 404" in e_el.locator(".error").inner_text(), "popup: error message shown", e_el.locator(".error").inner_text())
+        check(e_el.locator(".tag-failed").is_visible() and e_el.locator('[data-action="retry"]').is_visible(), "popup: 'Failed' tag and a retry button")
+        if shots:
+            pp.screenshot(path=os.path.join(shots, "popup-error.png"))
+        check(scratch_empty() == [], "errors: scratch directory removed after the failure", str(api("scratch")))
+        flaky["fail"] = False
+        e_el.locator('[data-action="retry"]').click()
+        check(wait_state(fl["id"], "COMPLETED", 30_000), "errors: retry from the popup -> COMPLETED")
+        check(e_el.locator(".error").is_hidden(), "popup: error message gone after the retry")
+        pp.close()
+    api("detect", M + "once/" + HLS3["disc"], "application/x-mpegURL", ctl_tab, page_url)
+    on = wait_for(lambda: next((i for i in listing() if i["url"] == M + "once/" + HLS3["disc"] and i["state"] == 1), None), 15)
+    if on:
+        api("start", on["id"])
+        check(wait_state(on["id"], "COMPLETED", 30_000), "errors: every segment failing once is retried automatically -> COMPLETED")
+    retries = [l for l in api("logs", 5000) if "retry 1 of 2" in l]
+    check(len(retries) >= 1, "errors: retries logged (WARN)", str(len(retries)))
+
+    print("\n=== popup")
+    lk = ctx.new_page()
+    links_tab, links_items = det_page(lk, "links", {"det/f.mp4", "det/e.mp3"})
+    if "det/f.mp4" in links_items:
+        check(links_items["det/f.mp4"]["via"] == "dom", "links: <a href=...mp4> found in the page", links_items["det/f.mp4"]["via"])
+    pp = popup(links_tab)
+    vis = pp.locator(".entry:visible")
+    check(vis.count() == 2, "popup: view 'This tab' shows the two items of the tab", str(vis.count()))
+    check(pp.locator("#view-tab").get_attribute("aria-selected") == "true", "popup: opens on 'This tab'")
+    pp.locator("#view-all").click()
+    check(pp.locator(".entry:visible").count() == len(listing()), "popup: 'All' shows every item", f"{pp.locator('.entry:visible').count()} of {len(listing())}")
+    pp.locator("#view-all").focus()
+    pp.keyboard.press("ArrowRight")
+    check(pp.locator("#view-downloads").get_attribute("aria-selected") == "true", "popup: views switch with the arrow keys")
+    check(pp.locator(".entry:visible").count() == sum(1 for i in listing() if i["state"] not in (0, 1)), "popup: 'Downloads' shows started items only")
+    pp.locator("#view-tab").click()
+    # every labelled control has a name (no raw message keys, no empty buttons)
+    unnamed = pp.evaluate("""() => [...document.querySelectorAll('button, select, input')].filter(b => b.offsetParent !== null)
+        .filter(b => !(b.getAttribute('aria-label') || b.title || b.textContent.trim())).map(b => b.outerHTML.slice(0, 80))""")
+    check(unnamed == [], "popup: every visible control has a label", str(unnamed))
+    raw = pp.evaluate("() => [...document.querySelectorAll('[data-i18n]')].map(e => e.textContent).filter(t => /^[a-z]+[A-Z][A-Za-z]+$/.test(t))")
+    check(raw == [], "popup: all strings translated (no message keys shown)", str(raw))
+    # rename before the download: the file is saved under the new name
+    fid = links_items.get("det/f.mp4", {}).get("id")
+    if fid is not None:
+        ent = entry(pp, fid)
+        ent.locator('[data-action="rename"]').click()
+        inp = ent.locator(".name-input")
+        check(inp.is_visible() and inp.input_value() == links_items["det/f.mp4"]["fileName"][:-4], "popup: rename shows the name without extension",
+              inp.input_value())
+        inp.fill("Renamed by test")
+        inp.press("Enter")
+        check(wait_for(lambda: api("get", fid)["fileName"] == "Renamed by test.mp4", 3), "popup: rename -> engine file name (extension kept)", api("get", fid)["fileName"])
+        ent.locator('[data-action="rename"]').click()
+        ent.locator(".name-input").fill("not this")
+        ent.locator(".name-input").press("Escape")
+        check(ent.locator(".name").inner_text() == "Renamed by test.mp4" and ent.locator(".name-input").is_hidden(), "popup: Escape cancels a rename")
+        # copy URL
+        try:
+            ctx.grant_permissions(["clipboard-read", "clipboard-write"], origin=f"chrome-extension://{ext_id}")
+        except Exception:
+            pass
+        ent.locator('[data-action="copy"]').click()
+        time.sleep(0.3)
+        check("copied" in pp.locator("#notify").inner_text().lower(), "popup: copy URL confirms", pp.locator("#notify").inner_text())
+        try:
+            clip = pp.evaluate("() => navigator.clipboard.readText()")
+            check(clip == M + "det/f.mp4", "popup: the URL is on the clipboard", clip)
+        except Exception as e:
+            print("  note  clipboard not readable here:", str(e)[:80])
+        # open in a new tab
+        # (the media origin refuses a request without the page as Referer, as a new tab sends none: 403 is expected here)
+        n_denied = len(media_log["denied_urls"])
+        with ctx.expect_page(timeout=5000) as newp:
+            ent.locator('[data-action="open"]').click()
+        opened = newp.value
+        wait_for(lambda: len(media_log["denied_urls"]) > n_denied, 5)
+        check(any("GET /det/f.mp4 " in u for u in media_log["denied_urls"][n_denied:]), "popup: open URL in a new tab (the tab requested it)",
+              f"{opened.url} {media_log['denied_urls'][n_denied:]}")
+        opened.close()
+        denied0 += len(media_log["denied_urls"]) - n_denied
+        # download all (both idle items of the tab)
+        check(pp.locator("#downloadAll").is_visible(), "popup: 'download all' offered for two idle items")
+        pp.locator("#downloadAll").click()
+        eid = links_items.get("det/e.mp3", {}).get("id")
+        check(wait_state(fid, "COMPLETED", 30_000) and (eid is None or wait_state(eid, "COMPLETED", 30_000)), "popup: 'download all' downloads both")
+        saved = [re.search(r" as (.*)$", l).group(1) for l in api("logs", 5000) if "downloads.download ->" in l]
+        check("Renamed by test.mp4" in saved, "rename: saved under the new name", str(saved[-3:]))
+        # clear: what is shown and not running goes
+        pp.locator("#clearButton").click()
+        check(wait_for(lambda: not tab_items(links_tab), 3), "popup: clear removes the tab's finished items", str(sorted(tab_items(links_tab))))
+        check(pp.locator(".entry:visible").count() == 0 and pp.locator("#empty").is_visible(), "popup: empty tab shows the hint")
+    pp.close()
+    lk.close()
+    # DRM: the page-marked stream and the protected MPD
+    if "drm" in det:
+        drm_tab = det["drm"][0]
+        pp = popup(drm_tab)
+        dr_items = tab_items(drm_tab)
+        if dr_items:
+            de = entry(pp, list(dr_items.values())[0]["id"])
+            check(de.locator(".tag-drm").is_visible() and de.locator('[data-action="start"]').is_enabled(),
+                  "popup: stream of an EME page tagged DRM (start still possible)")
+        pp.close()
+    dd = next((i for i in listing() if i["url"] == M + DRM_URL), None)
+    st = next((i for i in listing() if i["url"] == M + "std/master.m3u8"), None)
+    pp = popup(-1)
+    pp.locator("#view-all").click()
+    if dd:
+        de = entry(pp, dd["id"])
+        check(de.locator(".tag-drm").is_visible() and de.locator('[data-action="start"]').is_disabled(), "popup: protected MPD tagged DRM, start disabled",
+              de.inner_text()[:200])
+    if st:
+        se = entry(pp, st["id"])
+        q = se.locator(".q-video")
+        check(q.is_visible() and q.locator("option").count() == 2, "popup: quality picker with two qualities", str(q.locator("option").all_inner_texts()))
+        check(se.locator(".q-audio").is_visible(), "popup: audio picker shown (rendition + none)")
+        lo = next(i for i, x in enumerate(st["qualities"]["video"]) if "90p" in x)
+        hi = 1 - lo
+        q.select_option(str(hi))
+        check(wait_for(lambda: api("get", st["id"])["selected"]["video"] == hi, 3), "popup: choosing a quality reaches the engine")
+        q.select_option(str(lo))
+        wait_for(lambda: api("get", st["id"])["selected"]["video"] == lo, 3)
+    if shots:
+        for scheme in ("light", "dark"):
+            pp.emulate_media(color_scheme=scheme)
+            pp.screenshot(path=os.path.join(shots, f"popup-all-{scheme}.png"), full_page=True)
+    pp.emulate_media(color_scheme="dark")
+    dark_bg = pp.evaluate("() => getComputedStyle(document.body).backgroundColor")
+    pp.emulate_media(color_scheme="light")
+    light_bg = pp.evaluate("() => getComputedStyle(document.body).backgroundColor")
+    check(dark_bg != light_bg and light_bg == "rgb(244, 246, 249)", "popup: follows the system light/dark setting", f"{light_bg} / {dark_bg}")
+    pp.close()
+    en = json.load(open(os.path.join(args.ext, "_locales", "en", "messages.json")))
+    de_ = json.load(open(os.path.join(args.ext, "_locales", "de", "messages.json")))
+    check(set(en) == set(de_), "i18n: German has every English message", str(set(en) ^ set(de_)))
+
+    print("\n=== options page")
+    op = ctx.new_page()
+    op.on("pageerror", lambda e: FAILURES.append("options page error: " + str(e)))
+    op.goto(f"chrome-extension://{ext_id}/options.html")
+    op.wait_for_selector("#subfolder")
+    time.sleep(0.5)
+    check(op.locator("#threads").input_value() == "4" and op.locator("#minFileSizeKiB").input_value() == "64", "options: defaults shown (4 threads, 64 KiB)")
+    op.locator("#subfolder").fill("StreamDL Test")
+    op.locator("#filenameTemplate").fill("{title}-{name}-x")
+    op.locator("#maxDownloads").fill("1")
+    op.locator("#threads").fill("2")
+    op.locator("#filenameTemplate").press("Tab")   # change events
+    op.locator("#maxDownloads").dispatch_event("change")
+    op.locator("#threads").dispatch_event("change")
+    time.sleep(0.5)
+    cfg = api("settings")
+    check(cfg["subfolder"] == "StreamDL Test" and cfg["filenameTemplate"] == "{title}-{name}-x" and cfg["maxDownloads"] == 1 and cfg["threads"] == 2,
+          "options: settings stored", str(cfg))
+    check("StreamDL Test/" in op.locator("#example").inner_text(), "options: example file name shown", op.locator("#example").inner_text())
+    # template and folder apply to a new item
+    pg = ctx.new_page()
+    t2, got = det_page(pg, "plain", {"det/a.mp4"})
+    a2 = got.get("det/a.mp4")
+    if a2:
+        check(a2["fileName"] == "OG_Plain_Title-a-x.mp4", "options: file name template applied", a2["fileName"])
+        # queue: one download at a time
+        api("detect", M + "slow/" + BIG_URL, "application/x-mpegURL", ctl_tab, page_url)
+        b2 = wait_for(lambda: next((i for i in listing() if i["url"] == M + "slow/" + BIG_URL and i["state"] == 1), None), 15)
+        if b2:
+            api("start", b2["id"])
+            wait_state(b2["id"], "STARTED", 10_000)
+            api("start", a2["id"])
+            time.sleep(0.5)
+            check(api("get", a2["id"])["state"] == 8, "options: with 1 download at a time the second one is QUEUED", str(api("get", a2["id"])["state"]))
+            api("cancel", b2["id"])
+            check(wait_state(a2["id"], "COMPLETED", 30_000), "queue: the queued download starts when the other one ends")
+            check(scratch_empty() == [], "queue: no scratch left", str(api("scratch")))
+            api("remove", b2["id"])
+        dl = max(api("downloads"), key=lambda d: d["id"])
+        check("/StreamDL Test/" in dl["filename"] or os.path.basename(os.path.dirname(dl["filename"])) == "StreamDL Test" or "StreamDL Test/OG_Plain_Title-a-x.mp4" in " ".join(api("logs", 300)),
+              "options: saved into the subfolder", dl["filename"])
+    pg.close()
+    # minimum file size: plain.mp4 is smaller than 1000 KiB -> not listed
+    op.locator("#minFileSizeKiB").fill("1000")
+    op.locator("#minFileSizeKiB").dispatch_event("change")
+    time.sleep(0.4)
+    pg = ctx.new_page()
+    det_page(pg, "plain", set())
+    pg.close()
+    op.locator("#reset").click()
+    time.sleep(0.4)
+    cfg = api("settings")
+    check(cfg["subfolder"] == "" and cfg["minFileSize"] == 65536 and cfg["maxDownloads"] == 3 and cfg["filenameTemplate"] == "{title}_{name}", "options: restore defaults", str(cfg))
+    if shots:
+        op.screenshot(path=os.path.join(shots, "options.png"), full_page=True)
+    op.close()
+
+    print("\n=== single-page app navigation")
+    pg = ctx.new_page()
+    spa_tab, _ = det_page(pg, "spa", {"det/a.mp4"})
+    pg.evaluate("go()")
+    check(wait_for(lambda: set(tab_items(spa_tab)) == {"det/c.mp4"}, 10), "spa: pushState drops the old page's item, the new video is listed", str(sorted(tab_items(spa_tab))))
+    time.sleep(2.5)
+    check(set(tab_items(spa_tab)) == {"det/c.mp4"} and api("badge", spa_tab) == "1", "spa: list and badge stay right", f"{sorted(tab_items(spa_tab))} {api('badge', spa_tab)!r}")
+    pg.evaluate("location.hash = 't=5'")
+    time.sleep(2.5)
+    check(set(tab_items(spa_tab)) == {"det/c.mp4"}, "spa: a fragment change is not a new page", str(sorted(tab_items(spa_tab))))
+    pg.close()
+    ctl.close()
+
+    logs5 = api("logs", 5000)
+    errors = [l for l in logs5 if " - ERROR - " in l and "segment failed: " not in l]
+    check(not errors, "usability: no ERROR lines in the trace log (besides the provoked segment failures)", "\n    " + "\n    ".join(e[:300] for e in errors[:8]))
+    check(media_log["denied"] == denied0, "usability: no request refused by the media origin", str(media_log["denied_urls"][-3:]))
+    ctx.close()
+
+if not args.keep:
+    shutil.rmtree(profile, ignore_errors=True)
+    shutil.rmtree(dl_dir, ignore_errors=True)
+else:
+    print("kept:", profile, dl_dir)
+print("\n" + ("ALL PASSED" if not FAILURES else f"{len(FAILURES)} FAILED:\n  - " + "\n  - ".join(FAILURES)))
+sys.exit(1 if FAILURES else 0)

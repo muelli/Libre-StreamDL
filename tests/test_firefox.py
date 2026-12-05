@@ -1,0 +1,680 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["selenium>=4.25"]
+# ///
+"""Firefox runtime check of the StreamDL build (.output/firefox-mv2): load it as a temporary add-on through
+geckodriver, push an HLS fixture through the detection path, download it, ffprobe the result, report memory.
+Control goes through an extension page (moz-extension://<fixed uuid>/popup.html) that reaches the background page's
+globalThis.__streamdl with browser.runtime.getBackgroundPage(). Throw-away profile inside this directory (snap Firefox
+cannot read hidden folders); nothing of the user's profile is touched."""
+import argparse, http.server, json, os, re, shutil, socketserver, subprocess, sys, tempfile, threading, time
+
+from selenium import webdriver
+from selenium.webdriver.firefox.options import Options
+from selenium.webdriver.firefox.service import Service
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ap = argparse.ArgumentParser()
+ap.add_argument("--ext", default=os.path.join(HERE, "..", ".output", "firefox-mv2"))
+ap.add_argument("--segments", type=int, default=6)
+ap.add_argument("--fmt", default="ts", choices=["ts", "aes", "fmp4", "av", "dash", "dashsb", "detect", "control"],
+                help="ts/fmp4: one media playlist with muxed audio; aes: ts with every segment AES-128 encrypted (IV from the media "
+                     "sequence number, starting at 3); av: master with a video-only .ts layer and an audio-only "
+                     "ADTS layer (ID3-tagged, 20 s segments), remuxed from two inputs; dash: MPD with SegmentTemplate + "
+                     "SegmentTimeline, separate video and audio AdaptationSets (320x180); dashsb: the same as one file per "
+                     "representation with SegmentBase@indexRange (byte-range requests); detect: page-side detection pages (media "
+                     "elements, iframe, MediaSource, tracking pixels, EME) opened one after another in one tab, list asserted per page; "
+                     "control: the ts fixture served throttled (/slow/), pause/resume/cancel/remove mid-download with scratch "
+                     "cleanup and no request left running, progress fields, then the popup and options pages (in an iframe of "
+                     "the test page) driving a small download, SPA navigation and <a href> links")
+ap.add_argument("--spike", default="", help="value of the temporary storage key `spike` (needs the SPIKE-TEMP build)")
+ap.add_argument("--headed", action="store_true")
+args = ap.parse_args()
+SEG_S = 10
+UUID = "5b1a1e4e-0000-4000-8000-00000000d1d1"
+
+
+def ff(*a):
+    r = subprocess.run(["ffmpeg", "-v", "error", "-y", *a], capture_output=True, text=True)
+    if r.returncode:
+        sys.exit("ffmpeg failed: " + r.stderr)
+
+
+work = tempfile.mkdtemp(prefix="streamdl-ff-", dir=HERE)
+fx = os.path.join(work, "fx"); os.makedirs(fx)
+dls = os.path.join(work, "downloads"); os.makedirs(dls)
+base = os.path.join(fx, "base.ts")
+ENTRY = {"av": "master.m3u8", "dash": "manifest.mpd", "dashsb": "manifest.mpd"}.get(args.fmt, "index.m3u8")
+def make_det():
+    det = os.path.join(fx, "det"); os.makedirs(det)
+    ff("-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100",
+       "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "64k", "-t", "6", os.path.join(det, "a.mp4"))
+    for n in ("b", "c", "d", "frag"):
+        shutil.copy(os.path.join(det, "a.mp4"), os.path.join(det, n + ".mp4"))
+    ff("-f", "lavfi", "-i", "sine=frequency=330:sample_rate=44100", "-t", "20", "-c:a", "libmp3lame", "-b:a", "128k", os.path.join(det, "e.mp3"))
+    ff("-f", "lavfi", "-i", "color=c=black:size=16x16:rate=1", "-frames:v", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p", os.path.join(det, "pixel.mp4"))
+    shutil.copy(os.path.join(det, "pixel.mp4"), os.path.join(det, "pixel2.mp4"))
+    os.makedirs(os.path.join(fx, "hls"))
+    ff("-i", os.path.join(det, "a.mp4"), "-c", "copy", "-f", "hls", "-hls_time", "2", "-hls_playlist_type", "vod", os.path.join(fx, "hls", "index.m3u8"))
+
+
+if args.fmt in ("dash", "dashsb"):
+    src = os.path.join(work, "src.mp4")
+    ff("-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100",
+       "-c:v", "libx264", "-preset", "veryfast", "-g", "25", "-keyint_min", "25", "-sc_threshold", "0", "-pix_fmt", "yuv420p",
+       "-c:a", "aac", "-b:a", "64k", "-t", str(args.segments * SEG_S), src)
+    dash = ["-i", src, "-map", "0:v", "-map", "0:a", "-c", "copy", "-f", "dash", "-seg_duration", str(SEG_S),
+            "-adaptation_sets", "id=0,streams=v id=1,streams=a"]
+    if args.fmt == "dash":
+        ff(*dash, "-use_template", "1", "-use_timeline", "1", os.path.join(fx, "manifest.mpd"))
+    else:
+        ff(*dash, "-single_file", "1", "-global_sidx", "1", "-use_template", "0", "-use_timeline", "0", os.path.join(fx, "manifest.mpd"))
+        x = open(os.path.join(fx, "manifest.mpd")).read()
+
+        def segbase(m):
+            data = open(os.path.join(fx, re.search(r"<BaseURL>([^<]+)</BaseURL>", m.group(0)).group(1)), "rb").read()
+            p = 0
+            while data[p + 4:p + 8] != b"sidx":
+                p += int.from_bytes(data[p:p + 4], "big")
+            n = int.from_bytes(data[p:p + 4], "big")
+            return re.sub(r"<SegmentList.*?</SegmentList>", f'<SegmentBase indexRange="{p}-{p + n - 1}"><Initialization range="0-{p - 1}"/></SegmentBase>',
+                          m.group(0), flags=re.S)
+        open(os.path.join(fx, "manifest.mpd"), "w").write(re.sub(r"<Representation.*?</Representation>", segbase, x, flags=re.S))
+    os.remove(src)
+    open(os.path.join(fx, "base.ts"), "w").close()
+elif args.fmt == "detect":
+    make_det()
+    open(base, "w").close()
+elif args.fmt == "av":
+    ff("-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=25,noise=alls=40:allf=t",
+       "-c:v", "libx264", "-preset", "ultrafast", "-b:v", "6M", "-maxrate", "6M", "-bufsize", "6M", "-g", "50", "-sc_threshold", "0",
+       "-pix_fmt", "yuv420p", "-an", "-t", str(SEG_S), "-f", "mpegts", base)
+    lines = ["#EXTM3U", "#EXT-X-VERSION:3", f"#EXT-X-TARGETDURATION:{SEG_S}", "#EXT-X-PLAYLIST-TYPE:VOD"]
+    for i in range(args.segments):
+        n = f"v{i:03d}.ts"
+        ff("-i", base, "-c", "copy", "-output_ts_offset", str(i * SEG_S), "-f", "mpegts", os.path.join(fx, n))
+        lines += [f"#EXTINF:{SEG_S}.000,", n]
+    open(os.path.join(fx, "video.m3u8"), "w").write("\n".join(lines + ["#EXT-X-ENDLIST"]) + "\n")
+    ff("-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100", "-t", str(args.segments * SEG_S), "-c:a", "aac", "-b:a", "128k",
+       "-f", "segment", "-segment_time", "20", "-segment_format", "adts", "-segment_list", os.path.join(fx, "audio.m3u8"),
+       "-segment_list_type", "m3u8", os.path.join(fx, "a%03d.aac"))
+    priv = b"PRIV" + (53).to_bytes(4, "big") + b"\0\0" + b"com.apple.streaming.transportStreamTimestamp\0" + (0).to_bytes(8, "big")
+    tag = b"ID3\x04\0\0" + bytes([0, 0, (len(priv) >> 7) & 0x7f, len(priv) & 0x7f]) + priv
+    for f in sorted(os.listdir(fx)):
+        if f.endswith(".aac"):
+            data = open(os.path.join(fx, f), "rb").read()
+            open(os.path.join(fx, f), "wb").write(tag + data)
+    open(os.path.join(fx, "master.m3u8"), "w").write(
+        '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=6000000,RESOLUTION=1280x720,CODECS="avc1.64001f"\nvideo.m3u8\n'
+        '#EXT-X-STREAM-INF:BANDWIDTH=128000,CODECS="mp4a.40.2"\naudio.m3u8\n')
+else:
+    ff("-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=25,noise=alls=40:allf=t", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100",
+       "-c:v", "libx264", "-preset", "ultrafast", "-b:v", "6M", "-maxrate", "6M", "-bufsize", "6M", "-g", "50", "-sc_threshold", "0",
+       "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-t", str(SEG_S - 0.5), "-f", "mpegts", base)
+    if args.fmt in ("ts", "aes", "control"):
+        lines = ["#EXTM3U", "#EXT-X-VERSION:3", f"#EXT-X-TARGETDURATION:{SEG_S}", "#EXT-X-PLAYLIST-TYPE:VOD"]
+        key = bytes(range(16, 32))
+        if args.fmt == "aes":
+            open(os.path.join(fx, "key.bin"), "wb").write(key)
+            lines += ["#EXT-X-MEDIA-SEQUENCE:3", '#EXT-X-KEY:METHOD=AES-128,URI="key.bin"']
+        for i in range(args.segments):
+            n = f"s{i:03d}.ts"
+            ff("-i", base, "-c", "copy", "-output_ts_offset", str(i * SEG_S), "-f", "mpegts", os.path.join(fx, n))
+            if args.fmt == "aes":
+                plain = os.path.join(fx, n)
+                enc = subprocess.run(["openssl", "aes-128-cbc", "-K", key.hex(), "-iv", f"{3 + i:032x}", "-in", plain],
+                                     capture_output=True, check=True).stdout
+                open(plain, "wb").write(enc)
+            lines += [f"#EXTINF:{SEG_S}.000,", n]
+        open(os.path.join(fx, "index.m3u8"), "w").write("\n".join(lines + ["#EXT-X-ENDLIST"]) + "\n")
+    else:
+        allts = os.path.join(work, "all.ts")
+        with open(allts, "wb") as o:
+            for i in range(args.segments):
+                piece = os.path.join(work, "piece.ts")
+                ff("-i", base, "-c", "copy", "-output_ts_offset", str(i * SEG_S), "-f", "mpegts", piece)
+                o.write(open(piece, "rb").read())
+        ff("-i", allts, "-c", "copy", "-bsf:a", "aac_adtstoasc", "-f", "hls", "-hls_time", str(SEG_S), "-hls_playlist_type", "vod",
+           "-hls_segment_type", "fmp4", "-hls_fmp4_init_filename", "init.mp4", "-hls_segment_filename", os.path.join(fx, "s%03d.m4s"),
+           os.path.join(fx, "index.m3u8"))
+        os.remove(allts)
+os.remove(base)
+if args.fmt == "control":
+    make_det()
+
+
+SLOW_RATE = 3_000_000
+slow = {"active": 0, "bytes": 0, "requests": 0, "lock": threading.Lock()}
+
+
+class H(http.server.SimpleHTTPRequestHandler):
+    def __init__(self, *a, **k):
+        super().__init__(*a, directory=fx, **k)
+
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        if self.path.startswith("/det.html") or self.path.startswith("/detframe.html"):
+            k = re.search(r"[?&]k=(\w+)", self.path)
+            b = ("<!doctype html><meta charset=utf-8>" + (DET_FRAME if self.path.startswith("/detframe") else DET_PAGES[k.group(1)])).encode()
+            self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8"); self.send_header("Content-Length", str(len(b)))
+            self.end_headers(); self.wfile.write(b)
+            return
+        if self.path.startswith("/page.html"):
+            b = b"<!doctype html><title>t</title>"
+            self.send_response(200); self.send_header("Content-Type", "text/html"); self.send_header("Content-Length", str(len(b)))
+            self.end_headers(); self.wfile.write(b)
+            return
+        if self.path.startswith("/slow/"):   # throttled, counted (control)
+            return self.slow(self.path[5:])
+        m = re.match(r"bytes=(\d+)-(\d*)$", self.headers.get("Range", ""))
+        path = self.translate_path(self.path)
+        if m and os.path.isfile(path):   # byte ranges (DASH SegmentBase)
+            size = os.path.getsize(path)
+            start, end = int(m.group(1)), min(int(m.group(2) or size - 1), size - 1)
+            with open(path, "rb") as f:
+                f.seek(start)
+                body = f.read(end - start + 1)
+            self.send_response(206); self.send_header("Content-Type", self.guess_type(path))
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}"); self.send_header("Content-Length", str(len(body)))
+            self.end_headers(); self.wfile.write(body)
+            return
+        super().do_GET()
+
+    def slow(self, rel):
+        path = self.translate_path(rel)
+        if not os.path.isfile(path):
+            self.send_response(404); self.send_header("Content-Length", "0"); self.end_headers()
+            return
+        size = os.path.getsize(path)
+        m = re.match(r"bytes=(\d+)-(\d*)$", self.headers.get("Range", ""))
+        start, end = (int(m.group(1)), min(int(m.group(2) or size - 1), size - 1)) if m else (0, size - 1)
+        self.send_response(206 if m else 200); self.send_header("Content-Type", self.guess_type(path))
+        if m:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.send_header("Content-Length", str(end - start + 1)); self.end_headers()
+        with slow["lock"]:
+            slow["active"] += 1; slow["requests"] += 1
+        try:
+            with open(path, "rb") as f:
+                f.seek(start)
+                left = end - start + 1
+                while left > 0:
+                    chunk = f.read(min(32768, left))
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+                    with slow["lock"]:
+                        slow["bytes"] += len(chunk)
+                    time.sleep(len(chunk) / SLOW_RATE)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        finally:
+            with slow["lock"]:
+                slow["active"] -= 1
+
+    def guess_type(self, path):
+        return {".m3u8": "application/vnd.apple.mpegurl", ".ts": "video/mp2t", ".aac": "audio/aac", ".m4s": "video/iso.segment", ".mp4": "video/mp4", ".mp3": "audio/mpeg", ".mpd": "application/dash+xml"}.get(os.path.splitext(path)[1], "application/octet-stream")
+
+    def end_headers(self):
+        self.send_header("Access-Control-Allow-Origin", "*")
+        super().end_headers()
+
+
+# same pages as test_streamdl.py (one origin here, no Referer check)
+DET_PAGES = {
+    "plain": '<meta property="og:title" content="OG Plain Title"><title>det plain - Some Site</title>'
+             '<video src="/det/a.mp4" preload="none"></video><script>document.title += " [done]"</script>',
+    "source": '<title>det source</title><video controls preload="auto"><source src="/det/b.mp4" type="video/mp4"></video>'
+              '<script>document.title += " [done]"</script>',
+    "dynamic": '<title>det dynamic</title><script>setTimeout(() => { const v = document.createElement("video"); v.preload = "none"; '
+               'v.src = "/det/c.mp4"; document.body.appendChild(v); document.title += " [done]"; }, 800)</script>',
+    "iframe": '<title>det iframe</title><iframe src="/detframe.html"></iframe><script>document.title += " [done]"</script>',
+    "audio": '<title>det audio</title><script>const a = document.createElement("audio"); a.preload = "auto"; '
+             'a.src = "/det/e.mp3"; a.load(); a.addEventListener("loadedmetadata", () => document.title += " [done]");'
+             'a.addEventListener("error", () => document.title += " [error audio]");</script>',
+    "mse": '<title>det mse</title><video id=v></video><script>(async () => { try { const ms = new MediaSource(); v.src = URL.createObjectURL(ms);'
+           ' await new Promise(r => setTimeout(r, 300));'
+           ' const m = await (await fetch("/hls/index.m3u8")).text(); let n = 0; for (const l of m.split("\\n")) if (l && !l.startsWith("#") && n++ < 2) await (await fetch("/hls/" + l)).arrayBuffer();'
+           ' await (await fetch("/det/frag.mp4")).arrayBuffer(); document.title += " [done]"; } catch (e) { document.title += " [error " + e + "]"; } })()</script>',
+    "tracking": '<title>det tracking</title><video src="/det/pixel.mp4" autoplay muted playsinline></video><script>'
+                'fetch("/det/pixel2.mp4").then(r => r.arrayBuffer()).then(() => setTimeout(() => document.title += " [done]", 500))</script>',
+    "links": '<title>det links</title><a href="/det/b.mp4">video</a> <a href="/det/e.mp3">episode</a> <a href="/page.html">a page</a>'
+             '<script>document.title += " [done]"</script>',
+    "spa": '<title>det spa</title><video id=v src="/det/a.mp4" preload="none"></video><script>window.go = () => {'
+           ' history.pushState({}, "", "/det.html?k=spa&page=2"); document.title = "det spa page 2"; v.remove();'
+           ' const w = document.createElement("video"); w.preload = "none"; w.src = "/det/c.mp4"; document.body.appendChild(w); };'
+           ' document.title += " [done]"</script>',
+    "drm": '<title>det drm</title><video id=v></video><script>(async () => { try {'
+           ' const acc = await navigator.requestMediaKeySystemAccess("org.w3.clearkey", [{initDataTypes: ["cenc"], videoCapabilities: [{contentType: \'video/mp4; codecs="avc1.42E01E"\'}]}]);'
+           ' await v.setMediaKeys(await acc.createMediaKeys());'
+           ' await (await fetch("/hls/index.m3u8")).text(); document.title += " [done]"; } catch (e) { document.title += " [error " + e + "]"; } })()</script>',
+}
+DET_FRAME = '<title>frame</title><video src="/det/d.mp4" preload="none"></video>'
+DET_EXPECT = [("plain", {"det/a.mp4"}), ("source", {"det/b.mp4"}), ("dynamic", {"det/c.mp4"}), ("iframe", {"det/d.mp4"}),
+              ("audio", {"det/e.mp3"}), ("mse", {"hls/index.m3u8"}), ("tracking", set()), ("drm", {"hls/index.m3u8"})]
+
+
+class S(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    daemon_threads = True
+
+
+srv = S(("127.0.0.1", 0), H)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+PORT = srv.server_address[1]
+
+
+def descendants(root):
+    kids = {}
+    for d in os.listdir("/proc"):
+        if d.isdigit():
+            try:
+                kids.setdefault(int(open(f"/proc/{d}/stat").read().rsplit(")", 1)[1].split()[1]), []).append(int(d))
+            except OSError:
+                pass
+    out, todo = [root], [root]
+    while todo:
+        for c in kids.get(todo.pop(), []):
+            out.append(c); todo.append(c)
+    return out
+
+
+def anon_pids(root):
+    res = {}
+    for p in descendants(root):
+        try:
+            cmd = open(f"/proc/{p}/cmdline", "rb").read()
+            m = re.search(rb"-contentproc .*? (\w+)\s*$", cmd.replace(b"\0", b" ").strip()) if b"contentproc" in cmd else None
+            k = (m.group(1).decode() if m else "main") if b"contentproc" in cmd else "main"
+            for line in open(f"/proc/{p}/smaps_rollup"):
+                if line.startswith("Anonymous:"):
+                    res[p] = (k, int(line.split()[1]) / 1024)
+                    break
+        except OSError:
+            pass
+    return res
+
+
+# test-only copy of the build with a fixed add-on id, so the moz-extension uuid is known in advance
+ext_copy = os.path.join(work, "ext")
+shutil.copytree(args.ext, ext_copy)
+mf = json.load(open(os.path.join(ext_copy, "manifest.json")))
+mf.setdefault("browser_specific_settings", {}).setdefault("gecko", {})["id"] = "streamdl@test"
+# test-only bridge: page --postMessage--> content script --runtime message--> second background script (same global as the
+# real one, so it sees globalThis.__streamdl) and back. Marionette cannot navigate to moz-extension:// pages.
+open(os.path.join(ext_copy, "testbridge.js"), "w").write("""
+browser.runtime.onMessage.addListener((m) => {
+  if (!m || !m.__streamdlTest) return;
+  if (m.fn === '__set') return browser.storage.local.set(m.args[0]).then(() => ({ok: true}));
+  return Promise.resolve().then(async () => { try { const a = globalThis.__streamdl; const v = typeof a[m.fn] === 'function' ? await a[m.fn](...m.args) : a[m.fn]; return {ok: v === undefined ? null : v}; } catch (e) { return {err: String(e && e.stack || e)}; } });
+});
+""")
+open(os.path.join(ext_copy, "testcs.js"), "w").write("""
+window.addEventListener('message', async (ev) => {
+  const m = ev.data;
+  if (ev.source !== window || !m || !m.streamdlTestCall) return;
+  let r; try { r = await browser.runtime.sendMessage({__streamdlTest: true, fn: m.fn, args: m.args}); } catch (e) { r = {err: String(e)}; }
+  window.postMessage({streamdlTestReply: m.streamdlTestCall, r: JSON.parse(JSON.stringify(r === undefined ? null : r))}, '*');
+});
+""")
+mf["background"]["scripts"].append("testbridge.js")
+mf["content_scripts"].append({"matches": ["http://127.0.0.1/*"], "js": ["testcs.js"], "run_at": "document_start"})
+# test-only: the popup and options pages may be framed by the test page (Selenium drives them there)
+mf["web_accessible_resources"] = ["popup.html", "options.html", "assets/*", "chunks/*", "icons/*", "_locales/*"]
+json.dump(mf, open(os.path.join(ext_copy, "manifest.json"), "w"))
+args.ext = ext_copy
+opts = Options()
+if not args.headed:
+    opts.add_argument("-headless")
+opts.set_preference("browser.download.folderList", 2)
+opts.set_preference("browser.download.dir", dls)
+opts.set_preference("browser.download.useDownloadDir", True)
+opts.set_preference("browser.helperApps.neverAsk.saveToDisk", "video/mp4,application/octet-stream")
+opts.set_preference("extensions.webextensions.uuids", json.dumps({"streamdl@test": UUID}))
+opts.set_preference("xpinstall.signatures.required", False)
+svc = Service(executable_path="/snap/bin/geckodriver", log_output=os.path.join(work, "gecko.log"))
+drv = None
+ok = True
+try:
+    drv = webdriver.Firefox(options=opts, service=svc)
+    root = drv.service.process.pid   # geckodriver; Firefox and its content processes are its descendants
+    drv.install_addon(args.ext, temporary=True)  # noqa
+    time.sleep(3)
+    uuid = UUID
+    print("extension uuid:", uuid)
+    drv.get(f"http://127.0.0.1:{PORT}/page.html")
+    drv.set_script_timeout(300)
+    CALL = [0]
+
+    def api(fn, *fargs):
+        CALL[0] += 1
+        return drv.execute_async_script("""const done = arguments[arguments.length - 1]; const id = arguments[0];
+          const h = (ev) => { if (ev.data && ev.data.streamdlTestReply === id) { window.removeEventListener('message', h); done(ev.data.r); } };
+          window.addEventListener('message', h); window.postMessage({streamdlTestCall: id, fn: arguments[1], args: arguments[2]}, '*');""", CALL[0], fn, list(fargs))
+
+    r = api("api")
+    print("control API:", r)
+    if not r.get("ok"):
+        sys.exit("no control API in the Firefox background page: " + str(r))
+    if args.fmt == "detect":
+        # all pages in the one tab Selenium drives: each navigation must drop the previous page's items
+        fails = []
+
+        def chk(cond, what, detail=""):
+            print(("  ok    " if cond else "  FAIL  ") + what + (f"  [{detail}]" if detail and not cond else ""), flush=True)
+            if not cond:
+                fails.append(what)
+        prev = None
+        for key, expect in DET_EXPECT:
+            drv.get(f"http://127.0.0.1:{PORT}/det.html?k={key}")
+            t0 = time.time()
+            while time.time() - t0 < 15 and "[" not in drv.title:
+                time.sleep(0.2)
+            chk("[done]" in drv.title, f"det {key}: page script ran", drv.title)
+            tid = api("tabIdOf", "det.html?k=" + key).get("ok")
+            pre = f"http://127.0.0.1:{PORT}/"
+            items = lambda: {i["url"][len(pre):]: i for i in (api("list").get("ok") or []) if i["tabId"] == tid}
+            t0 = time.time()
+            while time.time() - t0 < 10 and set(items()) != expect:
+                time.sleep(0.3)
+            time.sleep(2.5)
+            got = items()
+            chk(set(got) == expect, f"det {key}: tab lists exactly {sorted(expect) or 'nothing'}", str(sorted(got)))
+            if set(got) != expect:
+                for l in (api("logs", 400).get("ok") or [])[-400:]:
+                    if any(u in l for u in [*expect, "SKIP", "REMOVE", "DOM("]):
+                        print("    [trace]", l[:300])
+            badge = api("badge", tid).get("ok")
+            chk(badge == (str(len(expect)) if expect else ""), f"det {key}: badge shows {len(expect) or 'nothing'}", repr(badge))
+            if prev:
+                chk(not (set(prev) - expect) & {i["url"][len(pre):] for i in (api("list").get("ok") or []) if i["tabId"] == tid},
+                    f"det {key}: previous page's items dropped on navigation")
+            prev = got
+            if key == "plain" and "det/a.mp4" in got:
+                chk(got["det/a.mp4"]["fileName"].startswith("OG_Plain_Title_"), "det plain: file name from og:title", got["det/a.mp4"]["fileName"])
+            if key == "audio" and "det/e.mp3" in got:
+                chk(got["det/e.mp3"]["type"] == "AUDIO_FILE", "det audio: AUDIO_FILE", got["det/e.mp3"]["type"])
+            if key == "mse" and got:
+                chk(not got.get("hls/index.m3u8", {}).get("drm"), "det mse: playlist not marked drm")
+            if key == "drm" and got:
+                chk(got.get("hls/index.m3u8", {}).get("drm") is True, "det drm: playlist of an EME page marked drm", str(got))
+            if key == "iframe" and "det/d.mp4" in got:
+                iid = got["det/d.mp4"]["id"]
+                api("start", iid)
+                r = api("waitFor", iid, "COMPLETED", 30000)
+                chk("err" not in r, "det iframe: video found in the iframe downloads", str(r)[:200])
+                time.sleep(1.5)
+                files = [f for f in os.listdir(dls) if not f.endswith(".part")]
+                dec = subprocess.run(["ffmpeg", "-v", "error", "-i", os.path.join(dls, files[0]), "-f", "null", "-"], capture_output=True, text=True) if files else None
+                chk(len(files) == 1 and dec.returncode == 0 and not dec.stderr.strip(), "det iframe: saved file decodes", str(files))
+                # a downloaded item survives navigation by design; remove it so the next pages' lists are exact
+                api("remove", iid)
+                got.pop("det/d.mp4", None)
+        errs = [l for l in (api("logs", 2000).get("ok") or []) if " - ERROR - " in l]
+        chk(not errs, "no ERROR lines in the trace log", "\n".join(errs[:5]))
+        print("RESULT:", "OK" if not fails else f"FAILED ({len(fails)}): " + "; ".join(fails))
+        ok = not fails
+        sys.exit(0 if ok else 1)
+    if args.fmt == "control":
+        fails = []
+
+        def chk(cond, what, detail=""):
+            print(("  ok    " if cond else "  FAIL  ") + what + (f"  [{detail}]" if detail and not cond else ""), flush=True)
+            if not cond:
+                fails.append(what + (f" [{detail}]" if detail else ""))
+
+        def ok_(r):
+            return (r or {}).get("ok")
+
+        def wait_for(cond, timeout, step=0.3):
+            t1 = time.time()
+            while time.time() - t1 < timeout:
+                v = cond()
+                if v:
+                    return v
+                time.sleep(step)
+            return cond()
+
+        def state(iid, name, timeout_ms=30000):
+            return "err" not in api("waitFor", iid, name, timeout_ms)
+
+        def scratch_empty():
+            wait_for(lambda: ok_(api("scratch")) == [], 6)
+            return ok_(api("scratch"))
+
+        def quiet(label):
+            time.sleep(1.0)
+            b0, r0 = slow["bytes"], slow["requests"]
+            time.sleep(2.0)
+            chk(slow["active"] == 0 and slow["bytes"] == b0 and slow["requests"] == r0, f"{label}: no request left running, nothing transferred afterwards",
+                f"active {slow['active']}, {slow['bytes'] - b0} bytes, {slow['requests'] - r0} requests in 2 s")
+
+        def files():
+            return sorted(f for f in os.listdir(dls) if not f.endswith(".part"))
+
+        total = sum(os.path.getsize(os.path.join(fx, f)) for f in os.listdir(fx) if f.endswith(".ts"))
+        tid = ok_(api("tabIdOf", "page.html"))
+        url = f"http://127.0.0.1:{PORT}/slow/index.m3u8"
+        api("detect", url, "application/vnd.apple.mpegurl", tid, f"http://127.0.0.1:{PORT}/page.html")
+        it = wait_for(lambda: next((i for i in ok_(api("list")) or [] if i["url"] == url and i["state"] == 1), None), 15)
+        chk(it is not None, "control: throttled playlist listed")
+        if it:
+            iid = it["id"]
+            chk(it["duration"] == args.segments * SEG_S and it["progress"]["totalSegments"] == args.segments, "control: duration and segment count known", f"{it['duration']}")
+            api("start", iid)
+            samples = []
+            g = {}
+            t1 = time.time()
+            while time.time() - t1 < 90:
+                g = ok_(api("get", iid)) or {}
+                samples.append(g.get("progress", {}))
+                if (g.get("progress", {}).get("percent") or 0) >= 0.3:
+                    break
+                time.sleep(0.3)
+            p = g.get("progress", {})
+            chk((p.get("percent") or 0) >= 0.3, "control: download running (30 %)", str(p.get("percent")))
+            est = [x for x in samples if x.get("doneSegments", 0) >= 1 and x.get("size")]
+            chk(bool(est) and all(abs(x["size"] - total) / total < 0.1 for x in est), "progress: size estimate within 10 % once a segment is in",
+                f"real {total}, {[x.get('size') for x in est][:4]}")
+            chk((p.get("speed") or 0) > 0 and p.get("eta") is not None and 0 < p["eta"] < 900, "progress: speed and time left known", f"{p.get('speed')} {p.get('eta')}")
+            api("pause", iid)
+            chk(state(iid, "PAUSED", 5000), "control: pause -> PAUSED")
+            d0 = (ok_(api("get", iid)) or {})["progress"]["doneBytes"]
+            quiet("pause")
+            chk((ok_(api("get", iid)) or {})["progress"]["doneBytes"] == d0, "pause: no progress while paused")
+            b0 = slow["bytes"]
+            api("start", iid)
+            ok = state(iid, "COMPLETED", 240000)
+            chk(ok, "control: resume -> COMPLETED")
+            sent_total = slow["bytes"]
+            chk(sent_total < total * 1.03 + 2_000_000, "resume: continues with Range requests (bytes sent about the size)", f"{sent_total} for {total}")
+            time.sleep(1.5)
+            fs = files()
+            chk(len(fs) == 1, "control: one file saved", str(fs))
+            if fs:
+                pth = os.path.join(dls, fs[0])
+                info = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type", "-of", "json", pth],
+                                                 capture_output=True, text=True).stdout or "{}")
+                dec = subprocess.run(["ffmpeg", "-v", "error", "-i", pth, "-f", "null", "-"], capture_output=True, text=True)
+                chk(abs(float(info.get("format", {}).get("duration", 0)) - args.segments * SEG_S) < 6 and not dec.stderr.strip()
+                    and sorted(x["codec_type"] for x in info.get("streams", [])) == ["audio", "video"], "control: paused+resumed file is complete and decodes",
+                    f"{info} {dec.stderr[:200]}")
+                g = ok_(api("get", iid)) or {}
+                chk(g.get("progress", {}).get("sizeExact") and g.get("size") == os.path.getsize(pth), "progress: exact size after saving", f"{g.get('size')}")
+            chk(scratch_empty() == [], "pause/resume: scratch removed", str(ok_(api("scratch"))))
+            # cancel mid-download
+            api("start", iid)
+            wait_for(lambda: ((ok_(api("get", iid)) or {}).get("progress", {}).get("percent") or 0) >= 0.2, 90)
+            chk(ok_(api("scratch")) != [], "cancel: scratch exists while running")
+            api("cancel", iid)
+            chk(state(iid, "IDLE", 10000), "control: cancel -> IDLE")
+            chk(scratch_empty() == [], "cancel: scratch removed", str(ok_(api("scratch"))))
+            quiet("cancel")
+            chk(len(files()) == 1, "cancel: nothing saved", str(files()))
+            # remove mid-download
+            api("start", iid)
+            wait_for(lambda: ((ok_(api("get", iid)) or {}).get("progress", {}).get("percent") or 0) >= 0.15, 90)
+            api("remove", iid)
+            chk(all(i["id"] != iid for i in ok_(api("list")) or []), "control: remove -> item gone")
+            chk(scratch_empty() == [], "remove: scratch removed", str(ok_(api("scratch"))))
+            quiet("remove")
+
+        # popup and options in an iframe of the test page (test-only web_accessible_resources)
+        drv.get(f"http://127.0.0.1:{PORT}/det.html?k=links")
+        wait_for(lambda: "[" in drv.title, 15)
+        ltab = ok_(api("tabIdOf", "det.html?k=links"))
+        pre = f"http://127.0.0.1:{PORT}/"
+        items = lambda: {i["url"][len(pre):]: i for i in (ok_(api("list")) or []) if i["tabId"] == ltab}
+        wait_for(lambda: set(items()) == {"det/b.mp4", "det/e.mp3"}, 10)
+        time.sleep(2)
+        got = items()
+        chk(set(got) == {"det/b.mp4", "det/e.mp3"}, "links: <a href> media files listed (not the page link)", str(sorted(got)))
+        drv.execute_script("const f = document.createElement('iframe'); f.id = 'pp'; f.style = 'width:470px;height:600px';"
+                           f"f.src = 'moz-extension://{UUID}/popup.html?tab={ltab}'; document.body.appendChild(f);")
+        time.sleep(2.5)
+        from selenium.webdriver.common.by import By
+        try:
+            drv.switch_to.frame(drv.find_element(By.ID, "pp"))
+            shown = [e for e in drv.find_elements(By.CSS_SELECTOR, ".entry") if e.is_displayed()]
+            chk(len(shown) == 2, "popup (Firefox): the tab's two items shown", str(len(shown)))
+            b = got.get("det/b.mp4")
+            if b:
+                e = drv.find_element(By.CSS_SELECTOR, f'.entry[data-id="{b["id"]}"]')
+                chk("Video file" in e.find_element(By.CSS_SELECTOR, ".meta").text, "popup (Firefox): meta line", e.find_element(By.CSS_SELECTOR, ".meta").text)
+                e.find_element(By.CSS_SELECTOR, '[data-action="rename"]').click()
+                inp = e.find_element(By.CSS_SELECTOR, ".name-input")
+                inp.clear()
+                inp.send_keys("Firefox renamed")
+                e.find_element(By.CSS_SELECTOR, '.rename button[type="submit"]').click()
+                time.sleep(0.5)
+                e.find_element(By.CSS_SELECTOR, '[data-action="start"]').click()
+                drv.switch_to.default_content()
+                chk(state(b["id"], "COMPLETED", 30000), "popup (Firefox): start from the popup -> COMPLETED")
+                chk((ok_(api("get", b["id"])) or {}).get("fileName") == "Firefox renamed.mp4", "popup (Firefox): rename reached the engine")
+                time.sleep(1.5)
+                chk("Firefox renamed.mp4" in files(), "popup (Firefox): saved under the new name", str(files()))
+                drv.switch_to.frame(drv.find_element(By.ID, "pp"))
+                e = drv.find_element(By.CSS_SELECTOR, f'.entry[data-id="{b["id"]}"]')
+                chk(e.find_element(By.CSS_SELECTOR, ".tag-done").is_displayed() and e.find_element(By.CSS_SELECTOR, '[data-action="show"]').is_displayed(),
+                    "popup (Firefox): 'Completed' and 'Show file'")
+                drv.find_element(By.ID, "clearButton").click()
+                time.sleep(1)
+                drv.switch_to.default_content()
+                chk(items() == {}, "popup (Firefox): clear empties the tab's list", str(sorted(items())))
+        except Exception as ex:
+            chk(False, "popup (Firefox) in an iframe", repr(ex)[:300])
+        finally:
+            drv.switch_to.default_content()
+        try:
+            drv.execute_script(f"const f = document.createElement('iframe'); f.id = 'op'; f.style = 'width:700px;height:700px'; f.src = 'moz-extension://{UUID}/options.html'; document.body.appendChild(f);")
+            time.sleep(2)
+            drv.switch_to.frame(drv.find_element(By.ID, "op"))
+            chk(drv.find_element(By.ID, "threads").get_attribute("value") == "4", "options (Firefox): defaults shown")
+            sub = drv.find_element(By.ID, "subfolder")
+            sub.clear()
+            sub.send_keys("FFsub")
+            drv.find_element(By.ID, "threads").click()   # blur -> change
+            time.sleep(0.8)
+            drv.switch_to.default_content()
+            cfg = ok_(api("settings")) or {}
+            chk(cfg.get("subfolder") == "FFsub", "options (Firefox): setting stored", str(cfg))
+            api("__set", {"subfolder": ""})
+        except Exception as ex:
+            chk(False, "options (Firefox) in an iframe", repr(ex)[:300])
+        finally:
+            drv.switch_to.default_content()
+
+        # SPA navigation
+        drv.get(f"http://127.0.0.1:{PORT}/det.html?k=spa")
+        wait_for(lambda: "[" in drv.title, 15)
+        stab = ok_(api("tabIdOf", "det.html?k=spa"))
+        sitems = lambda: {i["url"][len(pre):] for i in (ok_(api("list")) or []) if i["tabId"] == stab}
+        chk(wait_for(lambda: sitems() == {"det/a.mp4"}, 10), "spa (Firefox): first video listed", str(sitems()))
+        drv.execute_script("go()")
+        chk(wait_for(lambda: sitems() == {"det/c.mp4"}, 10), "spa (Firefox): pushState drops the old item, lists the new video", str(sitems()))
+        time.sleep(2)
+        chk(sitems() == {"det/c.mp4"}, "spa (Firefox): list stays right", str(sitems()))
+
+        errs = [l for l in (ok_(api("logs", 3000)) or []) if " - ERROR - " in l]
+        chk(not errs, "no ERROR lines in the trace log", "\n".join(errs[:5]))
+        print("RESULT:", "OK" if not fails else f"FAILED ({len(fails)}): " + "; ".join(fails))
+        ok = not fails
+        sys.exit(0 if ok else 1)
+    print(api("detect", f"http://127.0.0.1:{PORT}/{ENTRY}", "application/dash+xml" if ENTRY.endswith(".mpd") else "application/vnd.apple.mpegurl"))
+    items = []
+    for _ in range(20):
+        items = api("list").get("ok") or []
+        if items:
+            break
+        time.sleep(0.5)
+    if not items:
+        sys.exit("nothing listed; logs: " + str(api("logs", 60)))
+    print("listed:", [(i.get("type"), i.get("source")) for i in items])
+    iid = items[0]["id"]
+    if args.spike:
+        print("spike:", args.spike, api("__set", {"spike": args.spike}))
+    t0 = time.time()
+    base_pids = anon_pids(root)
+    peak = {p: v for p, (_, v) in base_pids.items()}
+    stop = threading.Event()
+
+    def sample():
+        while not stop.is_set():
+            for p, (_, v) in anon_pids(root).items():
+                peak[p] = max(peak.get(p, 0), v)
+            stop.wait(0.3)
+    th = threading.Thread(target=sample, daemon=True); th.start()
+    print("start:", api("start", iid))
+    w = None
+    while time.time() - t0 < 280:
+        r = api("waitFor", iid, "COMPLETED", 15000)
+        if r.get("ok") is not None or "err" not in r:
+            w = "COMPLETED"
+            break
+        if "FAILED" in str(r.get("err")) or "state is 7" in str(r.get("err")):
+            w = r.get("err")
+            break
+    g = (api("get", iid) or {}).get("ok") or {}
+    print(f"final state {w} after {time.time() - t0:.1f}s; item: {json.dumps(g)[:300]}")
+    if w != "COMPLETED":
+        print("logs:", "\n".join(str(x) for x in ((api("logs", 40) or {}).get("ok") or [])))
+    time.sleep(2)
+    stop.set(); th.join()
+    files = [f for f in os.listdir(dls) if not f.endswith(".part")] if not args.spike else []
+    print("downloaded files:", files)
+    if not files and not args.spike:
+        ok = False
+        print("logs:", "\n".join(str(x) for x in (api("logs", 80).get("ok") or [])))
+    for f in files:
+        p = os.path.join(dls, f)
+        pr = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type,codec_name,width,height",
+                             "-of", "json", p], capture_output=True, text=True)
+        info = json.loads(pr.stdout or "{}")
+        dec = subprocess.run(["ffmpeg", "-v", "error", "-i", p, "-f", "null", "-"], capture_output=True, text=True)
+        print(f"{f}: {os.path.getsize(p) / 2**20:.1f} MB, duration {info.get('format', {}).get('duration')}, streams "
+              f"{[(s.get('codec_type'), s.get('codec_name')) for s in info.get('streams', [])]}, decode errors: {len(dec.stderr.strip().splitlines())}")
+        exp = args.segments * SEG_S
+        ok &= abs(float(info.get("format", {}).get("duration", 0)) - exp) < 6 and not dec.stderr.strip()
+        kinds = sorted(st.get("codec_type") for st in info.get("streams", []))
+        ok &= kinds == ["audio", "video"]
+        if args.fmt in ("av", "dash", "dashsb"):
+            sp = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,start_time,duration", "-of", "json", p],
+                                           capture_output=True, text=True).stdout or "{}").get("streams", [])
+            by = {st["codec_type"]: st for st in sp}
+            av_ok = "audio" in by and "video" in by and abs(float(by["audio"]["start_time"]) - float(by["video"]["start_time"])) < 0.3 \
+                and abs(float(by["audio"].get("duration", 0)) - float(by["video"].get("duration", 0))) < 1.0
+            print(f"  av: video start {by.get('video', {}).get('start_time')} dur {by.get('video', {}).get('duration')}, "
+                  f"audio start {by.get('audio', {}).get('start_time')} dur {by.get('audio', {}).get('duration')}: {'ok' if av_ok else 'MISMATCH'}")
+            ok &= av_ok
+    grow = sorted(((peak[p] - base_pids.get(p, ("", 0))[1], p, base_pids.get(p, ("?", 0))[0]) for p in peak), reverse=True)[:4]
+    print("peak anon growth MB (top processes):", ", ".join(f"pid {p} {k} +{g:.0f}" for g, p, k in grow))
+    print("RESULT:", "OK" if ok else "FAILED")
+finally:
+    if drv:
+        try:
+            drv.quit()
+        except Exception:
+            pass
+    if "--keep" not in sys.argv:
+        shutil.rmtree(work, ignore_errors=True)

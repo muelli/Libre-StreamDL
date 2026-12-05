@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Compose AMO screenshots (1280x800 PNG) from the raw popup/options screenshots the Chromium test writes.
 
-    STREAMDL_SHOTS=$HOME/.cache/streamdl-shots ../test_streamdl.py      # writes popup-*.png, options.png
+    STREAMDL_SHOTS=$HOME/.cache/streamdl-shots tests/test_streamdl.py      # writes popup-*.png, options.png
     scripts/store-screenshots.py $HOME/.cache/streamdl-shots              # -> store/screenshots/*.png
 
 Needs Pillow. The popup is drawn the same way in Firefox (same HTML/CSS)."""

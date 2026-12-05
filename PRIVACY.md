@@ -45,7 +45,7 @@ extension's own background page, nowhere else.
   (`src/js/common.ts`) with a URL taken from a playlist/manifest/page, called from the loaders and the size check.
 - The built extension (`.output/firefox-mv2`) contains no URL that is fetched: the `http(s)://` strings in it are licence
   texts, comments, XML namespaces and an example in the options page.
-- The test harness (`../test_streamdl.py`, `../test_firefox.py`) serves all fixtures from `127.0.0.1`.
+- The test harness (`tests/test_streamdl.py`, `tests/test_firefox.py`) serves all fixtures from `127.0.0.1`.
 
 ## Contact
 
