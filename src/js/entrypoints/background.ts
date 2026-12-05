@@ -39,17 +39,16 @@ import { FileTypes } from "../FileTypes";
 import { Log, LogType } from "../common";
 import { rules } from "../../siterules";
 import type { DetectedReq } from "../engine/Engine";
-// chrome.* is only used in Chromium builds (no @types/chrome here)
+// Only Chromium builds use chrome.* (no @types/chrome here).
 declare const chrome: any;
 import type { EngineHost } from "../engine/hooks";
 import { loadSettings } from "../settings";
 
 /**
- * Background: detection of downloadable responses, the hub between popup and engine, and the few things only
- * a background context can do (downloads, declarativeNetRequest, tab titles).
- *
- * The download engine (src/js/engine) needs Workers and Blob URLs. Chromium service workers have neither, so
- * there it runs in an offscreen document (entrypoints/offscreen); Firefox's background page runs it directly.
+ * Background: detects downloadable responses and connects popup and engine.
+ * It also does the tasks that need a background context (downloads, declarativeNetRequest, tab titles).
+ * The engine needs Workers and Blob URLs. Chromium service workers have neither.
+ * Thus on Chromium the engine runs in an offscreen document. On Firefox, the background page runs it.
  */
 
 interface iReq {
@@ -58,15 +57,15 @@ interface iReq {
   referer: string | undefined,
   tabId: number,
   fileType: FileTypes | null,
-  /** network request type ("media", "xhr", "main_frame", ...), "dom" (content script), "inline", "api" */
+  /** Request type ("media", "xhr", "main_frame", ...), "dom" (content script), "inline" or "api". */
   via?: string,
   size?: number
 }
 
-/** What the top frame of a tab told us about its page (content script). Cleared when the tab navigates. */
+/** Page data from the top frame of a tab (content script). Cleared when the tab navigates. */
 interface TabInfo { title?: string, ogTitle?: string }
 const Tabs = new Map<number, TabInfo>();
-/** URL (without fragment) of each tab's last main_frame request, and the URL the tab showed last (SPA navigation). */
+/** For each tab: the last main_frame URL (no fragment), and the last URL that the tab showed (SPA navigation). */
 const mainNav = new Map<number, string>();
 const pageUrl = new Map<number, string>();
 const noHash = (u: string) => u.split("#")[0];
@@ -77,11 +76,11 @@ function errStr(e: unknown): string {
   return e instanceof Error ? `${e.name}: ${e.message}\n${e.stack ?? ""}` : String(e);
 }
 
-/** Open popups (and test pages showing popup.html): engine signals go to all of them. */
+/** Open popups (and test pages that show popup.html). All of them get engine signals. */
 const ports = new Set<Browser.runtime.Port>();
 
 function detectFiletype(contentType: string | undefined, req: iReq) {
-  // no Content-Type (e.g. a 304 revalidation of a cached playlist): only URL rules can match
+  // No Content-Type (for example a 304 for a cached playlist): only URL rules can match.
   contentType ??= "";
 
   for (const rule of rules) {
@@ -89,11 +88,8 @@ function detectFiletype(contentType: string | undefined, req: iReq) {
     const matchSources: boolean = rule.match.sources != undefined && rule.match.sources.length > 0;
     const matchReferers: boolean = rule.match.referers != undefined && rule.match.referers.length > 0;
 
-    // Match content type
     if (!matchContentType || (contentType && new RegExp(rule.match.content_type!.source, "i").test(contentType)))
-      // Match sources
       if (!matchSources || rule.match.sources?.some(s => new RegExp(s.source, "i").test(req.source)))
-        // Match referers
         if (!matchReferers || rule.match.referers?.some(s => new RegExp(s.source, "i").test(req.referer as string))) {
           Log(LogType.SUCCESS, req.id, "DETECT: " + contentType);
           return rule.loader as FileTypes;
@@ -151,7 +147,7 @@ async function setReferer(urls: string[], referer: string | undefined) {
       },
       condition: {
         requestDomains: [host],
-        tabIds: [-1],   // requests of the extension itself, not of pages
+        tabIds: [-1],   // requests from the extension, not from pages
         resourceTypes: ["xmlhttprequest", "other"]
       }
     });
@@ -167,7 +163,7 @@ async function saveBlob(url: string, filename: string): Promise<number | undefin
   try {
     downloadId = await browser.downloads.download({ url, filename: path, conflictAction: "uniquify", ...(settings.saveAs && { saveAs: true }) });
   } catch (e: any) {
-    // the save dialog was closed without saving (Firefox rejects; Chromium reports an interrupted download)
+    // The user closed the save dialog. Firefox rejects, Chromium reports an interrupted download.
     throw new Error(/cancel/i.test(String(e?.message ?? e)) ? "not saved: the save dialog was cancelled" : "the browser refused the download: " + (e?.message ?? e));
   }
   if (downloadId === undefined)
@@ -187,7 +183,7 @@ async function saveBlob(url: string, filename: string): Promise<number | undefin
       }
     };
     browser.downloads.onChanged.addListener(listener);
-    // It may have finished before the listener was attached
+    // The download can finish before the listener is attached.
     browser.downloads.search({ id: downloadId }).then(([d]: any[]) => d?.state === "complete" && listener({ id: downloadId, state: { current: "complete" } } as any));
   });
   return downloadId;
@@ -214,7 +210,7 @@ function refreshBadge(tabId: number) {
   }, 100));
 }
 
-/** Engine signals: to the popup, and badge updates. */
+/** Sends engine signals to the popup and updates the badge. */
 function onEngineSignal(signal: any) {
   for (const p of ports)
     try { p.postMessage(signal); } catch { ports.delete(p); }
@@ -224,7 +220,7 @@ function onEngineSignal(signal: any) {
     refreshBadge(signal.data?.tabId);
 }
 
-/** Same-context host for Firefox, where the engine lives in this page. */
+/** Host in the same context, for Firefox, where the engine runs in this page. */
 const localHost: EngineHost = {
   emit: onEngineSignal,
   saveBlob, setReferer, getSettings
@@ -236,7 +232,7 @@ const AUDIO_EXT = /\.(mp3|m4a|aac|oga|ogg|opus|flac|wav|weba)$/i;
 const VIDEO_EXT = /\.(mp4|m4v|webm|mkv|mov|ogv)$/i;
 const SEGMENT_EXT = /\.(ts|m4s|cmf[va]|m4f)$/i;
 
-/** Type of a media element URL the page showed us. */
+/** Type of a media element URL from the page. */
 function typeOfElementUrl(url: string, tag: string): FileTypes | null {
   let path: string;
   try { path = new URL(url).pathname; } catch { return null; }
@@ -245,7 +241,7 @@ function typeOfElementUrl(url: string, tag: string): FileTypes | null {
   if (SEGMENT_EXT.test(path)) return null;
   if (AUDIO_EXT.test(path)) return FileTypes.AUDIO_FILE;
   if (VIDEO_EXT.test(path)) return FileTypes.VIDEO_FILE;
-  return tag === "audio" ? FileTypes.AUDIO_FILE : FileTypes.VIDEO_FILE;   // no telling extension: what the element plays
+  return tag === "audio" ? FileTypes.AUDIO_FILE : FileTypes.VIDEO_FILE;   // unknown extension: use the element type
 }
 
 let domSeq = 0;
@@ -272,7 +268,7 @@ function onContent(m: any, sender: any) {
   }
 }
 
-/** Total size of a response: Content-Range's total for partial responses, else Content-Length. */
+/** Total size of a response: the Content-Range total for partial responses, else Content-Length. */
 function responseSize(details: any): number | undefined {
   const h = (n: string) => details.responseHeaders?.find((x: any) => x.name.toLowerCase() === n)?.value;
   const range = h("content-range")?.match(/\/(\d+)\s*$/);
@@ -297,9 +293,9 @@ function enqueue(req: iReq) {
     if (req.tabId >= 0) {
       try {
         const tab = await browser.tabs.get(req.tabId);
-        // og:title is usually the video's own name; the tab title often carries the site name too
+        // og:title is usually the video name. The tab title often also has the site name.
         tabTitle = Tabs.get(req.tabId)?.ogTitle || tab.title;
-        referer ||= tab.url;   // no Referer on the request: the page it came from
+        referer ||= tab.url;   // no Referer: use the page URL
       } catch { }
     }
     await forward({ id: req.id, source: req.source, referer, tabId: req.tabId, tabTitle, fileType: req.fileType!, via: req.via, size: req.size });
@@ -308,7 +304,7 @@ function enqueue(req: iReq) {
 }
 
 export default defineBackground(() => {
-  // Surface errors that would otherwise disappear inside the worker
+  // Log errors that the worker would otherwise lose.
   (self as any).addEventListener("error", (e: any) => Log(LogType.ERROR, "#SW", "uncaught: " + e.message + " @" + e.filename + ":" + e.lineno));
   (self as any).addEventListener("unhandledrejection", (e: any) => Log(LogType.ERROR, "#SW", "unhandled rejection: " + errStr(e.reason)));
   Log(LogType.TRACE, "#SW", "background started");
@@ -327,19 +323,19 @@ export default defineBackground(() => {
   }
 
   browser.runtime.onMessage.addListener((signal: any, _sender: any, sendResponse: (r?: any) => void) => {
-    // Content script: an inline playlist in the page
+    // Content script: an inline playlist in the page.
     if (signal.type == "content-m3u8") {
       const req: iReq = { id: "#M3U8" + Date.now(), fileType: FileTypes.VIDEO_M3U8_INLINE, referer: _sender?.url ?? "", tabId: _sender?.tab?.id ?? -1, source: signal.data, via: "inline" };
       Log(LogType.SUCCESS, req.id, "LISTING (inline)");
       enqueue(req);
       return;
     }
-    // Content script: media elements, MediaSource/EME use, page title
+    // Content script: media elements, MediaSource or EME use, page title.
     if (signal.type == "content-media") {
       onContent(signal, _sender);
       return;
     }
-    // From the offscreen engine
+    // From the offscreen engine.
     if (signal.target !== "sw")
       return;
     if (signal.signal) {
@@ -354,10 +350,10 @@ export default defineBackground(() => {
     return true;
   });
 
-  // Popup: a port; its commands go to the engine
+  // Popup: a port. Its commands go to the engine.
   browser.runtime.onConnect.addListener(port => {
     ports.add(port);
-    // the whole list for this popup; later changes arrive as signals
+    // Send the full list to this popup. Later changes come as signals.
     engineCall({ op: "list" }).then(entries => { try { port.postMessage({ type: "list", data: entries }); } catch { } })
       .catch(e => Log(LogType.ERROR, "#SW", "list failed: " + errStr(e)));
 
@@ -383,18 +379,18 @@ export default defineBackground(() => {
     port.onDisconnect.addListener(() => ports.delete(port));
   });
 
-  // Start listening for new streams
+  // Listen for new streams.
   const filters: Browser.webRequest.RequestFilter = { urls: ["<all_urls>"], types: ["xmlhttprequest", "media", "main_frame"] };
 
-  // Tracked from onBeforeRequest: responses from the HTTP cache skip onBeforeSendHeaders (Firefox), and would be missed.
+  // Track from onBeforeRequest. Firefox skips onBeforeSendHeaders for responses from the HTTP cache.
   browser.webRequest.onBeforeRequest.addListener((details): undefined => {
-    // Our own requests (playlists, segments) are not downloads (Chromium: initiator; Firefox: originUrl)
+    // Our own requests (playlists, segments) are not downloads (Chromium: initiator, Firefox: originUrl).
     const origin = (details as any).initiator ?? (details as any).originUrl ?? "";
     if (details.tabId < 0 && origin.startsWith(location.origin))
       return;
-    // A new page in the tab: its list starts empty
+    // A new page in the tab starts with an empty list.
     if (details.type === "main_frame" && details.tabId >= 0)
-      mainNav.set(details.tabId, noHash(details.url));   // also after redirects (new onBeforeRequest per hop)
+      mainNav.set(details.tabId, noHash(details.url));   // also after redirects (each hop has a new onBeforeRequest)
     if (details.type === "main_frame" && details.tabId >= 0 && !Requests.has(details.requestId)) {
       Tabs.delete(details.tabId);
       const tabId = details.tabId;
@@ -445,15 +441,15 @@ export default defineBackground(() => {
     }
   };
   browser.webRequest.onHeadersReceived.addListener((details) => { onResponse(details); return {}; }, filters, ["responseHeaders"]);
-  // cache hits may only show up here; whichever event comes first handles the request
+  // Cache hits can show only here. The first event to arrive handles the request.
   browser.webRequest.onResponseStarted.addListener(onResponse, filters, ["responseHeaders"]);
   browser.webRequest.onErrorOccurred.addListener((details) => { Requests.delete(details.requestId); }, filters);
 
   browser.tabs.onRemoved.addListener((tabId: number) => { Tabs.delete(tabId); mainNav.delete(tabId); pageUrl.delete(tabId); });
 
-  // Single-page apps change the URL with history.pushState: no request, but a new "page" with new media. tabs.onUpdated
-  // reports the URL change (the "tabs" permission is there already; no webNavigation needed). A change that a
-  // main_frame request explains is an ordinary navigation (handled above); one in the fragment only is not a new page.
+  // Single-page apps change the URL with history.pushState. There is no request, but the page has new media.
+  // tabs.onUpdated reports the URL change, so webNavigation is not necessary.
+  // A change with a main_frame request is a normal navigation. A change of only the fragment is not a new page.
   browser.tabs.onUpdated.addListener((tabId: number, info: any) => {
     if (!info.url)
       return;
@@ -467,22 +463,21 @@ export default defineBackground(() => {
     forwardChain = forwardChain.then(() => engineCall({ op: "clearTab", tabId })).catch(e => Log(LogType.ERROR, "#SW", "clearTab failed: " + errStr(e)));
   });
 
-  // Control surface for tests and tooling (Playwright worker.evaluate, CDP Runtime.evaluate on the worker):
-  //   await worker.evaluate(() => globalThis.__streamdl.list())
-  // Everything is async now: the state lives in the engine, which may be in another document.
+  // Control interface for tests and tools (Playwright worker.evaluate, CDP Runtime.evaluate on the worker).
+  // All calls are async, because the engine can be in a different document.
   (globalThis as any).__streamdl = {
     api: 2,
-    /** Trace lines of this worker and of the engine, merged by time. */
-    logs: async (n = 200) => [...new Set([...Logs, ...(await engineCall({ op: "logs", n: 5000 }).catch(() => []))])].sort().slice(-n),   // one Set: in Firefox the engine shares this page and its log
+    /** Trace lines of this worker and of the engine, sorted by time. */
+    logs: async (n = 200) => [...new Set([...Logs, ...(await engineCall({ op: "logs", n: 5000 }).catch(() => []))])].sort().slice(-n),   // one Set, because on Firefox the engine shares this page and its log
     clearLogs: async () => { Logs.length = 0; await engineCall({ op: "clearLogs" }); },
-    /** Scratch directories (OPFS) the engine still holds; empty when no download is in progress. */
+    /** Scratch directories (OPFS) that the engine still has. Empty when no download runs. */
     scratch: () => engineCall({ op: "scratch" }),
-    /** Everything detected so far, as the popup sees it. */
+    /** All items found until now, as the popup sees them. */
     list: () => engineCall({ op: "list" }),
     get: (id: number) => engineCall({ op: "get", id }),
     /** Requests seen but not yet answered (diagnostics). */
     pending: () => [...Requests.values()].map(r => ({ ...r })),
-    /** Push a response through the real detection and listing path, as if the browser had seen it. */
+    /** Sends a response through the real detection path, as if the browser saw it. */
     detect: async (url: string, contentType: string, tabId = -1, referer = "") => {
       const req: iReq = { id: "#API" + Date.now(), source: url, referer, tabId, fileType: null };
       const fileType = detectFiletype(contentType.toLowerCase(), req);
@@ -495,17 +490,17 @@ export default defineBackground(() => {
     start: (id: number) => engineCall({ op: "start", id }),
     pause: (id: number) => engineCall({ op: "pause", id }),
     stop: (id: number) => engineCall({ op: "stop", id }),
-    /** Abort a download and delete what it wrote (back to IDLE); resolves when the scratch files are gone. */
+    /** Stops a download and deletes its files (back to IDLE). Resolves when the scratch files are gone. */
     cancel: (id: number) => engineCall({ op: "cancel", id }),
     /** Settings as the engine sees them (storage.local with defaults). */
     settings: () => loadSettings(),
     remove: (id: number) => engineCall({ op: "remove", id }),
     rename: (id: number, fileName: string) => engineCall({ op: "rename", id, fileName }),
-    /** `subtitle`: index into qualities.subtitles, -1 for none, omitted to keep the current choice. */
+    /** `subtitle`: index into qualities.subtitles, -1 for none, omit to keep the current one. */
     select: (id: number, video: number, audio: number, subtitle?: number) => engineCall({ op: "select", id, video, audio, subtitle }),
-    /** Resolve once item `id` reaches the named state (e.g. "IDLE", "COMPLETED", "FAILED"), or reject on timeout. */
+    /** Resolves when item `id` gets to the state (for example "IDLE", "COMPLETED", "FAILED"). Rejects on timeout. */
     waitFor: (id: number, state: string, timeoutMs = 30000) => engineCall({ op: "waitFor", id, state, timeoutMs }),
-    /** Per-tab page state: titles from the content script, MediaSource/EME tabs from the engine. */
+    /** Page state of each tab: titles from the content script, MediaSource and EME tabs from the engine. */
     tabs: async () => ({ info: Object.fromEntries(Tabs), ...(await engineCall({ op: "tabs" })) }),
     /** Badge text of a tab (number of its items, "" for none). */
     badge: (tabId: number) => ((browser as any).action ?? (browser as any).browserAction).getBadgeText({ tabId }),

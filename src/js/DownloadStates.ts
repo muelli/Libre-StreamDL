@@ -44,6 +44,6 @@ export enum DownloadStates {
   FAILED = 5,
   COMPLETED = 6,
   STOPPED = 7,
-  /** Started while the maximum number of downloads was running: starts when one ends. */
+  /** The maximum number of downloads was running at start. It starts when one ends. */
   QUEUED = 8
 };

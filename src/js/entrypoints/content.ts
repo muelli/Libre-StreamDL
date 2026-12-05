@@ -34,17 +34,15 @@
  */
 
 /**
- * Page-side detection, in every frame. Reports to the background:
- *  - <video>/<audio> elements with an http(s) src/currentSrc or <source> children (also ones that never load
- *    anything, preload="none"), including elements added or changed later (MutationObserver, media events);
- *  - that a media element plays a blob: URL (MediaSource player: the real stream is a playlist/manifest the
- *    network detection sees; script-fetched files of such a page are its segments);
- *  - that a media element has MediaKeys attached (EME, i.e. DRM): its streams are marked, nothing is worked around;
- *  - the top frame's title and og:title (file names);
- *  - an inline HLS playlist in the page source (VOD only, once);
- *  - links to media files (<a href="....mp4">, settings: links), at most MAX_LINKS per page;
- *  - after a single-page-app navigation (URL changed without a reload) everything again, for the new "page".
- * Read-only: nothing in the page is changed, no page script is injected.
+ * Page-side detection in every frame. It reports these items to the background:
+ * - <video>/<audio> elements with an http(s) src or <source> children, also with preload="none" or added later.
+ * - A media element that plays a blob: URL (MediaSource). Files that scripts fetch on that page are segments.
+ * - A media element with MediaKeys (EME, DRM). We mark its streams and do not bypass the DRM.
+ * - The title and og:title of the top frame, for file names.
+ * - One inline HLS VOD playlist in the page source.
+ * - Links to media files (settings: links), at most MAX_LINKS for each page.
+ * - All of this again after a single-page-app navigation.
+ * The script only reads. It does not change the page or inject page scripts.
  */
 export default defineContentScript({
   matches: ["<all_urls>"],
@@ -70,7 +68,7 @@ export default defineContentScript({
 
     function urlsOf(el: HTMLMediaElement): string[] {
       const out: string[] = [];
-      // the source the browser picked; else everything it may pick
+      // The source that the browser selected, else all sources that it can select.
       if (el.currentSrc)
         out.push(el.currentSrc);
       else {
@@ -132,12 +130,12 @@ export default defineContentScript({
         }
     }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["src", "href"] });
 
-    // media events do not bubble: listen in the capture phase. "encrypted" = EME init data in the stream.
+    // Media events do not bubble, so listen in the capture phase. "encrypted" means EME init data.
     for (const ev of ["loadstart", "loadedmetadata", "play"])
       document.addEventListener(ev, soon, true);
     document.addEventListener("encrypted", () => { if (!drm) { drm = true; send({ drm: true }); } }, true);
 
-    // MediaKeys can be attached without any event we could see: look again for a while
+    // MediaKeys can attach without an event that we see, so check again for some time.
     let n = 0;
     const iv = setInterval(() => {
       if (++n > 30 || drm) { clearInterval(iv); return; }
@@ -146,12 +144,12 @@ export default defineContentScript({
 
     scan();
 
-    // the og:title may be set by script after load
+    // A script can set og:title after load.
     if (window === window.top)
       setTimeout(() => { send(pageInfo()); }, 1500);
 
-    // Single-page app: the URL changes without a new document. The background drops the old page's items when the
-    // tab reports the new URL; a moment later everything still in the page is reported again, with the new title.
+    // Single-page app: the URL changes without a new document. The background then removes the old items.
+    // After a short time, the script reports the media of the page again, with the new title.
     if (window === window.top) {
       let href = location.href.split("#")[0];
       setInterval(() => {
@@ -170,7 +168,7 @@ export default defineContentScript({
       }, 1000);
     }
 
-    // inline HLS playlist (VOD) in the page source
+    // Inline HLS playlist (VOD) in the page source.
     const match = document.documentElement.innerHTML.match(/#EXTM3U[\s\S]*?#EXT-X-ENDLIST/);
     if (match)
       browser.runtime.sendMessage({ type: "content-m3u8", data: match[0] }).catch(() => { });

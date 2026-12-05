@@ -50,68 +50,64 @@ export interface Segment {
     start: number,
     end: number
   },
-  /** Assigned when the segment is handed to a worker; names its file in the scratch directory. */
+  /** Set when a worker gets the segment. It names the file in the scratch directory. */
   id?: number,
   alotted: boolean,
-  /** The segment is in its scratch file (or in `inline`) and complete. */
+  /** The segment is complete in its scratch file (or in `inline`). */
   done?: boolean,
-  /** Bytes known in advance (no download): e.g. an init segment. */
+  /** Bytes known before download, for example an init segment. */
   inline?: Uint8Array<ArrayBufferLike>,
   persistent?: boolean,
-  /** Seconds (HLS EXTINF, DASH), when the playlist says: the chunked remux groups video and audio segments by time.
-   * Only media segments have one (an init segment never does). */
+  /** Seconds (HLS EXTINF, DASH), only for media segments. The chunked remux groups segments by time. */
   duration?: number,
-  /** The timeline may restart here (first media segment of a later DASH Period, HLS EXT-X-DISCONTINUITY): the remux
-   * starts a new piece. */
+  /** The timeline can restart here (later DASH Period, HLS EXT-X-DISCONTINUITY). The remux starts a new piece. */
   discontinuity?: boolean,
-  /** AES-128-CBC encrypted (HLS EXT-X-KEY METHOD=AES-128): key URL and IV; the worker decrypts while writing. */
+  /** AES-128-CBC (HLS EXT-X-KEY METHOD=AES-128): key URL and IV. The worker decrypts during the write. */
   key?: { uri: string, iv: Uint8Array },
-  /** HLS media sequence number (a live playlist is refreshed by it). */
+  /** HLS media sequence number, for the live playlist refresh. */
   seq?: number,
-  /** Bytes received so far for this segment (progress), and its size once complete. */
+  /** Bytes received for this segment until now (progress), and its size when complete. */
   got?: number,
   bytes?: number,
-  /** Failed fetches of this segment in the current download (it is retried a few times). */
+  /** Failed fetches of this segment in the current download. The loader tries again a few times. */
   attempts?: number
 };
 
 export interface Track {
   name: string,
   segments: Segment[],
-  /** Bits per second the playlist/manifest announces (HLS AVERAGE-BANDWIDTH/BANDWIDTH, DASH @bandwidth): a size
-   * estimate before anything is downloaded. */
+  /** Bits per second from the playlist (HLS AVERAGE-BANDWIDTH/BANDWIDTH, DASH @bandwidth), for an early size estimate. */
   bandwidth?: number
 }
 
-/** What the popup shows about a download's progress. Times in seconds, sizes in bytes; NaN (null in JSON): unknown. */
+/** Progress data for the popup. Times in seconds, sizes in bytes. NaN (null in JSON) means unknown. */
 export interface Progress {
   percent: number;
-  /** Exact size of a plain file from its headers (-1 unknown); 0 for streams (see `size`). */
+  /** Exact size of a plain file from its headers (-1 unknown). 0 for streams (see `size`). */
   totalBytes: number;
-  /** Best guess of the whole download's size: exact for files, else from the bytes per second of media of the
-   * segments done so far (before that: the announced bandwidth). */
+  /** Best size estimate: exact for files, else from completed segments (bytes per media second) or announced bandwidth. */
   size: number;
   sizeExact: boolean;
   doneBytes: number;
   doneSegments: number;
   totalSegments: number;
-  /** Media time downloaded / in total (video track; NaN when the playlist gives no durations). */
+  /** Media time downloaded and in total (video track). NaN when the playlist has no durations. */
   doneSeconds: number;
   totalSeconds: number;
-  /** Bytes per second over the last few seconds, and the time left at that speed. */
+  /** Bytes per second in the last few seconds, and the time left at that speed. */
   speed: number;
   avgSpeed: number;
   eta: number;
   timeElapsed: number;
   startTime: number;
-  /** "download" (fetching), "mux" (writing the MP4), "save" (the browser writes the file), "" otherwise. */
+  /** "download" (fetch), "mux" (write the MP4), "save" (the browser writes the file), else "". */
   phase: string;
-  /** Share of the remux done (chunked remux), NaN when not known. */
+  /** Part of the remux that is done (chunked remux). NaN when not known. */
   muxPercent: number;
   segmentsStatus: string[];
 }
 
-/** A cancel or remove interrupted the download (not an error to report). */
+/** A cancel or remove stopped the download. This is not an error to report. */
 class Cancelled extends Error {
   constructor() { super("cancelled"); this.name = "AbortError"; }
 }
@@ -122,13 +118,13 @@ interface MUX {
 }
 
 const PROGRESS_UPDATE_INTERVAL = 500;
-/** A failed segment is fetched again this many times (after 1 s, 2 s) before the download fails. */
+/** The loader fetches a failed segment again this many times (after 1 s, 2 s). Then the download fails. */
 const SEGMENT_RETRIES = 2;
-/** Speed is measured over this window (ms). */
+/** Time window for the speed measurement (ms). */
 const SPEED_WINDOW = 5000;
-/** Chunk size for the output written to the scratch file (memory used while writing it). */
+/** Chunk size for writes of the output to the scratch file. This sets the memory used for the write. */
 const WRITE_CHUNK = 4 << 20;
-/** Video segments remuxed per piece in a long download (see muxChunked). */
+/** Video segments in each remux piece of a long download (see muxChunked). */
 const CHUNK_SEGMENTS = 8;
 
 export enum ProgressMode {
@@ -141,9 +137,9 @@ export class Loader {
   progressMode: ProgressMode;
   progressTimer: any;
   progress: Progress;
-  /** Why the last download failed (shown in the popup), "" when it did not. */
+  /** Why the last download failed (the popup shows it). "" if it did not fail. */
   error = "";
-  /** Id of the browser download of the saved file (downloads.show). */
+  /** Browser download id of the saved file (downloads.show). */
   downloadId?: number;
   muxTracks: MUX;
   videoTrackSelected: number;
@@ -153,41 +149,40 @@ export class Loader {
   paused: boolean;
   fetched: boolean;
   ext?: string;
-  /** Always remux the downloaded segments into an MP4 (HLS: MPEG-TS/ADTS/fMP4 segments are not an MP4 as they are). */
+  /** Always remux the segments into an MP4. HLS MPEG-TS/ADTS/fMP4 segments are not an MP4. */
   remux = false;
   private saving = false;
-  /** The running save (remux and hand-over), so a cancel can wait for it to stop. */
+  /** The active save (remux and hand-over), so that a cancel can wait for it to stop. */
   private saveRun?: Promise<void>;
-  /** Cancelled or removed: work in progress stops at the next check, nothing more is reported. */
+  /** Cancelled or removed. Work stops at the next check and reports nothing more. */
   private aborted = false;
   /** (time, doneBytes) samples for the speed. */
   private samples: [number, number][] = [];
-  /** The output was handed to the browser. */
+  /** The browser has the output. */
   private finished = false;
-  /** Scratch directory (OPFS) of the current download: segment files and the output. */
+  /** Scratch directory (OPFS) of the current download: segment files and output. */
   private scratch?: string;
   private segmentIds = 0;
   private lastProgressEmit = 0;
   private byId = new Map<number, Segment>();
   workers: { worker: Worker, active: boolean, ack?: () => void }[];
 
-  /** Subtitle renditions (segmented WebVTT), saved next to the video as one .vtt; -1: none chosen. */
+  /** Subtitle renditions (segmented WebVTT), saved as one .vtt next to the video. -1: none selected. */
   subtitleTracks: Track[] = [];
   subtitleSelected = -1;
-  /** Input timestamp (seconds) that became 0 in the output video (subtitle times are shifted by it). */
+  /** Input timestamp (seconds) that is 0 in the output video. Subtitle times move by this value. */
   protected videoOrigin = 0;
 
   get videoTrack(): Track { return this.muxTracks.videoTracks[this.videoTrackSelected] }
   get audioTrack(): Track { return this.muxTracks.audioTracks[this.audioTrackSelected] }
 
-  /** The URL the item was found at (file name template: {host}). */
+  /** The URL where the item was found (file name template: {host}). */
   sourceUrl: string;
 
   constructor(source: string, referer: string | undefined, ext?: string) {
     this.emitter = new EventEmitter();
     this.sourceUrl = source;
 
-    // Progress metrics
     this.progressMode = ProgressMode.BYTES;
     this.progressTimer;
     this.progress = {
@@ -225,7 +220,7 @@ export class Loader {
     this.workers = [];
   }
 
-  /** Create the fetch workers on first use (the thread count comes from the host's settings). */
+  /** Creates the fetch workers at first use. The thread count comes from the host settings. */
   private workersReady?: Promise<void>;
   private ensureWorkers(): Promise<void> {
     return this.workersReady ??= (async () => {
@@ -240,7 +235,7 @@ export class Loader {
         worker.worker.onmessage = (e) => {
           switch (e.data.message) {
             case "complete": {
-              // The segment is in its file; its id names the file
+              // The segment is in its file. Its id names the file.
               worker.active = false;
               const segment = this.byId.get(e.data.index);
               if (segment) {
@@ -253,7 +248,7 @@ export class Loader {
             case "progress": {
               const segment = this.byId.get(e.data.index);
               if (segment)
-                segment.got = e.data.data.segmentDone;   // bytes of this segment so far (a restart of it counts from 0 again)
+                segment.got = e.data.data.segmentDone;   // bytes of this segment until now (a restart counts from 0 again)
               this.updateProgress();
               break;
             }
@@ -290,17 +285,14 @@ export class Loader {
       this.emit("size", { size: this.progress.totalBytes, progressMode: this.progressMode });
     }
     else if (this.progressMode == 1) {
-      // Set track segments status for selected track
       this.progress.segmentsStatus = new Array(this.muxTracks.videoTracks[this.videoTrackSelected].segments.length + (this.audioTrack?.segments.length ?? 0));
       this.computeProgress();
 
-      // Signal size change
       this.emit("size", { size: this.progress.segmentsStatus.length, progressMode: this.progressMode });
     }
   }
 
   async start() {
-    // Set start time
     this.progress.startTime = Date.now();
     this.progress.timeElapsed = 0;
     this.progress.phase = "download";
@@ -313,7 +305,7 @@ export class Loader {
     this.samples = [];
     this.resetSegments();
     this.progress.speed = this.progress.avgSpeed = 0;
-    this.computeProgress();   // from zero (a restart after a finished download shows the new one at once)
+    this.computeProgress();   // from zero, so a new download after a finished one shows at once
 
     try {
       await this.ensureWorkers();
@@ -330,7 +322,7 @@ export class Loader {
     this.startWorkers();
   }
 
-  /** Every URL this loader will fetch (to prepare the Referer for them). */
+  /** All URLs that this loader fetches, to prepare the Referer for them. */
   requestUrls(): string[] {
     const urls: string[] = [];
     for (const t of [...this.muxTracks.videoTracks, ...this.muxTracks.audioTracks])
@@ -345,7 +337,7 @@ export class Loader {
     return [...new Set(urls)];
   }
 
-  /** URLs that belong to this item and must not be listed as separate downloads. */
+  /** URLs of this item that must not show as separate downloads. */
   claimedUrls(): string[] {
     return this.requestUrls();
   }
@@ -354,7 +346,7 @@ export class Loader {
     if (this.paused || !this.scratch)
       return;
 
-    // Hand the segments that have no worker yet to the free workers: video first, then audio
+    // Give the segments without a worker to the free workers: video first, then audio.
     const pending = [...this.videoTrack.segments, ...this.audioTrack.segments].filter(s => !s.alotted);
     for (const source of pending) {
       const worker = this.workers.find(w => !w.active);
@@ -370,7 +362,7 @@ export class Loader {
         range: source.range,
         dir: this.scratch,
         file: source.id + ".seg",
-        // HLS audio segments carry an ID3 timestamp tag each; the tag is dropped while writing
+        // Each HLS audio segment has an ID3 timestamp tag. The worker drops it during the write.
         strip: /\.(aac|mp3)(\?|#|$)/i.test(source.url),
         key: source.key
       });
@@ -379,24 +371,22 @@ export class Loader {
       this.emit("started");
     }
 
-    // Update progress
     this.updateProgress();
 
-    // Save the output once every segment of the selected tracks is complete
+    // Save the output when all segments of the selected tracks are complete.
     const complete = (t: Track) => !t || t.segments.every(s => s.done || s.inline !== undefined);
     if (!this.saving && !this.finished && !this.aborted && !this.isOpen() && complete(this.videoTrack) && complete(this.audioTrack)) {
       this.saving = true;
       this.saveRun = this.save().then(async () => {
         this.finished = true;
-        // The browser has the file: the scratch files are no longer needed
+        // The browser has the file, so the scratch files are not necessary now.
         await this.release();
 
-        // Emit completed event
         this.emit("completed");
       }).catch((e: any) => {
         if (this.aborted)
-          return;   // cancelled or removed: whoever did that cleans up
-        // DOMExceptions have an empty stack in Firefox: name and message say what happened
+          return;   // cancelled or removed: that caller cleans up
+        // On Firefox, DOMExceptions have an empty stack. The name and message tell what occurred.
         Log(LogType.ERROR, "#loader", "save failed: " + [e?.name, e?.message, e?.stack].filter(Boolean).join(" | ") || String(e));
         this.interruptDownload(/QuotaExceeded/i.test(e?.name + e?.message) ? "Not enough storage for the temporary files (" + errorText(e) + ")"
           : "Saving failed: " + errorText(e));
@@ -404,7 +394,7 @@ export class Loader {
     }
   }
 
-  /** A worker gave up on a segment: fetch it again a couple of times, then fail the download. */
+  /** A worker failed on a segment. Fetch it again a few times, then fail the download. */
   private segmentFailed(segment: Segment | undefined, error: string, url?: string) {
     if (this.paused || this.aborted || !this.scratch)
       return;
@@ -417,14 +407,14 @@ export class Loader {
       segment.got = 0;
       segment.id = undefined;
       setTimeout(() => this.startWorkers(), 1000 * segment.attempts);
-      this.startWorkers();   // other segments go on meanwhile
+      this.startWorkers();   // other segments continue
       return;
     }
     Log(LogType.ERROR, "#loader", "segment failed: " + url + ": " + error);
     this.interruptDownload((segment ? this.segmentLabel(segment) + " failed: " : "Download failed: ") + error + (url ? " (" + url + ")" : ""));
   }
 
-  /** "Segment 3 of 40" / "Audio segment 2 of 20"; "Download" for a plain file. */
+  /** "Segment 3 of 40" or "Audio segment 2 of 20". "Download" for a plain file. */
   private segmentLabel(segment: Segment): string {
     for (const [track, kind] of [[this.videoTrack, "Segment"], [this.audioTrack, "Audio segment"]] as const) {
       const i = track?.segments.indexOf(segment) ?? -1;
@@ -434,12 +424,12 @@ export class Loader {
     return "A segment";
   }
 
-  /** More segments may still come (a live playlist being recorded): not complete yet. */
+  /** More segments can come (a live playlist is recorded), so it is not complete. */
   isOpen(): boolean {
     return false;
   }
 
-  /** Stop the workers (their requests are aborted); what they wrote so far is kept. */
+  /** Stops the workers and aborts their requests. Data that they wrote stays. */
   private halt() {
     this.workers.forEach(worker => worker.worker.postMessage({
       message: "pause"
@@ -451,7 +441,7 @@ export class Loader {
   }
 
   pause() {
-    // The remux runs on its own: nothing to pause there
+    // The remux runs independently, so there is nothing to pause.
     if (this.saving || this.finished)
       return;
     this.halt();
@@ -460,7 +450,7 @@ export class Loader {
   }
 
   stop() {
-    // Pause workers, save what is complete, then delete the scratch files
+    // Pause workers, save the complete part, then delete the scratch files.
     if (this.saving)
       return;   // already saving everything
     this.halt();
@@ -478,7 +468,6 @@ export class Loader {
   }
 
   resume() {
-    // Resume new segment loading and resume workers
     this.progress.startTime = Date.now();
     this.samples = [];
     this.paused = false;
@@ -486,12 +475,11 @@ export class Loader {
       message: "resume"
     }));
     this.emit("started");
-    // workers that were idle when paused (or finished their segment meanwhile) get new segments
+    // Workers that were idle at pause (or finished their segment since) get new segments.
     this.startWorkers();
   }
 
   interruptDownload(reason?: string) {
-    // Pause workers, delete the download and emit error
     this.halt();
     this.error = reason || this.error || "Download failed";
     this.progress.phase = "";
@@ -500,8 +488,8 @@ export class Loader {
   }
 
   /**
-   * Abort the download and delete what it wrote; the item goes back to where it was before it started. Requests
-   * in flight are aborted, a remux in progress stops at its next step; resolves once the scratch files are gone.
+   * Stops the download and deletes its files. The item goes back to its state before the start.
+   * Active requests stop, and an active remux stops at its next step. Resolves when the scratch files are gone.
    */
   async cancel() {
     this.aborted = true;
@@ -516,7 +504,7 @@ export class Loader {
     this.emit("cancelled");
   }
 
-  /** The item is removed from the list: stop and delete what it holds on disk. */
+  /** The item is removed from the list. Stops it and deletes its files on disk. */
   discard() {
     this.aborted = true;
     this.halt();
@@ -534,7 +522,7 @@ export class Loader {
       throw new Cancelled();
   }
 
-  /** Forget what the segments of the last download did. */
+  /** Forgets the segment status of the last download. */
   private resetSegments() {
     for (const t of [...this.muxTracks.videoTracks, ...this.muxTracks.audioTracks])
       for (const s of t.segments) {
@@ -549,10 +537,7 @@ export class Loader {
       }
   }
 
-  /**
-   * Forget the download's segments and delete its scratch directory. The workers close their files first, so
-   * the directory can be removed.
-   */
+  /** Forgets the segments and deletes the scratch directory. The workers close their files first. */
   async release() {
     const name = this.scratch;
     this.scratch = undefined;
@@ -571,7 +556,7 @@ export class Loader {
       await removeScratch(name);
   }
 
-  /** The segments of a track in order, as parts of one file: segment files, or the bytes known in advance. */
+  /** The segments of a track in sequence, as parts of one file: segment files or known bytes. */
   private async partsOf(track: Track): Promise<Blob[]> {
     const parts: Blob[] = [];
     const dir = this.scratch ? await scratchDir(this.scratch) : undefined;
@@ -595,15 +580,15 @@ export class Loader {
     }
     return parts;
   }
-  /** Segment Blobs where the timeline may restart (Segment.discontinuity). */
+  /** Segment Blobs where the timeline can restart (Segment.discontinuity). */
   private breaks = new WeakSet<Blob>();
-  /** Scratch file name of each segment Blob made by partsOf (the chunked remux deletes the files it is done with). */
+  /** Scratch file name of each segment Blob from partsOf. The chunked remux deletes files that it no longer needs. */
   private fileOf = new WeakMap<Blob, string>();
-  /** Playlist duration of each segment Blob made by partsOf, when known. */
+  /** Playlist duration of each segment Blob from partsOf, if known. */
   private durationOf = new WeakMap<Blob, number>();
 
   private streamTarget(writable: FileSystemWritableFileStream): StreamTarget {
-    // Writes are awaited one at a time (highWaterMark 1): no queue of unwritten chunks builds up in memory
+    // Writes are awaited one at a time (highWaterMark 1), so unwritten chunks do not collect in memory.
     return new StreamTarget(new WritableStream<any>({
       write: (chunk) => writable.write(chunk),
       close: () => writable.close(),
@@ -611,9 +596,9 @@ export class Loader {
     }, { highWaterMark: 1 }), { chunked: true, chunkSize: WRITE_CHUNK });
   }
 
-  /** An fMP4 init segment (ftyp/moov first) is needed in front of every piece of its track, not remuxed on its own. */
+  /** An fMP4 init segment (ftyp/moov first) goes before each piece of its track. It is not remuxed alone. */
   private async isInit(part: Blob): Promise<boolean> {
-    if (part.size < 8 || this.durationOf.has(part))   // a media segment (it has a duration), even when it is a whole MP4 file
+    if (part.size < 8 || this.durationOf.has(part))   // a media segment (it has a duration), also when it is a full MP4 file
       return false;
     const b = new Uint8Array(await part.slice(4, 8).arrayBuffer());
     const type = String.fromCharCode(...b);
@@ -621,8 +606,8 @@ export class Loader {
   }
 
   /**
-   * A track's media segments, each with the init segment in force for it (if any), its start in seconds (NaN:
-   * unknown), whether the timeline may restart at it, and its period (number of such restarts before it).
+   * The media segments of a track. Each has its init segment (if any), its start in seconds (NaN: unknown),
+   * a flag for a timeline restart, and its period (the number of restarts before it).
    */
   private async unitsOf(parts: Blob[]) {
     const units: { part: Blob, init?: Blob, start: number, brk: boolean, period: number }[] = [];
@@ -643,7 +628,7 @@ export class Loader {
     return units;
   }
 
-  /** One piece of a track: its segments, each run of them preceded by its init segment (fMP4). */
+  /** One piece of a track: its segments, and before each run of them, its init segment (fMP4). */
   private pieceSource(units: { part: Blob, init?: Blob }[]) {
     const blobs: Blob[] = [];
     let init: Blob | undefined;
@@ -657,29 +642,28 @@ export class Loader {
   }
 
   /**
-   * Remux a long download piece by piece, so that what the remux holds in memory is freed after each piece. Every
-   * CHUNK_SEGMENTS video segments make a piece; with separate audio, the audio segments of the same time span (by
-   * playlist durations; by share of the count when those are unknown) go into the same piece. Each piece gets its
-   * own Input(s) and one Output (a fragmented MP4 in a temporary file). The pieces are then joined: the first one's
-   * header (ftyp+moov, which has every track) and every piece's moof/mdat fragments, renumbered. fMP4 tracks get
-   * their init segment in front of every piece.
+   * Remuxes a long download piece by piece, so memory is released after each piece.
+   * A piece has CHUNK_SEGMENTS video segments. Separate audio segments of the same time span go into it.
+   * The time span comes from playlist durations, else from the share of the segment count.
+   * Each piece has its own Input(s) and one Output (a fragmented MP4 in a temporary file).
+   * The join uses the header of the first piece (ftyp+moov, with all tracks) and the moof/mdat of each piece.
+   * The moof sequence numbers are renumbered. fMP4 tracks get their init segment before each piece.
    *
-   * Timeline: Conversion starts every output at the input's first timestamp. To keep one timeline across the pieces,
-   * each track of each piece is trimmed from that track's origin instead (the input timestamp that is 0 in the
-   * output). A piece that starts before where the track's last piece ended (a timestamp restart, or ADTS audio,
-   * whose timestamps start at 0 in every piece) continues the timeline instead. As in the unchunked remux, video and
-   * audio each start at 0.
+   * Timeline: Conversion starts each output at the first input timestamp. For one timeline across pieces,
+   * each track is trimmed from its origin (the input timestamp that is 0 in the output).
+   * If a piece starts before the end of the last piece of the track, the timeline continues instead.
+   * This occurs at a timestamp restart, and with ADTS audio, which starts at 0 in each piece.
+   * As in the unchunked remux, video and audio each start at 0.
    *
-   * A segment marked as a discontinuity (a later DASH Period) always starts a new piece, and its audio goes with
-   * the video of the same period; each track's timeline continues exactly where it ended (whatever the timestamps
-   * of the new period are).
+   * A discontinuity segment (a later DASH Period) always starts a new piece, with the audio of that period.
+   * The timeline of each track continues exactly where it ended, independent of the new timestamps.
    */
   private async muxChunked(videoParts: Blob[], audioParts: Blob[] | null, writable: FileSystemWritableFileStream) {
     const dir = await scratchDir(this.scratch!);
     const video = await this.unitsOf(videoParts);
     const audio = audioParts ? await this.unitsOf(audioParts) : [];
     const timed = video.every(u => !isNaN(u.start)) && audio.every(u => !isNaN(u.start));
-    // per track (video, audio): input timestamp that is 0 in the output, and the output length so far
+    // For each track (video, audio): input timestamp that is 0 in the output, and output length until now.
     const origin = [0, 0];
     const elapsed = [0, 0];
     let seq = 1;
@@ -721,8 +705,8 @@ export class Loader {
         const output = new Output({ format: new Mp4OutputFormat({ fastStart: "fragmented" }), target: this.streamTarget(w) });
         const inputs: Input[] = [];
         try {
-          // video first (or the single input): track ids follow the order the tracks are added, and every piece must
-          // use the ids of the first piece's moov
+          // Video first (or the single input). Track ids follow the sequence of addition,
+          // and each piece must use the ids of the moov of the first piece.
           const jobs: { input: Input, track: number, options: any }[] = [];
           const vInput = new Input({ formats: ALL_FORMATS, source: this.pieceSource(v) });
           inputs.push(vInput);
@@ -732,8 +716,8 @@ export class Loader {
             inputs.push(aInput);
             jobs.push({ input: aInput, track: 1, options: { video: { discard: true } } });
           }
-          // With two inputs, the timing of each input is that of the track it contributes (the video input may carry
-          // audio that is discarded); a single input is timed as a whole, as Conversion does
+          // With two inputs, each input uses the timing of its track (the video input can have discarded audio).
+          // A single input uses its full timing, as Conversion does.
           const tracksOf = async (job: { input: Input, track: number }) => {
             if (!audioParts)
               return undefined;
@@ -761,7 +745,7 @@ export class Loader {
           if (conversions.length > 1) {
             await output.start();
             await Promise.all(conversions.map(c => c.execute()));
-            // Composable conversions leave finalizing to us; finalize() closes the writable
+            // Composable conversions do not finalize. finalize() also closes the writable.
             await output.finalize();
           } else
             await conversions[0].execute();
@@ -769,15 +753,14 @@ export class Loader {
             elapsed[job.track] = (await job.input.computeDuration(await tracksOf(job))) - origin[job.track];
         } finally {
           for (const input of inputs)
-            input.dispose();   // frees the demuxer's caches; without it each piece's data stays in memory
+            input.dispose();   // releases the demuxer caches, else the data of each piece stays in memory
         }
       }
       this.checkAborted();
       seq = await this.appendFragments(await handle.getFile(), writable, k === 0, seq);
       await dir.removeEntry(name);
-      // The piece is joined: its segment files are not needed any more (init segments are, by the next pieces).
-      // This keeps disk use (OPFS quota, notably Firefox's) to the segments still to do plus the output, instead of
-      // all segments plus the output.
+      // The piece is joined, so its segment files are not necessary now. The next pieces still need init segments.
+      // Thus disk use (OPFS quota, mainly on Firefox) is the remaining segments plus the output.
       for (const u of [...v, ...au]) {
         const file = this.fileOf.get(u.part);
         if (file)
@@ -787,7 +770,7 @@ export class Loader {
     await writable.close();
   }
 
-  /** Append a fragmented MP4 to `writable`: with its header when `first`, without mfra; moof sequence numbers continue from `seq`. */
+  /** Appends a fragmented MP4 to `writable`, with its header when `first`, without mfra. moof numbers continue from `seq`. */
   private async appendFragments(file: Blob, writable: FileSystemWritableFileStream, first: boolean, seq: number): Promise<number> {
     let pos = 0;
     while (pos < file.size) {
@@ -812,13 +795,13 @@ export class Loader {
     return seq;
   }
 
-  /** Remux one or two inputs (separate video and audio) into one MP4 written to `writable`. */
+  /** Remuxes one or two inputs (separate video and audio) into one MP4 in `writable`. */
   async MUX(videoParts: Blob[], audioParts: Blob[] | null, writable: FileSystemWritableFileStream) {
     if (videoParts.length > CHUNK_SEGMENTS || [...videoParts, ...(audioParts ?? [])].some(p => this.breaks.has(p)))
       return this.muxChunked(videoParts, audioParts, writable);
 
     const output = new Output({
-      format: new Mp4OutputFormat({ fastStart: false }),   // moov at the end: 'reserve' needs maximumPacketCount, which Conversion does not give
+      format: new Mp4OutputFormat({ fastStart: false }),   // moov at the end: 'reserve' needs maximumPacketCount, which Conversion does not supply
       target: this.streamTarget(writable)
     });
 
@@ -836,7 +819,7 @@ export class Loader {
       Log(LogType.TRACE, "#mux", "video+audio, discarded: " + JSON.stringify([...videoConversion.discardedTracks, ...audioConversion.discardedTracks].map(t => t.reason)));
       await output.start();
       await Promise.all([videoConversion.execute(), audioConversion.execute()]);
-      // Composable conversions leave finalizing to us; finalize() closes the writable
+      // Composable conversions do not finalize. finalize() also closes the writable.
       await output.finalize();
     } else {
       const input = new Input({ formats: ALL_FORMATS, source: concatSource(videoParts) });
@@ -849,7 +832,7 @@ export class Loader {
     }
   }
 
-  /** Copy the parts one after another into `writable` (no remux). */
+  /** Copies the parts in sequence into `writable` (no remux). */
   private async copyParts(parts: Blob[], writable: FileSystemWritableFileStream) {
     let at = 0;
     for (const p of parts) {
@@ -864,10 +847,10 @@ export class Loader {
   }
 
   async save() {
-    // Save downloaded file: write it to the scratch directory, then hand the browser a URL for that file
+    // Write the file to the scratch directory, then give the browser a URL for it.
     if (!this.scratch)
       throw new Error("nothing downloaded");
-    this.computeProgress();   // the final counts (progress is only computed a few times per second)
+    this.computeProgress();   // the final counts (progress is computed only a few times each second)
     this.setPhase("mux");
     const hasAudio = this.audioTrack && this.audioTrack.segments.length > 0;
     const videoParts = await this.partsOf(this.videoTrack);
@@ -886,7 +869,7 @@ export class Loader {
     }
     this.checkAborted();
 
-    // Browser downloading; resolves when the file is on disk
+    // The browser downloads. This resolves when the file is on disk.
     const file = await outHandle.getFile();
     this.progress.size = file.size;
     this.progress.sizeExact = true;
@@ -904,7 +887,7 @@ export class Loader {
     this.emit("progress", this.publicProgress());
   }
 
-  /** Report a step of the save (remux, hand-over to the browser). */
+  /** Reports a step of the save (remux, hand-over to the browser). */
   private setPhase(phase: string, muxPercent = NaN) {
     this.progress.phase = phase;
     this.progress.muxPercent = muxPercent;
@@ -914,8 +897,8 @@ export class Loader {
   }
 
   /**
-   * The chosen subtitle rendition: its WebVTT segments fetched (small text, one after another), merged into one
-   * file with cue times on the video's timeline, saved as <name>.<language>.vtt next to the video.
+   * Fetches the WebVTT segments of the selected subtitle rendition, one after the other.
+   * Merges them on the video timeline and saves <name>.<language>.vtt next to the video.
    */
   private async saveSubtitles() {
     const track = this.subtitleTracks[this.subtitleSelected];
@@ -935,7 +918,7 @@ export class Loader {
     }
   }
 
-  /** Progress after worker news; sent a few times per second (one message per chunk is far too many). */
+  /** Progress after worker messages. Sent a few times each second, because one message for each chunk is too many. */
   updateProgress(force = false) {
     if (this.paused && !force)
       return;
@@ -948,9 +931,9 @@ export class Loader {
   }
 
   /**
-   * Sizes, percentages, speed and time left from the segments of the chosen tracks. A stream's size is not known
-   * in advance: each track's is estimated from the bytes per second of media (per segment when there are no
-   * durations) of its segments done so far, before that from the bandwidth the playlist announces.
+   * Sizes, percentages, speed and time left from the segments of the selected tracks.
+   * The size of a stream is estimated from bytes per media second of the completed segments.
+   * Without durations, the estimate is per segment. Before the first segment, it uses the announced bandwidth.
    */
   computeProgress() {
     const p = this.progress;
@@ -962,7 +945,7 @@ export class Loader {
     for (const track of [this.videoTrack, this.audioTrack]) {
       if (!track || track.segments.length === 0)
         continue;
-      // weights: media seconds when the playlist has durations (init segments have none: weight 0), else 1 per segment
+      // Weights: media seconds when the playlist has durations (init segments: 0), else 1 for each segment.
       const timed = track.segments.some(s => s.duration !== undefined);
       let wDone = 0, wAll = 0, bDone = 0, got = 0;
       for (const s of track.segments) {
@@ -991,7 +974,7 @@ export class Loader {
       if (isNaN(estimate)) {
         if (track === this.videoTrack)
           sizeKnown = false;
-        estimate = 0;   // audio: counted once its first segment is in (a variant's bandwidth includes its audio)
+        estimate = 0;   // audio: counted after its first segment (the variant bandwidth includes its audio)
       }
       size += Math.max(estimate, got);
     }
@@ -1014,7 +997,7 @@ export class Loader {
     else
       p.percent = totalSegments > 0 ? doneSegments / totalSegments : 0;
 
-    // speed over the last few seconds; time left at that speed
+    // Speed in the last few seconds, and the time left at that speed.
     const now = Date.now();
     if (!this.paused && p.phase === "download") {
       this.samples.push([now, doneBytes]);
@@ -1030,7 +1013,7 @@ export class Loader {
     p.eta = !open && p.speed > 0 && p.size > 0 ? Math.max(0, (p.size - doneBytes) / p.speed) : NaN;
   }
 
-  /** The progress as sent to the popup (without the per-segment list). */
+  /** The progress for the popup (without the per-segment list). */
   publicProgress() {
     const { segmentsStatus, ...rest } = this.progress;
     return rest;

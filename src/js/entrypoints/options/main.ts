@@ -19,8 +19,8 @@
  * along with StreamDL.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-// Options page: every change is stored at once (browser.storage.local); the engine reads the settings when it needs
-// them, so nothing has to be reloaded.
+// Each change is stored at once. The engine reads the settings when it needs them.
+// Thus no reload is necessary.
 
 import "../popup/style.css";
 import "./style.css";

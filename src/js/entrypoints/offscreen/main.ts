@@ -35,8 +35,8 @@
  * @format
  */
 
-// Chromium only: the download engine runs here because MV3 service workers cannot create Workers or Blob URLs.
-// Only chrome.runtime exists in an offscreen document, so everything else is asked of the background.
+// Chromium only. MV3 service workers cannot create Workers or Blob URLs, so the engine runs here.
+// An offscreen document has only chrome.runtime, so the background does all other calls.
 
 declare const chrome: any;
 import { Engine } from "../../engine/Engine";

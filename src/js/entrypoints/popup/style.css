@@ -103,7 +103,7 @@ body {
   background: var(--card);
   border-bottom: 1px solid var(--border);
 }
-/* the logo says it; the name stays for screen readers */
+/* The logo shows the name. The h1 stays for screen readers. */
 .bar h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .spacer { flex: 1; }
 

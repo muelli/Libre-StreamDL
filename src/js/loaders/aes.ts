@@ -19,10 +19,10 @@
  * along with StreamDL.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-// AES-128-CBC decryption for HLS segments (EXT-X-KEY METHOD=AES-128), streaming and without allocations per chunk.
-// WebCrypto only decrypts whole messages and returns a new buffer each time; in Firefox that garbage was not
-// collected fast enough (memory grew with the download), so the cipher is done here: table-driven AES (FIPS-197,
-// equivalent inverse cipher), output into one reused buffer.
+// AES-128-CBC decryption for HLS segments (EXT-X-KEY METHOD=AES-128). It streams without an allocation for each chunk.
+// WebCrypto decrypts only full messages and returns a new buffer each time.
+// On Firefox, garbage collection was too slow for that, and memory increased during the download.
+// Thus this file has table-driven AES (FIPS-197, equivalent inverse cipher) that writes into one buffer.
 
 const SBOX = new Uint8Array(256);
 const INV_SBOX = new Uint8Array(256);
@@ -30,7 +30,7 @@ const INV_SBOX = new Uint8Array(256);
 const TD = [new Uint32Array(256), new Uint32Array(256), new Uint32Array(256), new Uint32Array(256)];
 
 (function tables() {
-  // log/antilog tables of GF(2^8) with generator 3
+  // Log and antilog tables of GF(2^8) with generator 3.
   const exp = new Uint8Array(256), log = new Uint8Array(256);
   for (let i = 0, x = 1; i < 255; i++) {
     exp[i] = x;
@@ -77,7 +77,7 @@ function decryptionKey(key: Uint8Array): Uint32Array {
     }
     w[i] = w[i - 4] ^ t;
   }
-  // round keys in reverse order; the inner ones through InvMixColumns
+  // Round keys in reverse order. The inner keys go through InvMixColumns.
   const d = new Uint32Array(44);
   for (let r = 0; r <= 10; r++)
     for (let c = 0; c < 4; c++) {
@@ -88,8 +88,9 @@ function decryptionKey(key: Uint8Array): Uint32Array {
 }
 
 /**
- * Streaming AES-128-CBC decryption with PKCS#7 padding removed at the end. update() returns a view of an internal
- * buffer that is valid until the next call; the last plaintext block is held back until final().
+ * Streaming AES-128-CBC decryption. final() removes the PKCS#7 padding.
+ * update() returns a view of an internal buffer. The view is valid until the next call.
+ * The last plaintext block stays back until final().
  */
 export class Aes128CbcDecryptor {
   private k: Uint32Array;
@@ -110,7 +111,7 @@ export class Aes128CbcDecryptor {
       this.prev[i] = ((iv[4 * i] << 24) | (iv[4 * i + 1] << 16) | (iv[4 * i + 2] << 8) | iv[4 * i + 3]) >>> 0;
   }
 
-  /** Decrypt the 16 bytes at src[at] into dst[to] (CBC: xor with the previous ciphertext block). */
+  /** Decrypts the 16 bytes at src[at] into dst[to] (CBC: XOR with the previous ciphertext block). */
   private decryptBlock(src: Uint8Array, at: number, dst: Uint8Array, to: number) {
     const k = this.k, t0 = TD[0], t1 = TD[1], t2 = TD[2], t3 = TD[3];
     const c0 = ((src[at] << 24) | (src[at + 1] << 16) | (src[at + 2] << 8) | src[at + 3]) >>> 0;
@@ -169,13 +170,13 @@ export class Aes128CbcDecryptor {
       this.decryptBlock(data, pos, out, n);
     this.carry.set(data.subarray(pos), 0);
     this.carryLen = data.length - pos;
-    // hold back the last block (it may carry the padding)
+    // Keep the last block, because it can contain the padding.
     this.held.set(out.subarray(n - 16, n), 0);
     this.hasHeld = true;
     return out.subarray(0, n - 16);
   }
 
-  /** The last block without its PKCS#7 padding (kept whole if the padding is not valid). */
+  /** The last block without its PKCS#7 padding. If the padding is not valid, the block stays complete. */
   final(): Uint8Array {
     if (this.carryLen !== 0)
       throw new Error("AES-128: segment length is not a multiple of 16");

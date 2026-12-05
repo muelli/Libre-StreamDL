@@ -37,12 +37,11 @@
 
 import prettyBytes from "pretty-bytes";
 
-// Global functions
 export function sizeToString(size: number, progressMode: number) {
   return size > 0 ? (progressMode == 0 ? prettyBytes(Number(size)) : `${size} Segments`) : (size < 0 ? "Unknown" : "Empty")
 }
 
-/** A response that is not 2xx; the message is what the popup shows ("HTTP 404 Not Found"). */
+/** A response that is not 2xx. The popup shows the message, for example "HTTP 404 Not Found". */
 export class HttpError extends Error {
   constructor(public status: number, statusText: string) {
     super(("HTTP " + status + " " + (statusText || "")).trim());
@@ -50,7 +49,7 @@ export class HttpError extends Error {
   }
 }
 
-/** Short text for an error, for the popup: the message without stack; network failures named as such. */
+/** Short error text for the popup. It has no stack, and it names network failures. */
 export function errorText(e: unknown): string {
   const any = e as any;
   const msg = String(any?.message ?? any ?? "unknown error").split("\n")[0];
@@ -62,8 +61,7 @@ export function errorText(e: unknown): string {
 export async function safeFetch(url: string, referer: string | undefined, options?: RequestInit) {
   try {
     const response = await fetch(url, {
-      // Chromium refuses a cross-origin `referrer` here (TypeError: Failed to fetch); there the background
-      // sets Referer/Origin with declarativeNetRequest instead (see EngineHost.setReferer).
+      // Chromium refuses a cross-origin referrer here. The background sets it with declarativeNetRequest instead.
       ...(import.meta.env.FIREFOX && referer && { referrer: referer }),
       ...{
         credentials: "include"
@@ -97,9 +95,7 @@ export enum LogType {
   WARN,
   ERROR
 };
-// Trace log: always on (also in production builds) and kept in a ring buffer on the global object,
-// so it can be read from outside the extension: Playwright `worker.evaluate("() => globalThis.__streamdlLogs")`
-// or CDP Runtime.evaluate on the service worker target. See also globalThis.__streamdl (background.ts).
+// The trace log is always on, in a global ring buffer that tests read (globalThis.__streamdlLogs).
 const LOG_MAX = 5000;
 
 function shortJson(value: any): string {

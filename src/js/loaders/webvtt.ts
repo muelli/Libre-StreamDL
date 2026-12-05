@@ -19,7 +19,7 @@
  * along with StreamDL.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-// Segmented WebVTT (HLS subtitle renditions) merged into one file.
+// Merges segmented WebVTT (HLS subtitle renditions) into one file.
 
 const TIME = /(?:(\d+):)?(\d{2}):(\d{2})[.,](\d{3})/g;
 
@@ -34,7 +34,7 @@ function stamp(t: number): string {
   return `${p(h)}:${p(m)}:${p(s)}.${p(ms % 1000, 3)}`;
 }
 
-/** Seconds that X-TIMESTAMP-MAP adds to the cue times of a segment (MPEGTS - LOCAL), or undefined without a map. */
+/** Seconds that X-TIMESTAMP-MAP adds to the cue times of a segment (MPEGTS - LOCAL). Undefined without a map. */
 function mapping(header: string): number | undefined {
   const line = header.split("\n").find(l => l.startsWith("X-TIMESTAMP-MAP="));
   if (!line)
@@ -52,11 +52,12 @@ function mapping(header: string): number | undefined {
 }
 
 /**
- * Merge WebVTT segments into one WebVTT file on the output video's timeline. `origin` is the media timestamp
- * (seconds) that is 0 in the output video. A segment with X-TIMESTAMP-MAP has its cues moved to media time
- * (cue - LOCAL + MPEGTS/90000) and then by -origin; a segment without one is already relative to the start.
- * If the mapping and origin do not fit (cues would land before 0), the first segment's mapping is taken as 0.
- * Cues repeated in consecutive segments (a cue that spans a segment boundary) are kept once.
+ * Merges WebVTT segments into one file on the timeline of the output video.
+ * `origin` is the media timestamp (seconds) that is 0 in the output video.
+ * With X-TIMESTAMP-MAP, cues move to media time (cue - LOCAL + MPEGTS/90000), then by -origin.
+ * Without a map, cues are already relative to the start.
+ * If cues go before 0, the map of the first segment becomes 0.
+ * A cue that crosses a segment boundary repeats in the next segment. We keep it once.
  */
 export function mergeWebVtt(segments: string[], origin: number): string {
   const parsed = segments.map(text => {
@@ -68,7 +69,7 @@ export function mergeWebVtt(segments: string[], origin: number): string {
   const firstMap = parsed.find(p => p.map !== undefined)?.map;
   let base = origin;
   if (firstMap !== undefined) {
-    // the earliest cue of the first segment with a map, as it would come out
+    // The earliest cue of the first segment with a map, as it would be in the output.
     const first = parsed.find(p => p.map !== undefined)!;
     for (const b of first.blocks) {
       const timing = b.split("\n").find(l => l.includes("-->"));

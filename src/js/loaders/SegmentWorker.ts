@@ -33,8 +33,8 @@
  * LICENSES/GPL-3.0-or-later.txt).
  */
 
-// Writes one segment at a time into its file in the scratch directory (see Scratch.ts) as the bytes arrive, so
-// a segment never sits in memory. The file is opened with a sync access handle, which only Workers may use.
+// Writes one segment at a time into its scratch file (see Scratch.ts) as the bytes arrive.
+// A segment never stays in memory. Only Workers can use the sync access handle that opens the file.
 
 import { safeFetch } from "../common";
 import { Aes128CbcDecryptor } from "./aes";
@@ -45,35 +45,34 @@ let referer: string;
 let range: { start: number, end?: number } | undefined;
 let dirName = "";
 let fileName = "";
-/** HLS audio segments start with an ID3 tag; it is dropped while writing. */
+/** HLS audio segments start with an ID3 tag. The worker drops it during the write. */
 let strip = false;
-/** AES-128 (HLS EXT-X-KEY METHOD=AES-128): key URL and the 16-byte IV of the current segment. */
+/** AES-128 (HLS EXT-X-KEY METHOD=AES-128): key URL and 16-byte IV of the current segment. */
 let keyInfo: { uri: string, iv: Uint8Array } | undefined;
 let paused: boolean = false;
-/** A segment is assigned and not yet complete (or cleared). */
+/** A segment is assigned and not yet complete or cleared. */
 let inFlight = false;
-/** Bumped on every pause, clear and new segment: a download loop that sees another value stops. */
+/** Increments at each pause, clear and new segment. A download loop that sees a different value stops. */
 let generation = 0;
 let stream: ReadableStreamDefaultReader<Uint8Array<ArrayBufferLike>> | undefined;
-/** Aborts the request in flight (pause, clear, a new segment): also one that has not answered yet, so no request
- * of a paused or cancelled download keeps running. */
+/** Aborts the active request at pause, clear or new segment, also before the server answers. */
 let controller: AbortController | undefined;
-let access: any;   // FileSystemSyncAccessHandle of the segment file, open while the segment is in flight
+let access: any;   // FileSystemSyncAccessHandle of the segment file, open while the segment is active
 
 // Progress of the current segment
-let raw = 0;        // bytes received from the server (before the ID3 tag is dropped)
+let raw = 0;        // bytes from the server, before the ID3 tag is dropped
 let written = 0;    // bytes of payload in the file
 let head: Uint8Array[] = [];
 let headLen = 0;
 let headDone = true;   // the first 10 bytes are known (ID3 or not)
 let skip = 0;          // ID3 bytes still to drop
-// Byte range: bytes to drop before the range starts (the server ignored Range) and bytes still wanted
+// Byte range: bytes to drop before the range (the server ignored Range), and bytes still necessary.
 let drop = 0;
 let left = Infinity;
 
-// AES-128-CBC, decrypted as the bytes arrive (aes.ts: no buffer per chunk)
+// AES-128-CBC, decrypted as the bytes arrive (aes.ts does not allocate for each chunk).
 let decryptor: Aes128CbcDecryptor | undefined;
-/** Keys by URL (a key is usually shared by many segments; each worker fetches it once). */
+/** Keys by URL. Many segments usually share a key, and each worker fetches it once. */
 const keys = new Map<string, Promise<Uint8Array>>();
 
 function resetProgress(stripTag: boolean) {
@@ -121,7 +120,7 @@ function concat(parts: Uint8Array[], length: number): Uint8Array {
     return out;
 }
 
-/** Write a chunk of the segment (after the ID3 tag, if one is dropped). */
+/** Writes a chunk of the segment (after the ID3 tag, if the worker drops it). */
 function feed(chunk: Uint8Array) {
     if (!headDone) {
         head.push(chunk.slice());   // the decryptor reuses its output buffer
@@ -171,12 +170,12 @@ function set(index: number, urlSet: string, refererSet: string, rangeSet: { star
     inFlight = true;
     generation++;
     abortRequest();
-    closeAccess();   // a segment left open by an earlier one is abandoned
+    closeAccess();   // abandon a segment that is still open from before
     resetProgress(strip);
     begin(true);
 }
 
-/** Fetch (or fetch the rest of) the segment and write it. `fresh` starts the file over. */
+/** Fetches the segment (or its remaining part) and writes it. `fresh` starts the file again. */
 async function begin(fresh: boolean) {
     const gen = generation;
     try {
@@ -196,7 +195,7 @@ async function begin(fresh: boolean) {
             decryptor = new Aes128CbcDecryptor(key, keyInfo.iv);
         }
 
-        // Continue where the file stops (after a pause); a whole segment starts at its beginning
+        // After a pause, continue where the file stops. A full segment starts at its beginning.
         let init: RequestInit | undefined;
         if (range)
             init = { headers: { Range: `bytes=${range.start + raw}-${range.end ?? ""}` } };
@@ -208,12 +207,12 @@ async function begin(fresh: boolean) {
         if (gen !== generation)
             throw null;
         if (res.status === 200 && raw > 0) {
-            // The server ignored the Range header: start the segment over
+            // The server ignored the Range header, so start the segment again.
             access.truncate(0);
             resetProgress(strip);
         }
         if (range) {
-            // A byte range of a bigger file; a server that ignores Range sends the whole file
+            // A byte range of a larger file. A server that ignores Range sends the full file.
             const length = range.end !== undefined ? range.end - range.start + 1 : Infinity;
             drop = res.status === 200 ? range.start : 0;
             left = length - raw;
@@ -223,11 +222,10 @@ async function begin(fresh: boolean) {
         if (!stream)
             throw Error("LOADER(START): Server response missing.");
 
-        // Read all chunks, writing each one to disk
+        // Write each chunk to disk as it arrives.
         while (true) {
             const r = await stream.read();
 
-            // Detect pause or clear
             if (paused || gen !== generation)
                 throw null;
 
@@ -266,7 +264,7 @@ async function begin(fresh: boolean) {
                 feed(plain);
         }
         if (!headDone && headLen > 0) {
-            // Shorter than 10 bytes: nothing to decide, keep it as it is
+            // Fewer than 10 bytes: nothing to decide, so write them as they are.
             access.write(concat(head, headLen), { at: written });
             written += headLen;
             head = [];
@@ -283,7 +281,7 @@ async function begin(fresh: boolean) {
         });
     }
     catch (e: any) {
-        // null: stopped on purpose; a request aborted by pause/clear rejects with an AbortError: also on purpose
+        // null means a stop on purpose. Pause or clear aborts the request with an AbortError, also on purpose.
         if (e !== null && gen === generation && !paused) {
             console.error(e?.message);
             closeAccess();

@@ -19,9 +19,9 @@
  * along with StreamDL.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-// Scratch space for downloads: each download gets a directory in the Origin Private File System (OPFS) that holds
-// its segments and its output. Bytes live on disk, not in the JS heap: a 1 GB video does not need 1 GB of RAM.
-// Only the offscreen document / background page calls this; Workers reach the same files by name.
+// Each download gets a scratch directory in the Origin Private File System (OPFS) for its segments and output.
+// The bytes are on disk, not in the JS heap, so a 1 GB video does not need 1 GB of RAM.
+// Only the offscreen document or background page calls this. Workers open the same files by name.
 
 import { CustomSource } from "mediabunny";
 import { Log, LogType } from "../common";
@@ -33,7 +33,7 @@ async function rootDir(): Promise<any> {
   return (await navigator.storage.getDirectory()).getDirectoryHandle(ROOT, { create: true });
 }
 
-/** Directories left by an earlier document (its downloads are gone): removed once, before the first new scratch. */
+/** Removes directories of an earlier document once, before the first new scratch. Their downloads are gone. */
 const staleRemoved: Promise<void> = (async () => {
   try {
     const root = await rootDir();
@@ -47,7 +47,7 @@ const staleRemoved: Promise<void> = (async () => {
   }
 })();
 
-/** A new, empty scratch directory; returns its name. */
+/** Makes a new, empty scratch directory and returns its name. */
 export async function newScratch(): Promise<string> {
   await staleRemoved;
   const name = Date.now().toString(36) + "-" + (counter++).toString(36);
@@ -59,7 +59,7 @@ export async function scratchDir(name: string): Promise<any> {
   return (await rootDir()).getDirectoryHandle(name);
 }
 
-/** Delete a scratch directory with everything in it. Retries briefly: a file may still be closing. */
+/** Deletes a scratch directory and its contents. It tries again for a short time, because a file can still be closing. */
 export async function removeScratch(name: string): Promise<void> {
   for (let attempt = 1; ; attempt++) {
     try {
@@ -86,8 +86,8 @@ export async function listScratch(): Promise<string[]> {
 }
 
 /**
- * One logical file made of several parts (segment files, or in-memory blobs), read on demand. mediabunny reads
- * the input through this, so the segments are never concatenated on disk and never loaded all at once.
+ * One logical file from many parts (segment files or blobs), read on demand. mediabunny reads the input
+ * through this, so the segments are never joined on disk or loaded together.
  */
 export function concatSource(parts: Blob[]): CustomSource {
   const starts: number[] = [];
@@ -98,7 +98,7 @@ export function concatSource(parts: Blob[]): CustomSource {
   }
   return new CustomSource({
     getSize: () => total,
-    // mediabunny asks for [start, end) and expects exactly end - start bytes back
+    // mediabunny asks for [start, end) and expects exactly end - start bytes.
     read: async (start: number, end: number) => {
       const out = new Uint8Array(end - start);
       let pos = start;
@@ -110,7 +110,7 @@ export function concatSource(parts: Blob[]): CustomSource {
         const from = pos - s, to = Math.min(end, e) - s;
         const piece = new Uint8Array(await parts[i].slice(from, to).arrayBuffer());
         if (piece.length === end - start)
-          return piece;   // the whole request is one part: no copy
+          return piece;   // one part has all of the request, so no copy
         out.set(piece, written);
         written += to - from;
         pos = s + to;
@@ -118,7 +118,7 @@ export function concatSource(parts: Blob[]): CustomSource {
       return out;
     },
     maxCacheSize: 2 << 20,
-    // reads from disk-backed files are cheap in bulk: prefetch around each read instead of one read per request
+    // Bulk reads from disk files are cheap, so prefetch around each read.
     prefetchProfile: "fileSystem"
   });
 }

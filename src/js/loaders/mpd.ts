@@ -27,19 +27,17 @@ import { hooks } from "../engine/hooks";
 
 /**
  * MPEG-DASH (.mpd, static/VOD only).
- *
- * One item per MPD. Video representations are the qualities (default: highest bandwidth), audio representations
- * (separate AdaptationSets) the audio tracks, plus a trailing "None". Segment addressing: SegmentTemplate
- * ($RepresentationID$, $Number$, $Time$, $Bandwidth$, %0Nd widths; @duration or SegmentTimeline), SegmentList
- * (media/mediaRange, Initialization sourceURL/range), SegmentBase (indexRange: the sidx is fetched and split into
- * byte-range segments), and a bare BaseURL (one whole file). BaseURL is resolved MPD > Period > AdaptationSet >
- * Representation. Several Periods are concatenated: each track takes the matching representation of every Period
- * (same id, else the closest height/bandwidth); the first segment of each later Period starts a new remux piece
- * (Segment.discontinuity), so timestamps that restart per Period are continued. Every media segment carries its
- * duration, so separate video and audio segments are paired by time in the chunked remux.
- *
- * Content protection (ContentProtection elements) is detected and shown in the track name; such tracks are not
- * downloaded. Live MPDs (type="dynamic") are refused.
+ * One item for each MPD. Video representations are the qualities (default: highest bandwidth).
+ * Audio representations (separate AdaptationSets) are the audio tracks, plus a last "None".
+ * Segment addressing: SegmentTemplate ($RepresentationID$, $Number$, $Time$, $Bandwidth$, %0Nd widths,
+ * @duration or SegmentTimeline), SegmentList (media/mediaRange, Initialization sourceURL/range),
+ * SegmentBase (indexRange: the sidx is fetched and split into byte-range segments), or a bare BaseURL (one file).
+ * BaseURL resolves in this order: MPD, Period, AdaptationSet, Representation.
+ * Periods are joined. Each track uses the matching representation of each Period (same id, else nearest size).
+ * The first segment of each later Period starts a new remux piece (Segment.discontinuity).
+ * Thus timestamps that restart in each Period continue.
+ * Each media segment has its duration, so the chunked remux pairs video and audio segments by time.
+ * Tracks with ContentProtection show it in their name and are not downloaded. Live MPDs (type="dynamic") are refused.
  */
 
 const VIDEO_CODEC = /^(avc|hvc|hev|vp0?[89]|av01|mp4v|dvh|dvhe)/i;
@@ -58,10 +56,10 @@ interface Rep {
   lang: string,
   label: string,
   main: boolean,
-  /** Position of its AdaptationSet in the period. */
+  /** Index of its AdaptationSet in the period. */
   asIndex: number,
   isProtected: boolean,
-  /** A video representation whose codecs include audio (sound inside the video segments). */
+  /** A video representation with audio in its codecs (sound in the video segments). */
   muxedAudio: boolean,
   segments: Segment[]
 }
@@ -97,7 +95,7 @@ function inherit(els: (Element | undefined)[], name: string): string | undefined
   return undefined;
 }
 
-/** ISO 8601 duration (PnYnMnDTnHnMnS) in seconds; years and months as 365 and 30 days. */
+/** ISO 8601 duration (PnYnMnDTnHnMnS) in seconds. A year is 365 days and a month is 30 days. */
 export function isoDuration(s: string | null | undefined): number | undefined {
   if (!s)
     return undefined;
@@ -109,7 +107,7 @@ export function isoDuration(s: string | null | undefined): number | undefined {
   return m[1] ? -v : v;
 }
 
-/** Fill a SegmentTemplate URL: $RepresentationID$, $Number$, $Time$, $Bandwidth$ (with optional %0Nd), $$. */
+/** Fills a SegmentTemplate URL: $RepresentationID$, $Number$, $Time$, $Bandwidth$ (with optional %0Nd), $$. */
 export function fillTemplate(t: string, v: { RepresentationID: string, Number?: number, Time?: number, Bandwidth: number }): string {
   return t.replace(/\$(RepresentationID|Number|Time|Bandwidth|SubNumber)?(?:%0?(\d*)[dxX])?\$/g, (_m, name: string | undefined, width: string | undefined) => {
     if (!name)
@@ -128,7 +126,7 @@ function range(s: string | null | undefined): { start: number, end: number } | u
 export function parseSidx(buf: Uint8Array, at: number): { range: { start: number, end: number }, duration: number }[] {
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
   let p = 0;
-  // skip anything before the sidx (an indexRange may start a little early)
+  // Skip data before the sidx. An indexRange can start a little early.
   while (p + 8 <= buf.length) {
     const size = dv.getUint32(p);
     const type = String.fromCharCode(buf[p + 4], buf[p + 5], buf[p + 6], buf[p + 7]);
@@ -236,7 +234,8 @@ export class MPDLoader extends Loader {
     if (els.length === 0)
       throw new Error("MPD has no Period");
 
-    // Period timing (seconds): @start, else where the previous one ends; @duration, else up to the next start or the end
+    // Period timing (seconds): @start, else the end of the previous Period.
+    // @duration, else until the next start or the end.
     const starts: (number | undefined)[] = els.map(p => isoDuration(p.getAttribute("start")));
     const durs: (number | undefined)[] = els.map(p => isoDuration(p.getAttribute("duration")));
     for (let i = 0; i < els.length; i++)
@@ -281,7 +280,7 @@ export class MPDLoader extends Loader {
           jobs.push(this.segmentsOf(rep, [r, as, period], repBase, duration).then(s => { rep.segments = s; }));
         }
       }
-      // SegmentBase representations need their index fetched (one small range request each)
+      // SegmentBase representations need their index (one small range request each).
       const results = await Promise.allSettled(jobs);
       results.forEach((r, j) => {
         if (r.status === "rejected")
@@ -292,7 +291,7 @@ export class MPDLoader extends Loader {
     return out;
   }
 
-  /** The element's first BaseURL resolved against `parent` (others are alternative CDNs), or `parent`. */
+  /** The first BaseURL of the element, resolved against `parent`, or `parent`. Other BaseURLs are alternative CDNs. */
   private base(el: Element, parent: string): string {
     const b = kid(el, "BaseURL")?.textContent?.trim();
     return b ? new URL(b, parent).href : parent;
@@ -300,8 +299,8 @@ export class MPDLoader extends Loader {
 
   /** Init and media segments of one representation in one period. `levels`: Representation, AdaptationSet, Period. */
   private async segmentsOf(rep: Rep, levels: Element[], base: string, periodDuration: number): Promise<Segment[]> {
-    // The segment information of the most specific level decides the scheme; the same element type on the outer
-    // levels supplies defaults (e.g. timescale or media template on the AdaptationSet)
+    // The segment information of the most specific level sets the scheme.
+    // The same element type on outer levels gives defaults (for example timescale or media template).
     let scheme: string | undefined;
     for (const el of levels) {
       scheme = ["SegmentTemplate", "SegmentList", "SegmentBase"].find(n => kid(el, n));
@@ -383,7 +382,7 @@ export class MPDLoader extends Loader {
       else {
         const d = Number(a("duration") ?? 0) / timescale;
         durs = urls.map(() => d);
-        // @duration is nominal; when the list overshoots the period, spread the period evenly instead
+        // @duration is nominal. If the list is longer than the period, divide the period equally.
         if (isFinite(periodDuration) && urls.length > 0 && (!d || urls.length * d > periodDuration + d))
           durs = urls.map(() => periodDuration / urls.length);
       }
@@ -404,13 +403,13 @@ export class MPDLoader extends Loader {
       for (const s of parseSidx(bytes, index.start))
         out.push({ url: base, range: s.range, alotted: false, duration: s.duration });
     } else {
-      // No segment information (or SegmentBase without an index): the BaseURL is one whole file
+      // No segment information (or SegmentBase without an index): the BaseURL is one full file.
       out.push({ url: base, alotted: false, duration: isFinite(periodDuration) ? periodDuration : 0 });
     }
     return out;
   }
 
-  /** Tracks from the periods: the first period's representations, continued by the matching ones of later periods. */
+  /** Tracks from the periods: the representations of the first period, continued by the matching ones of later periods. */
   private build(periods: Period[]) {
     const pick = (cands: Rep[], like: Rep): Rep | undefined =>
       cands.find(r => r.id !== "" && r.id === like.id) ??
@@ -437,7 +436,7 @@ export class MPDLoader extends Loader {
             return;
           isProtected ||= r.isProtected;
           const media = r.segments.findIndex(s => s.duration !== undefined);
-          // copies: the same representation may serve several tracks
+          // Copies, because one representation can serve many tracks.
           r.segments.forEach((s, j) => segments.push({ ...s, discontinuity: segments.length > 0 && j === media ? true : undefined }));
         });
         return { name: "", rep, segments, isProtected };
@@ -460,7 +459,7 @@ export class MPDLoader extends Loader {
     if ([...video, ...audio].some(t => t.isProtected))
       Log(LogType.WARN, "#mpd", "content protection (DRM) on some tracks: they are listed but not downloaded");
 
-    // An audio-only MPD offers its audio as the "video" track, as the HLS loader does
+    // An audio-only MPD gives its audio as the "video" track, as the HLS loader does.
     const videoSources = video.length > 0 ? video : audio;
     const audioSources = video.length > 0 ? audio : [];
     let best = videoSources.findIndex(t => !t.isProtected);
@@ -482,7 +481,7 @@ export class MPDLoader extends Loader {
     });
     const none = this.addAudioTrack("None");
     this.videoTrackSelected = best;
-    // Sound inside the video: no separate audio by default
+    // Sound in the video: no separate audio by default.
     const a = videoSources[best].rep.muxedAudio ? -1 : audioSources.findIndex(t => !t.isProtected);
     this.audioTrackSelected = a >= 0 ? a : none;
   }

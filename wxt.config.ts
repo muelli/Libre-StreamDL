@@ -41,14 +41,11 @@ import pkg from './package.json';
 
 const browser = process.env.WXT_BROWSER || "firefox";
 
-// ---------------------------------------------------------------------------------------------------------------
-// The add-on id can never be changed once a version is uploaded to AMO.
-// The add-on id can never be changed once a version is uploaded to AMO. Use a domain or e-mail-like id you control,
-// e.g. "streamdl@your-domain.example". `pnpm release-check` fails while a placeholder is left.
-const GECKO_ID = "libre-streamdl@muelli.github.io";   // permanent once uploaded to AMO
+// The add-on id cannot change after the first upload to AMO.
+// `pnpm release-check` fails while the id is a placeholder.
+const GECKO_ID = "libre-streamdl@muelli.github.io";
 const HOMEPAGE = "https://github.com/muelli/Libre-StreamDL";
 const AUTHOR = "Tobias Mueller";
-// ---------------------------------------------------------------------------------------------------------------
 const profilePath = ".wxt/profile";
 
 if (!fs.existsSync(profilePath)) {
@@ -58,8 +55,8 @@ if (!fs.existsSync(profilePath)) {
 // See https://wxt.dev/api/config.html
 export default defineConfig({
     entrypointsDir: "./src/js/entrypoints",
-    // `pnpm zip` (Firefox) writes .output/streamdl-<version>-firefox.zip and .output/streamdl-<version>-sources.zip
-    // (the source upload for AMO review; see BUILD.md). Dotfiles, node_modules and .output are excluded by WXT.
+    // `pnpm zip` writes the Firefox zip and the sources zip for the AMO review (see BUILD.md).
+    // WXT excludes dotfiles, node_modules and .output.
     zip: {
         excludeSources: ["store/screenshots/**", "stats.html", "stats-*.json"]
     },
@@ -75,7 +72,7 @@ export default defineConfig({
     manifest: ({ browser }) => ({
         name: "Libre StreamDL",
         description: "Download videos and streams (HLS, DASH, files) from web pages. No DRM circumvention, no tracking.",
-        // popup and options strings: public/_locales (en, de)
+        // The popup and options strings are in public/_locales (en, de).
         default_locale: "en",
         version: pkg.version,
         author: AUTHOR,
@@ -92,45 +89,43 @@ export default defineConfig({
             "128": "icons/icon-128.png"
         },
         browser_action: {
-            // Firefox scales the SVG for the toolbar; Chromium needs raster icons
+            // Firefox scales the SVG for the toolbar. Chromium needs raster icons.
             default_icon: browser === "firefox" ? { "16": "icons/icon.svg", "32": "icons/icon.svg" }
                 : { "16": "icons/icon-16.png", "32": "icons/icon-32.png", "48": "icons/icon-48.png" },
             default_title: "Libre StreamDL"
         },
-        // Every permission is explained in PERMISSIONS.md.
+        // PERMISSIONS.md gives the reason for each permission.
         permissions: [
             "webRequest",
             "downloads",
             "storage",
-            // Chromium: the engine runs in an offscreen document, and Referer/Origin for our own requests are set
-            // with declarativeNetRequest
+            // Chromium: the engine runs in an offscreen document. declarativeNetRequest sets Referer and Origin on our requests.
             ...(browser === "firefox" ? [] : ["offscreen", "declarativeNetRequest", "declarativeNetRequestWithHostAccess"])
         ],
         host_permissions: ["<all_urls>"],
         browser_specific_settings: {
             gecko: {
                 id: GECKO_ID,
-                // data_collection_permissions needs 140 (desktop); OPFS sync access handles in workers need 111
+                // data_collection_permissions needs 140 (desktop). OPFS sync access handles in workers need 111.
                 strict_min_version: "140.0",
                 data_collection_permissions: {
                     "required": ["none"]
                 }
             },
-            // Firefox for Android: data_collection_permissions needs 142 there. Android is not tested (see README).
+            // Firefox for Android needs 142 for data_collection_permissions. We do not test Android (see README).
             gecko_android: {
                 strict_min_version: "142.0"
             }
         }
     }),
     vite: () => ({
-        // Not minified, so AMO reviewers can read the shipped code next to the sources
+        // No minification, so that AMO reviewers can compare the shipped code with the sources.
         build: { minify: false },
         plugins: [
             nodePolyfills(),
             {
-                // Unminified output keeps "//#region <module id>" comments; WXT's virtual entrypoint ids contain the
-                // absolute project path. Make them relative so the build does not depend on (or reveal) where it was
-                // made and stays byte-identical across checkouts (BUILD.md, reproducible build).
+                // Unminified output keeps "//#region <module id>" comments with absolute paths.
+                // Relative paths make the build reproducible and do not show the build location (BUILD.md).
                 name: 'relative-region-paths',
                 apply: 'build',
                 renderChunk(code: string) {
@@ -143,7 +138,7 @@ export default defineConfig({
                 configureServer(server) {
                     const logFile = path.resolve('.wxt/wxt.log');
 
-                    // Fresh file on every dev server start
+                    // Empty the log file at each dev server start.
                     fs.writeFileSync(logFile, '');
 
                     server.middlewares.use('/api/debug/client-logs', (req, res) => {

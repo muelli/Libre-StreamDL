@@ -19,8 +19,7 @@
  * along with StreamDL.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-// Translations through browser.i18n (public/_locales/<lang>/messages.json). A missing message shows its key, so a
-// gap is visible instead of an empty label.
+// Translations come from browser.i18n. A missing message shows its key, so the gap is visible.
 
 export function t(key: string, ...subs: (string | number)[]): string {
   let m = "";
@@ -30,7 +29,7 @@ export function t(key: string, ...subs: (string | number)[]): string {
   return m || key;
 }
 
-/** Fill elements marked data-i18n (text), data-i18n-title, data-i18n-aria (aria-label), data-i18n-placeholder. */
+/** Fills elements that have data-i18n (text), data-i18n-title, data-i18n-aria (aria-label) or data-i18n-placeholder. */
 export function localize(root: ParentNode = document) {
   for (const el of root.querySelectorAll<HTMLElement>("[data-i18n]"))
     el.textContent = t(el.dataset.i18n!);
@@ -48,7 +47,7 @@ export function localize(root: ParentNode = document) {
   } catch { }
 }
 
-/** Light/dark: the system's unless the settings say otherwise. */
+/** Sets the light or dark theme. The default follows the system. */
 export function applyTheme(theme: string | undefined) {
   if (theme === "light" || theme === "dark")
     document.documentElement.dataset.theme = theme;

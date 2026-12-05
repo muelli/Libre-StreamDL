@@ -47,28 +47,21 @@ export class M3U8ELoader extends Loader {
   constructor(source: string, referer: string | undefined) {
     super(source, referer);
 
-    // Directly process manifest in constructor
-
-    // Cleanup m3u8 string
+    // An inline playlist from the page source can have JSON escapes. Decode them.
     if (source.includes("\\n") || source.includes("\\u"))
       source = JSON.parse(`"${source.replace(/"/g, '\\"')}"`);
 
-    // Parse manifest
     const parser = new Parser();
     parser.push(source);
     this.manifest = parser.manifest;
     parser.end();
 
-    // Trigger requests for all playlist urls
     this.manifest.playlists?.forEach(p => safeFetchSize(p.uri, this.referer));
 
-    // Initialize track
     this.videoTrackSelected = this.addVideoTrack("Stream");
 
-    // Iterate through track segments
     let previousOffset = 0;
     this.manifest.segments.forEach(s => {
-      // Calculate segment range
       let range = undefined;
       if (s.byterange) {
         let length = s.byterange!.length;
@@ -81,7 +74,6 @@ export class M3U8ELoader extends Loader {
         }
       }
 
-      // Save segment info
       this.addVideoTrackSegment(this.videoTrackSelected, {
         url: s.uri,
         range: range,

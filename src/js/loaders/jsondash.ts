@@ -96,22 +96,17 @@ export class JSONDASH extends Loader {
 
   async fetch(tabTitle?: string) {
     try {
-      // Fetch manifest
       let res = await safeFetch(this.playlistUrl, this.referer);
       let json: MediaResponse = JSON.parse(await res.text());
 
-      // Add all qualities
       let base_url = json.base_url;
 
       json.video.forEach((video, index) => {
-        // Get video init segment
         let init_segment = video.init_segment;
         let init_bytes = Uint8Array.from(atob(init_segment), c => c.charCodeAt(0));
 
-        // Initialize track
         let trackId = this.addVideoTrack(video.width + "x" + video.height);
 
-        // Save init segment
         this.addVideoTrackSegment(trackId, {
           url: "#",
           inline: init_bytes,
@@ -120,12 +115,10 @@ export class JSONDASH extends Loader {
           persistent: true
         });
 
-        // Iterate through video segments
         let video_base_url = video.base_url;
         video.segments.forEach(segment => {
           let url = new URL(base_url + video_base_url + segment.url, this.playlistUrl).href;
 
-          // Set track segments info
           this.addVideoTrackSegment(trackId, {
             url: url,
             alotted: false
@@ -133,14 +126,11 @@ export class JSONDASH extends Loader {
         });
       });
       json.audio.forEach((audio, index) => {
-        // Get video init segment
         let init_segment = audio.init_segment;
         let init_bytes = Uint8Array.from(atob(init_segment), c => c.charCodeAt(0));
 
-        // Initialize track
         let trackId = this.addAudioTrack(audio.codecs + "@" + Math.round(audio.avg_bitrate / 1000) + "kbps");
 
-        // Save init segment
         this.addAudioTrackSegment(trackId, {
           url: "#",
           inline: init_bytes,
@@ -149,12 +139,10 @@ export class JSONDASH extends Loader {
           persistent: true
         });
 
-        // Iterate through video segments
         let audio_base_url = audio.base_url;
         audio.segments.forEach(segment => {
           let url = new URL(base_url + audio_base_url + segment.url, this.playlistUrl).href;
 
-          // Set track segments info
           this.addAudioTrackSegment(trackId, {
             url: url,
             alotted: false
@@ -164,13 +152,11 @@ export class JSONDASH extends Loader {
 
       this.updateSize();
 
-      // Approximate file name from url
       this.fileName = (
         decodeURIComponent(this.playlistUrl).match(/([^\/]+\.json)/)?.[1] ||
         "dash.json"
       ).replace(".json", ".mp4");
 
-      // Signal fetched
       await super.fetch(tabTitle);
     } catch (error: any) {
       console.error("Error fetching playlist:", error.message);

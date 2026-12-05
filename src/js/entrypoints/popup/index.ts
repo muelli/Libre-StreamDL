@@ -33,10 +33,10 @@
  * LICENSES/GPL-3.0-or-later.txt).
  */
 
-// The popup: what was found in this tab (or in all tabs, or what is downloading), with quality/audio/subtitle
-// choice, file name, progress, errors, and the commands. State lives in the engine; this page only draws the entries
-// it is sent (port "popup": a "list" first, then entryAdded/entryUpdated/entryRemoved/progressChanged) and sends commands.
-// All page-derived text (names, URLs, track names) goes in with textContent, never as HTML.
+// The popup shows the items of this tab, of all tabs, or the active downloads.
+// The engine has the state. This page only draws the entries that it gets and sends commands.
+// Port "popup" sends "list" first, then entryAdded/entryUpdated/entryRemoved/progressChanged.
+// All text from pages (names, URLs, track names) goes in with textContent, never as HTML.
 
 import "@fortawesome/fontawesome-free/css/all.css";
 import "./style.css";
@@ -129,7 +129,7 @@ function upsert(e: Entry) {
     el.id = "dl-" + e.id;
     localize(el);
     wire(el);
-    // newest first
+    // Newest first.
     const after = [...panel.querySelectorAll<HTMLElement>(".entry")].find(x => Number(x.dataset.id) < e.id);
     panel.insertBefore(el, after ?? null);
   }
@@ -193,12 +193,10 @@ function draw(el: HTMLElement, e: Entry) {
     s.disabled = busy;
   el.querySelector<HTMLElement>(".pickers")!.hidden = v.hidden && a.hidden && sub.hidden;
 
-  // error
   const err = el.querySelector<HTMLElement>(".error")!;
   err.hidden = !(e.state === S.FAILED && e.error);
   err.textContent = e.state === S.FAILED ? e.error : "";
 
-  // buttons
   const show = (action: string, on: boolean) => { el.querySelector<HTMLElement>(`[data-action="${action}"]`)!.hidden = !on; };
   const finished = [S.COMPLETED, S.STOPPED].includes(e.state);
   const saving = e.progress?.phase === "mux" || e.progress?.phase === "save";
@@ -302,7 +300,7 @@ function setView(v: View, picked = true) {
   refreshView();
 }
 
-/** On opening: this tab when it has items; else everything (unless the user picked a view already). */
+/** At open: this tab if it has items, else all items. A view that the user selected stays. */
 function defaultView() {
   if (viewPicked)
     return;
@@ -375,7 +373,7 @@ function wire(el: HTMLElement) {
   form.addEventListener("keydown", ev => { if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); endRename(el); } });
 }
 
-/** Edit the name without its extension (the extension stays what the output format is). */
+/** Edits the name without its extension. The output format sets the extension. */
 function startRename(el: HTMLElement) {
   const e = entries.get(Number(el.dataset.id));
   if (!e)
@@ -432,7 +430,7 @@ function onSignal(signal: any) {
       if (e && el) {
         e.progress = d.progress;
         drawProgress(el, e);
-        // the phase decides which buttons make sense (no pause while writing the MP4)
+        // The phase sets which buttons apply (no pause while the MP4 is written).
         if ((el.dataset.phase ?? "") !== (d.progress.phase ?? "")) {
           el.dataset.phase = d.progress.phase ?? "";
           draw(el, e);
@@ -451,7 +449,7 @@ async function main() {
     applyTheme(String((await browser.storage.local.get("theme")).theme ?? ""));
   } catch { }
 
-  // ?tab=<id> shows that tab's items (tests open the popup as a page, where the active tab is the page itself)
+  // ?tab=<id> shows the items of that tab. Tests open the popup as a page, where the active tab is the popup.
   const param = Number(new URLSearchParams(location.search).get("tab"));
   if (Number.isInteger(param) && param > 0)
     activeTabId = param;
@@ -472,7 +470,7 @@ async function main() {
     });
   }
   document.querySelector("#clearButton")!.addEventListener("click", () => {
-    // what is shown and not running: found-only, finished and failed items
+    // Items that show and do not run: found, finished and failed items.
     for (const e of [...entries.values()])
       if (visible(e) && !ACTIVE.has(e.state)) {
         send("remove", { downloadId: e.id });

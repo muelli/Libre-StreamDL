@@ -42,7 +42,7 @@ export class FileLoader extends Loader {
   constructor(source: string, referer: string | undefined, ext?: string) {
     super(source, referer, ext);
 
-    // Add one track one segment for single file
+    // A single file is one track with one segment.
     this.addVideoTrackSegment(this.addVideoTrack("File"),
       {
         url: source,
@@ -54,17 +54,14 @@ export class FileLoader extends Loader {
 
   async fetch(tabTitle?: string) {
     try {
-      // Fetch
       const response = await safeFetch(this.videoTrack.segments[0].url, this.referer, { method: "HEAD" });
 
-      // File Size
       if (response.headers.has("Content-Length"))
         this.progress.totalBytes = Number(response.headers.get("Content-Length"));
       else
         this.progress.totalBytes = -1;
       this.updateSize();
 
-      // File Name
       const contentDisposition = response.headers.get("Content-Disposition")?.match(/[A-Za-z0-9._+-]+\.[A-Za-z0-9]{2,5}/g)?.pop() || null;
       if (contentDisposition)
         this.fileName = contentDisposition;
@@ -72,7 +69,6 @@ export class FileLoader extends Loader {
         this.fileName = decodeURIComponent(new URL(this.videoTrack.segments[0].url).pathname.split("/").pop() ?? "")
           .match(/^[^/]+\.[A-Za-z0-9]{2,5}$/)?.[0] || "video." + (this.ext ?? "mp4");
 
-      // Signal fetched
       await super.fetch(tabTitle);
     } catch (error: any) {
       console.error("Error fetching size:", error.message);

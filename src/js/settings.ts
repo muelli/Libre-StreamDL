@@ -19,24 +19,24 @@
  * along with StreamDL.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-// User settings (options page), kept in browser.storage.local under these keys.
+// User settings from the options page, in browser.storage.local.
 
 export interface Settings {
-  /** Parallel segment fetches per download. */
+  /** Parallel segment fetches for each download. */
   threads: number;
-  /** Downloads running at the same time; more are queued. */
+  /** Maximum number of downloads at the same time. Other downloads wait in the queue. */
   maxDownloads: number;
-  /** Media files below this many bytes are not listed (tracking pixels, beacons). */
+  /** Media files smaller than this (bytes) do not show (tracking pixels, beacons). */
   minFileSize: number;
-  /** Ask where to save each file (browser save dialog). */
+  /** Ask for the save location of each file (browser save dialog). */
   saveAs: boolean;
-  /** Folder inside the browser's download folder ("" = directly there). */
+  /** Folder in the browser download folder. "" is the download folder itself. */
   subfolder: string;
-  /** File name template, see Loader.fileNameFrom. */
+  /** File name template, see fileNameFrom in filename.ts. */
   filenameTemplate: string;
-  /** Also list media files linked from the page (<a href="....mp4">). */
+  /** Also show media files that the page links to (<a href="....mp4">). */
   links: boolean;
-  /** "auto" follows the system; "light"/"dark". */
+  /** "auto" follows the system. Other values are "light" and "dark". */
   theme: "auto" | "light" | "dark";
 }
 
@@ -56,7 +56,7 @@ const clamp = (v: unknown, lo: number, hi: number, d: number) => {
   return Number.isFinite(n) ? Math.min(hi, Math.max(lo, Math.round(n))) : d;
 };
 
-/** Stored values, checked; missing or broken ones take the default. */
+/** Validates stored values. A missing or bad value gets the default. */
 export function normalize(raw: Record<string, any>): Settings {
   return {
     threads: clamp(raw.threads, 1, 16, DEFAULTS.threads),
@@ -70,7 +70,7 @@ export function normalize(raw: Record<string, any>): Settings {
   };
 }
 
-/** A relative folder the downloads API accepts: no absolute path, no "..", no characters file systems refuse. */
+/** A relative folder that the downloads API accepts: no absolute path, no "..", no characters that file systems refuse. */
 export function cleanFolder(folder: string): string {
   return folder.split(/[\\/]+/)
     .map(p => p.replace(/[<>:"|?*\x00-\x1F]/g, "_").trim().replace(/^\.+$/, "").replace(/[. ]+$/, ""))

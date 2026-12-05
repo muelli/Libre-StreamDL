@@ -35,21 +35,20 @@
  * @format
  */
 
-/**
- * What the download engine needs from its surroundings.
- *
- * Chromium (MV3): the engine runs in an offscreen document, where Workers and Blob URLs exist but only
- * chrome.runtime is available; everything else goes through the service worker (see background.ts).
- * Firefox: the engine runs in the background page and these calls are plain function calls.
- */
 import { DEFAULTS, type Settings } from "../settings";
 
+/**
+ * What the engine needs from its environment.
+ * Chromium (MV3): the engine runs in an offscreen document that has only chrome.runtime.
+ * All other calls go through the service worker (see background.ts).
+ * Firefox: the engine runs in the background page, so these are direct function calls.
+ */
 export interface EngineHost {
-  /** Signal for the popup (entryAdded, stateChanged, ...). */
+  /** Sends a signal to the popup (entryAdded, stateChanged, ...). */
   emit(signal: { type: string; data: any }): void;
-  /** Hand a finished Blob URL to the browser's download manager; resolves with the browser's download id when the file is saved. */
+  /** Gives a Blob URL to the browser download manager. Resolves with the download id when the file is saved. */
   saveBlob(url: string, filename: string): Promise<number | undefined>;
-  /** Make requests the extension itself sends to these URLs carry this Referer/Origin. */
+  /** Sets this Referer and Origin on extension requests to these URLs. */
   setReferer(urls: string[], referer: string | undefined): Promise<void>;
   getSettings(): Promise<Settings>;
 }

@@ -60,11 +60,11 @@ export class Downloadable {
   tabId: number;
   type: FileTypes;
   loader: Loader;
-  /** How it was detected (see DetectedReq.via). */
+  /** How the item was found (see DetectedReq.via). */
   via = "";
-  /** The page uses EME: this stream is probably DRM-protected (marked only). */
+  /** The page uses EME. The stream is possibly DRM-protected. We only mark it. */
   drmPage = false;
-  /** Shown in the list (a file whose size is still being checked is not, yet). */
+  /** True when the list shows the item. The item stays hidden while its size check runs. */
   announced = false;
 
   private _state: any;
@@ -77,7 +77,6 @@ export class Downloadable {
     this.type = type;
     this._signalSender = signalSender;
 
-    // Set loader
     let ext = "";
     switch (this.type) {
       case FileTypes.VIDEO_M3U8_REMOTE:
@@ -119,7 +118,6 @@ export class Downloadable {
 
     this.state = DownloadStates.FETCHING;
 
-    // Attach event handlers
     this.loader.emitter.on("fetched", this.onFetched.bind(this));
     this.loader.emitter.on("started", this.onStarted.bind(this));
     this.loader.emitter.on("completed", this.onCompleted.bind(this));
@@ -131,7 +129,7 @@ export class Downloadable {
     this.loader.emitter.on("cancelled", () => { this.state = DownloadStates.IDLE; });
   }
 
-  /** Fetch download info (playlists, sizes). Never rejects: a failure puts the item into FAILED. */
+  /** Gets the download data (playlists, sizes). It does not reject. A failure sets the state to FAILED. */
   async start0(tabTitle?: string) {
     try {
       await this.loader.fetch(tabTitle);
@@ -154,7 +152,7 @@ export class Downloadable {
     this.update();
   }
 
-  /** Everything about the item changed (or may have): the popup redraws it. */
+  /** Tells the popup to draw the item again, because any field can be changed. */
   update() {
     if (!this.announced)
       return;
@@ -164,7 +162,6 @@ export class Downloadable {
     });
   }
 
-  // Event handlers
   onFetched() {
     this.loader.fetched = true;
     this.state = DownloadStates.IDLE;
@@ -198,15 +195,11 @@ export class Downloadable {
   startDownload() {
     let state = this.state;
 
-    // Set state to initializing
     this.state = DownloadStates.INITIALIZING;
 
-    // Resume or start download depending on state
     if (state == DownloadStates.PAUSED) {
-      // Resume download
       this.loader.resume();
     } else {
-      // Start download
       this.loader.start();
     }
   }
@@ -216,13 +209,13 @@ export class Downloadable {
       this.loader.pause();
   }
 
-  /** Waits for a free slot (Engine queue). */
+  /** Waits for a free slot in the Engine queue. */
   queue() {
     this.loader.error = "";
     this.state = DownloadStates.QUEUED;
   }
 
-  /** Abort and delete what was downloaded; back to IDLE. */
+  /** Stops the download and deletes the downloaded data. The state goes back to IDLE. */
   async cancelDownload() {
     if (this.state == DownloadStates.QUEUED) {
       this.state = DownloadStates.IDLE;
@@ -249,14 +242,14 @@ export class Downloadable {
       tabId: this.tabId,
       via: this.via,
       drm: this.drmPage || video.some((n: string) => n.includes("[DRM]")),
-      /** The chosen tracks are protected: a start is refused. */
+      /** The selected tracks have DRM, so the item cannot start. */
       protected: [video[this.loader.videoTrackSelected], this.loader.getAudioStreamNames()[this.loader.audioTrackSelected]].some(n => n?.includes("[DRM]")),
       live: video.some((n: string) => n.includes("[LIVE]")),
       startable: this.type !== FileTypes.ENC1_SOURCE && this.type !== FileTypes.ENC1_REF,
       fetched: this.loader.fetched,
       error: this.loader.error,
       downloadId: this.loader.downloadId,
-      /** Estimated (or exact) size in bytes and media duration in seconds; null when unknown. */
+      /** Size in bytes (estimated or exact), null when unknown. Duration is in seconds. */
       size: Number.isFinite(p.size) ? p.size : (this.loader.progress.totalBytes > 0 ? this.loader.progress.totalBytes : null),
       sizeExact: p.sizeExact,
       duration: Number.isFinite(p.totalSeconds) ? p.totalSeconds : null,

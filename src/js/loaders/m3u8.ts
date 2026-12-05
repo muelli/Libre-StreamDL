@@ -43,7 +43,7 @@ import { hooks } from "../engine/hooks";
 
 const VIDEO_CODEC = /^(avc|hvc|hev|vp0?[89]|av01|mp4v|dvh|dvhe)/i;
 const AUDIO_CODEC = /^(mp4a|ac-3|ec-3|opus|flac|vorbis|mp3|alac)/i;
-/** A live recording stops by itself after this much media (the user can stop it earlier). */
+/** A live recording stops after this much media. The user can stop it earlier. */
 const LIVE_MAX_SECONDS = 4 * 3600;
 
 function codecKinds(codecs: string | undefined): { video: boolean, audio: boolean } | null {
@@ -60,7 +60,7 @@ function parse(text: string): Manifest {
   return parser.manifest;
 }
 
-/** IV of an AES-128 segment: the explicit IV (m3u8-parser gives four 32-bit words), else its media sequence number. */
+/** IV of an AES-128 segment: the explicit IV (four 32-bit words from m3u8-parser), else the media sequence number. */
 function ivOf(iv: Uint32Array | undefined, seq: number): Uint8Array {
   const out = new Uint8Array(16);
   const view = new DataView(out.buffer);
@@ -73,17 +73,17 @@ function ivOf(iv: Uint32Array | undefined, seq: number): Uint8Array {
   return out;
 }
 
-/** What a media playlist says beyond its segments. */
+/** Data of a media playlist other than its segments. */
 interface MediaInfo {
   segments: Segment[],
-  /** No EXT-X-ENDLIST and not a VOD playlist: more segments will come. */
+  /** No EXT-X-ENDLIST and not VOD: more segments will come. */
   live: boolean,
-  /** Encryption that is not plain AES-128 with a key URL (SAMPLE-AES, FairPlay/Widevine/PlayReady key formats). */
+  /** Encryption other than plain AES-128 with a key URL (SAMPLE-AES, FairPlay/Widevine/PlayReady key formats). */
   protection?: string,
   targetDuration: number
 }
 
-/** Where a track's media playlist is and how far it has been read (live refresh). */
+/** The media playlist of a track and how far it was read (live refresh). */
 interface Source {
   url: string,
   live: boolean,
@@ -96,20 +96,19 @@ interface Source {
 
 /**
  * HLS: a media playlist (one stream) or a master playlist.
- *
- * A master playlist becomes ONE item. Its video layers are the video qualities (best first); its audio comes from
- * EXT-X-MEDIA audio renditions and from audio-only layers (a STREAM-INF whose CODECS have no video, e.g. Akamai's
- * separate audio layer), offered as audio tracks, with a trailing "None" for streams whose video already carries
- * sound. EXT-X-MEDIA subtitle renditions (segmented WebVTT) are offered as subtitles, saved as one .vtt.
- *
- * AES-128 segments (EXT-X-KEY with a key URL) are decrypted by the segment workers; SAMPLE-AES and DRM key formats
- * are marked " [DRM]" and not downloaded. Live and event playlists (no EXT-X-ENDLIST) are recorded: the playlist is
- * read again every target duration until EXT-X-ENDLIST, a stop by the user, or LIVE_MAX_SECONDS.
+ * A master playlist becomes ONE item. Its video layers are the video qualities, best first.
+ * Audio tracks come from EXT-X-MEDIA audio renditions and from audio-only layers (CODECS without video).
+ * A last "None" audio track is for streams that have sound in the video.
+ * EXT-X-MEDIA subtitle renditions (segmented WebVTT) become subtitles, saved as one .vtt file.
+ * The segment workers decrypt AES-128 segments (EXT-X-KEY with a key URL).
+ * SAMPLE-AES and DRM key formats get the mark " [DRM]" and are not downloaded.
+ * Live and event playlists (no EXT-X-ENDLIST) are recorded. The playlist is read again at each target duration.
+ * Recording stops at EXT-X-ENDLIST, when the user stops it, or at LIVE_MAX_SECONDS.
  */
 export class M3U8Loader extends Loader {
   playlistUrl: string;
   manifest?: Manifest;
-  /** Playlists that belong to this item (variants, renditions), kept so they are not listed on their own. */
+  /** Playlists of this item (variants, renditions). They must not show as separate items. */
   playlistUrls: string[] = [];
   private sources = new Map<Track, Source>();
   private protectedTracks = new Set<Track>();
@@ -133,8 +132,8 @@ export class M3U8Loader extends Loader {
   }
 
   /**
-   * Segments of a media playlist after media sequence number `afterSeq`, with the fMP4 init segment (EXT-X-MAP) in
-   * front of the first segment that needs it (unless it is `lastMap`, already in the track).
+   * Segments of a media playlist after media sequence number `afterSeq`.
+   * The fMP4 init segment (EXT-X-MAP) goes before the first segment that needs it, unless it is `lastMap`.
    */
   private mediaInfo(manifest: Manifest, playlistUrl: string, afterSeq = -1, lastMap = ""): MediaInfo & { lastMap: string } {
     const out: Segment[] = [];
@@ -195,7 +194,7 @@ export class M3U8Loader extends Loader {
     return this.mediaInfo(parse(await this.fetchText(url)), url);
   }
 
-  /** Give a track its segments and remember its playlist (for live refresh) and protection. */
+  /** Gives a track its segments, and keeps its playlist (for live refresh) and protection. */
   private attach(track: Track, url: string, info: MediaInfo & { lastMap: string }) {
     track.segments = info.segments;
     const last = info.segments.filter(s => s.seq !== undefined).at(-1);
@@ -219,7 +218,7 @@ export class M3U8Loader extends Loader {
       if (m.playlists && m.playlists.length > 0)
         await this.fromMaster(m);
       else {
-        // A single media playlist: one stream (its audio, if any, is inside the segments)
+        // A single media playlist is one stream. Its audio, if any, is in the segments.
         const info = this.mediaInfo(m, this.playlistUrl);
         const id = this.addVideoTrack(info.live ? "Stream [LIVE]" : "Stream");
         this.attach(this.muxTracks.videoTracks[id], this.playlistUrl, info);
@@ -233,13 +232,11 @@ export class M3U8Loader extends Loader {
 
       this.updateSize();
 
-      // Approximate file name from url
       this.fileName = (
         decodeURIComponent(this.playlistUrl.split(/[?#]/)[0]).match(/([^\/]+\.m3u8)/)?.[1] ||
         "stream.m3u8"
       ).replace(".m3u8", ".mp4");
 
-      // Signal fetched
       await super.fetch(tabTitle);
     } catch (error: any) {
       console.error("Error fetching playlist:", error.message);
@@ -259,7 +256,7 @@ export class M3U8Loader extends Loader {
       if (kinds)
         kind = kinds.video ? (kinds.audio ? "both" : "video") : "audio";
       else
-        kind = attrs.RESOLUTION ? "video" : "both";   // no CODECS, no RESOLUTION: decided below from the segments
+        kind = attrs.RESOLUTION ? "video" : "both";   // no CODECS and no RESOLUTION: the segments decide below
       const bw = Number(attrs["AVERAGE-BANDWIDTH"] ?? attrs.BANDWIDTH ?? 0);
       const fps = Number(attrs["FRAME-RATE"] ?? 0);
       const height = attrs.RESOLUTION ? Number(attrs.RESOLUTION.height) : 0;
@@ -272,7 +269,7 @@ export class M3U8Loader extends Loader {
       });
     }
 
-    // Audio and subtitle renditions with their own playlist (one per URL: groups often share a playlist)
+    // Audio and subtitle renditions with a playlist, one for each URL. Groups often share a playlist.
     type Rendition = { name: string, url: string, group: string, isDefault: boolean, language?: string, info?: MediaInfo & { lastMap: string } };
     const renditionsOf = (type: string): Rendition[] => {
       const out: Rendition[] = [];
@@ -291,7 +288,7 @@ export class M3U8Loader extends Loader {
           const lang = r.language && !name.toLowerCase().includes(String(r.language).toLowerCase()) ? ` (${r.language})` : "";
           out.push({ name: name + lang, url, group, isDefault: !!r.default, language: r.language });
         }
-      // the same name in several groups (e.g. two bitrates): tell them apart by group
+      // The same name in many groups (for example two bitrates): add the group to the name.
       for (const r of out)
         if (out.some(o => o !== r && o.name === r.name))
           r.name += ` [${r.group}]`;
@@ -300,7 +297,7 @@ export class M3U8Loader extends Loader {
     const renditions = renditionsOf("AUDIO");
     const subtitles = renditionsOf("SUBTITLES");
 
-    // Fetch everything that has segments (a few small playlists)
+    // Fetch all playlists that have segments (a few small playlists).
     const all: { url: string, info?: MediaInfo & { lastMap: string } }[] = [...layers, ...renditions, ...subtitles];
     await hooks.host.setReferer(all.map(x => x.url), this.referer);
     const results = await Promise.allSettled(all.map(x => this.fetchMedia(x.url)));
@@ -312,31 +309,31 @@ export class M3U8Loader extends Loader {
     });
     const has = (x: { info?: MediaInfo }) => !!x.info && x.info.segments.length > 0;
 
-    // Layers without CODECS/RESOLUTION: a first segment named like an audio file is an audio layer
+    // Layers without CODECS/RESOLUTION: if the first segment has an audio file name, it is an audio layer.
     for (const l of layers)
       if (!l.url.includes("#") && l.kind === "both" && has(l) && /\.(aac|mp3|ac3|ec3|m4a|flac|opus)(\?|$)/i.test(l.info!.segments[0].url))
         l.kind = "audio";
 
-    // Video layers best first (height, then bandwidth)
+    // Video layers, best first (height, then bandwidth).
     const videoLayers = layers.filter(l => l.kind !== "audio" && has(l)).sort((a, b) => (b.height - a.height) || (b.bandwidth - a.bandwidth));
     const audioLayers = layers.filter(l => l.kind === "audio" && has(l));
     if (videoLayers.length === 0 && audioLayers.length === 0)
       throw new Error("master playlist: none of the variant playlists could be loaded");
 
-    // Audio tracks: renditions first, then audio-only layers, then "None"
+    // Audio tracks: renditions first, then audio-only layers, then "None".
     const audioSources: { name: string, url: string, info: MediaInfo & { lastMap: string }, group?: string, isDefault?: boolean, bandwidth?: number }[] = [
       ...renditions.filter(has).map(r => ({ name: r.name, url: r.url, info: r.info!, group: r.group, isDefault: r.isDefault })),
       ...audioLayers.map(l => ({ name: "Audio " + l.name, url: l.url, info: l.info!, bandwidth: l.bandwidth || undefined }))
     ];
 
-    // Video tracks; an audio-only master (no video layers) offers its audio as the "video" track
+    // Video tracks. An audio-only master (no video layers) gives its audio as the "video" track.
     const videoSources = videoLayers.length > 0 ? videoLayers : audioLayers;
     if (videoLayers.length === 0)
       audioSources.length = 0;
     videoSources.forEach(l => {
       const id = this.addVideoTrack(l.name + (l.info!.live ? " [LIVE]" : ""));
       this.attach(this.muxTracks.videoTracks[id], l.url, l.info!);
-      this.muxTracks.videoTracks[id].bandwidth = l.bandwidth || undefined;   // the variant's total, audio renditions included
+      this.muxTracks.videoTracks[id].bandwidth = l.bandwidth || undefined;   // total of the variant, including audio renditions
     });
     for (const a of audioSources) {
       const id = this.addAudioTrack(a.name);
@@ -350,8 +347,8 @@ export class M3U8Loader extends Loader {
       this.subtitleTracks.push(track);
     }
 
-    // Defaults: the best quality that is not protected; its audio rendition (DEFAULT=YES in its group first, or the
-    // first audio track) if it needs one
+    // Defaults: the best quality without protection. If it needs audio, its audio rendition
+    // (DEFAULT=YES in its group first, else the first audio track).
     let best = this.muxTracks.videoTracks.findIndex(t => !this.protectedTracks.has(t));
     if (best < 0)
       best = 0;
@@ -405,11 +402,11 @@ export class M3U8Loader extends Loader {
       if (this.isOpen())
         this.schedule();
       else
-        this.startWorkers();   // ended: save once every segment is in
+        this.startWorkers();   // ended: save when all segments are in
     }, interval);
   }
 
-  /** Read the live playlists of the chosen tracks again and append the new segments. */
+  /** Reads the live playlists of the selected tracks again and adds the new segments. */
   private async refresh() {
     const added: string[] = [];
     for (const track of [this.videoTrack, this.audioTrack]) {
@@ -454,7 +451,7 @@ export class M3U8Loader extends Loader {
   }
 
   stop() {
-    // a live recording ends here: what is complete is saved
+    // The live recording ends here. The complete part is saved.
     this.endLive();
     super.stop();
   }

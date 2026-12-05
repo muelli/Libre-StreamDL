@@ -42,7 +42,7 @@ import { Log, LogType, safeFilename } from "../common";
 import { listScratch } from "../loaders/Scratch";
 import { EngineHost, hooks } from "./hooks";
 
-/** A response the detection layer (background) decided is downloadable. */
+/** A response that the background detection marks as downloadable. */
 export interface DetectedReq {
   id: string;
   source: string;
@@ -50,20 +50,20 @@ export interface DetectedReq {
   tabId: number;
   tabTitle?: string;
   fileType: FileTypes;
-  /** How it was found: "media"/"xhr"/"other" (network request type), "dom" (media element in the page), "inline", "api". */
+  /** How it was found: "media"/"xhr"/"other" (request type), "dom" (media element), "inline" or "api". */
   via?: string;
-  /** Total size from the response headers, when known. */
+  /** Total size from the response headers, if known. */
   size?: number;
 }
 
-/** States that take one of the `maxDownloads` slots. */
+/** These states use one of the `maxDownloads` slots. */
 const ACTIVE = new Set([DownloadStates.INITIALIZING, DownloadStates.STARTED]);
 const FILE_TYPES = new Set([FileTypes.VIDEO_FILE, FileTypes.AUDIO_FILE]);
 const STREAM_TYPES = new Set([FileTypes.VIDEO_M3U8_REMOTE, FileTypes.VIDEO_M3U8_INLINE, FileTypes.VIDEO_DASH_XML, FileTypes.VIDEO_DASH_JSON]);
-/** Media files below this size are tracking pixels, ad beacons, UI sounds or probes, not downloads (settings: minFileSize). */
+/** Smaller media files are tracking pixels, ad beacons, UI sounds or probes (settings: minFileSize). */
 export const MIN_FILE_SIZE = 64 * 1024;
 
-/** Strip query and fragment: players re-sign URLs, the path identifies the resource. */
+/** Removes query and fragment. Players sign URLs again, but the path identifies the resource. */
 function norm(url: string): string {
   try {
     const u = new URL(url);
@@ -77,16 +77,14 @@ function errStr(e: unknown): string {
   return e instanceof Error ? `${e.name}: ${e.message}\n${e.stack ?? ""}` : String(e);
 }
 
-/**
- * Owns all Downloadables and the commands on them. Independent of where it runs (see EngineHost).
- */
+/** Owns all Downloadables and their commands. It does not depend on where it runs (see EngineHost). */
 export class Engine {
   Downloadables: Downloadable[] = [];
-  /** Playlists and segments that belong to a listed item and must not be listed again (url -> item id). */
+  /** Playlists and segments of a listed item (url -> item id). They must not show as items again. */
   private claimed = new Map<string, number>();
-  /** Tabs whose page plays through MediaSource (blob: src): files fetched by script there are segments. */
+  /** Tabs that play through MediaSource (blob: src). Files that scripts fetch there are segments. */
   private mseTabs = new Set<number>();
-  /** Tabs whose page uses EME (MediaKeys attached): their streams are marked as probably DRM-protected. */
+  /** Tabs that use EME (MediaKeys attached). Their streams are marked as possibly DRM-protected. */
   private drmTabs = new Set<number>();
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -94,7 +92,7 @@ export class Engine {
     hooks.host = host;
   }
 
-  /** Detections are processed one at a time so a master playlist claims its variants before they are seen. */
+  /** Processes one detection at a time, so a master playlist claims its variants before they arrive. */
   detected(req: DetectedReq): Promise<void> {
     const run = this.queue.then(() => this.add(req)).catch(e => Log(LogType.ERROR, req.id, "detected() threw: " + errStr(e)));
     this.queue = run;
@@ -112,7 +110,7 @@ export class Engine {
 
   private async add(req: DetectedReq) {
     const key = norm(req.source);
-    // one item per resource and tab; segments/variants of any listed item are never listed
+    // One item for each resource and tab. Segments and variants of a listed item never show as items.
     if (this.claimed.has(key) || this.Downloadables.some(d => d && d.tabId == req.tabId && norm(d.source) == key)) {
       Log(LogType.TRACE, req.id, "SKIP (already listed in this tab or part of a listed playlist)");
       return;
@@ -132,7 +130,7 @@ export class Engine {
     try {
       d = new Downloadable(id, req.source, req.tabId, req.fileType, req.referer, (type, data) => {
         hooks.host.emit({ type, data });
-        // a download ended or paused: a queued one may start
+        // A download ended or paused, so a queued download can start.
         if (type === "entryUpdated" && !ACTIVE.has(data.entry.state))
           this.schedulePump();
       });
@@ -148,8 +146,8 @@ export class Engine {
       Log(LogType.WARN, req.id, "could not set the Referer for " + req.source + ": " + errStr(e));
     }
     if (isFile && req.size === undefined) {
-      // size unknown (found in the page, or no Content-Length): ask first, so tiny files never show up
-      this.Downloadables.push(d);   // reserve the id; not announced yet
+      // Size unknown (found in the page, or no Content-Length): check it first, so tiny files never show.
+      this.Downloadables.push(d);   // keeps the id, but does not show the item yet
       await d.start0(req.tabTitle);
       const size = d.loader.progress.totalBytes;
       if (d.state == DownloadStates.FAILED || (size >= 0 && size < minSize)) {
@@ -168,7 +166,7 @@ export class Engine {
     hooks.host.emit({ type: "entryAdded", data: { downloadId: id, entry: d.serialize() } });
     Log(LogType.SUCCESS, req.id, "LISTING", req.fileType !== FileTypes.VIDEO_M3U8_INLINE && { source: req.source, type: req.fileType, via: req.via });
     await d.start0(req.tabTitle);
-    // not its own URL: the same playlist in another tab is that tab's item (dedupe per tab above)
+    // Do not claim its own URL. The same playlist in another tab is an item of that tab.
     for (const u of d.loader.claimedUrls())
       if (norm(u) !== key && !this.claimed.has(norm(u)))
         this.claimed.set(norm(u), id);
@@ -190,7 +188,7 @@ export class Engine {
     return [DownloadStates.FETCHING, DownloadStates.IDLE, DownloadStates.FAILED].includes(d.state);
   }
 
-  /** The tab loaded a new page: forget its per-page state and drop its items that were not downloaded. */
+  /** The tab loaded a new page. Forgets its page state and removes its items that were not downloaded. */
   private clearTab(tabId: number) {
     this.mseTabs.delete(tabId);
     this.drmTabs.delete(tabId);
@@ -201,7 +199,7 @@ export class Engine {
       }
   }
 
-  /** The page plays a MediaSource (blob:) stream: script-fetched files of this tab are its segments. */
+  /** The page plays a MediaSource (blob:) stream. Files that scripts of this tab fetch are its segments. */
   private mse(tabId: number) {
     this.mseTabs.add(tabId);
     for (const d of this.Downloadables)
@@ -211,7 +209,7 @@ export class Engine {
       }
   }
 
-  /** The page attached MediaKeys (EME): mark its streams. Nothing is decrypted or worked around. */
+  /** The page attached MediaKeys (EME). Marks its streams. Nothing is decrypted or bypassed. */
   private drm(tabId: number) {
     this.drmTabs.add(tabId);
     for (const d of this.Downloadables)
@@ -221,7 +219,7 @@ export class Engine {
       }
   }
 
-  /** Runs after detections already queued, so a page change never races its own items. */
+  /** Runs after the detections in the queue, so a page change does not race its own items. */
   private queued(f: () => void): Promise<void> {
     const run = this.queue.then(f).catch(e => Log(LogType.ERROR, "#ENGINE", "queued op threw: " + errStr(e)));
     this.queue = run;
@@ -247,7 +245,7 @@ export class Engine {
     return this.Downloadables.filter(d => d && ACTIVE.has(d.state)).length;
   }
 
-  /** Start, resume or (when `maxDownloads` are running) queue a download. */
+  /** Starts or resumes a download. Queues it when `maxDownloads` downloads run. */
   private async start(d: Downloadable) {
     if (ACTIVE.has(d.state) || d.state == DownloadStates.FETCHING || d.state == DownloadStates.QUEUED)
       return;
@@ -264,7 +262,7 @@ export class Engine {
     this.pumpTimer ??= setTimeout(() => { this.pumpTimer = undefined; void this.pump(); }, 0);
   }
 
-  /** Start queued downloads (oldest first) while slots are free. */
+  /** Starts queued downloads (oldest first) while slots are free. */
   private async pump() {
     const max = await this.maxDownloads();
     for (const d of this.Downloadables)
@@ -308,7 +306,7 @@ export class Engine {
     });
   }
 
-  /** Popup commands and the test/control API share one entry point. */
+  /** One entry point for popup commands and the test/control API. */
   async handle(cmd: any): Promise<any> {
     const id = cmd.id !== undefined ? Number(cmd.id) : undefined;
     switch (cmd.op) {
