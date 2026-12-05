@@ -55,11 +55,11 @@ function mapping(header: string): number | undefined {
  * Merges WebVTT segments into one file on the timeline of the output video.
  * `origin` is the media timestamp (seconds) that is 0 in the output video.
  * With X-TIMESTAMP-MAP, cues move to media time (cue - LOCAL + MPEGTS/90000), then by -origin.
- * Without a map, cues are already relative to the start.
+ * Without a map, cues are already relative to the start, plus `shifts[i]` for segment i (start of its DASH Period).
  * If cues go before 0, the map of the first segment becomes 0.
  * A cue that crosses a segment boundary repeats in the next segment. We keep it once.
  */
-export function mergeWebVtt(segments: string[], origin: number): string {
+export function mergeWebVtt(segments: string[], origin: number, shifts: number[] = []): string {
   const parsed = segments.map(text => {
     text = text.replace(/^﻿/, "").replace(/\r\n?/g, "\n");
     const blocks = text.split(/\n{2,}/);
@@ -86,7 +86,7 @@ export function mergeWebVtt(segments: string[], origin: number): string {
   const styles: string[] = [];
   const seen = new Set<string>();
   parsed.forEach((p, i) => {
-    const shift = p.map !== undefined ? p.map - base : 0;
+    const shift = p.map !== undefined ? p.map - base : shifts[i] ?? 0;
     for (const block of p.blocks) {
       const b = block.replace(/^\n+|\n+$/g, "");
       if (!b)

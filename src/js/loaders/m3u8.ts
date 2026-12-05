@@ -99,7 +99,7 @@ interface Source {
  * A master playlist becomes ONE item. Its video layers are the video qualities, best first.
  * Audio tracks come from EXT-X-MEDIA audio renditions and from audio-only layers (CODECS without video).
  * A last "None" audio track is for streams that have sound in the video.
- * EXT-X-MEDIA subtitle renditions (segmented WebVTT) become subtitles, saved as one .vtt file.
+ * EXT-X-MEDIA subtitle renditions (segmented WebVTT) become subtitles. The selected one goes into the MP4.
  * The segment workers decrypt AES-128 segments (EXT-X-KEY with a key URL).
  * SAMPLE-AES and DRM key formats get the mark " [DRM]" and are not downloaded.
  * Live and event playlists (no EXT-X-ENDLIST) are recorded. The playlist is read again at each target duration.
@@ -343,7 +343,7 @@ export class M3U8Loader extends Loader {
     const noneId = this.addAudioTrack("None");
 
     for (const s of subtitles.filter(has)) {
-      const track: Track = { name: s.name, segments: s.info!.segments };
+      const track: Track = { name: s.name, segments: s.info!.segments, lang: s.language };
       this.subtitleTracks.push(track);
     }
 

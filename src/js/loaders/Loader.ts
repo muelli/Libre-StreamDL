@@ -41,6 +41,7 @@ import { Log, LogType, errorText, safeFetch, safeFilename } from "../common";
 import { hooks } from "../engine/hooks";
 import { concatSource, newScratch, removeScratch, scratchDir } from "./Scratch";
 import { mergeWebVtt } from "./webvtt";
+import { TextTrack, fragmentedTextTrack, parseVttCues, topBoxes, trailingTextTrack } from "./mp4text";
 import { DEFAULT_TEMPLATE, fileNameFrom } from "../filename";
 import { ALL_FORMATS, Conversion, Input, Mp4OutputFormat, Output, StreamTarget } from "mediabunny";
 
@@ -70,14 +71,31 @@ export interface Segment {
   got?: number,
   bytes?: number,
   /** Failed fetches of this segment in the current download. The loader tries again a few times. */
-  attempts?: number
+  attempts?: number,
+  /** DASH: presentation time (seconds) of a media segment. The live refresh finds gaps with it. */
+  time?: number,
+  /** Subtitle segment without its own time map: seconds to add to its cue times (start of its DASH Period). */
+  offset?: number
 };
 
 export interface Track {
   name: string,
   segments: Segment[],
   /** Bits per second from the playlist (HLS AVERAGE-BANDWIDTH/BANDWIDTH, DASH @bandwidth), for an early size estimate. */
-  bandwidth?: number
+  bandwidth?: number,
+  /** Language tag of a subtitle track (HLS LANGUAGE, DASH @lang), for the MP4 text track. */
+  lang?: string,
+  /** A subtitle track that cannot be converted. The start fails with this text. */
+  unsupported?: string
+}
+
+/** The subtitle of the current save. `vtt(origin)` gives WebVTT on the timeline of the output video. */
+interface PendingSubtitle {
+  vtt: (origin: number) => string,
+  name: string,
+  lang: string,
+  /** The subtitle went into the MP4. Else it is saved as a .vtt file next to the video. */
+  embedded: boolean
 }
 
 /** Progress data for the popup. Times in seconds, sizes in bytes. NaN (null in JSON) means unknown. */
@@ -167,9 +185,13 @@ export class Loader {
   private byId = new Map<number, Segment>();
   workers: { worker: Worker, active: boolean, ack?: () => void }[];
 
-  /** Subtitle renditions (segmented WebVTT), saved as one .vtt next to the video. -1: none selected. */
+  /**
+   * Subtitle tracks (HLS renditions, DASH text sets). The selected one goes into the MP4 as a tx3g text track.
+   * If that is not possible, it is saved as one .vtt next to the video. -1: none selected.
+   */
   subtitleTracks: Track[] = [];
   subtitleSelected = -1;
+  private subtitle?: PendingSubtitle;
   /** Input timestamp (seconds) that is 0 in the output video. Subtitle times move by this value. */
   protected videoOrigin = 0;
 
@@ -307,6 +329,12 @@ export class Loader {
     this.progress.speed = this.progress.avgSpeed = 0;
     this.computeProgress();   // from zero, so a new download after a finished one shows at once
 
+    const sub = this.subtitleTracks[this.subtitleSelected];
+    if (sub?.unsupported) {
+      Log(LogType.WARN, "#loader", "subtitle not supported: " + sub.unsupported);
+      this.interruptDownload(`Subtitle "${sub.name}": ${sub.unsupported} Choose another subtitle or none.`);
+      return;
+    }
     try {
       await this.ensureWorkers();
       this.scratch ??= await newScratch();
@@ -786,6 +814,22 @@ export class Loader {
         const bytes = new Uint8Array(await file.slice(pos, pos + size).arrayBuffer());
         new DataView(bytes.buffer).setUint32(20, seq++);
         await writable.write(bytes);
+      } else if (first && type === "moov" && this.subtitle) {
+        const bytes = new Uint8Array(await file.slice(pos, pos + size).arrayBuffer());
+        const text = this.textTrack();
+        let embedded: ReturnType<typeof fragmentedTextTrack> | undefined;
+        try {
+          embedded = text && fragmentedTextTrack(bytes, text, seq);
+        } catch (e: any) {
+          Log(LogType.WARN, "#mux", "subtitle not embedded, saved as .vtt: " + (e?.message ?? e));
+        }
+        await writable.write(embedded?.moov ?? bytes);
+        if (embedded) {
+          // The subtitle fragment comes first, so a player has all cues before the media.
+          await writable.write(embedded.fragment);
+          seq++;
+          this.subtitle.embedded = true;
+        }
       } else if (type === "mdat" || (first && (type === "ftyp" || type === "moov"))) {
         for (let o = 0; o < size; o += WRITE_CHUNK, this.checkAborted())
           await writable.write(new Uint8Array(await file.slice(pos + o, pos + Math.min(o + WRITE_CHUNK, size)).arrayBuffer()));
@@ -858,8 +902,10 @@ export class Loader {
     const dir = await scratchDir(this.scratch);
     const outHandle = await dir.getFileHandle("output.mp4", { create: true });
     const writable: FileSystemWritableFileStream = await outHandle.createWritable();
+    this.subtitle = await this.prepareSubtitle();
+    const remux = this.remux || audioParts.length > 0;
     try {
-      if (this.remux || audioParts.length > 0)
+      if (remux)
         await this.MUX(videoParts, audioParts.length > 0 ? audioParts : null, writable);
       else
         await this.copyParts(videoParts, writable);
@@ -867,6 +913,9 @@ export class Loader {
       await writable.abort().catch(() => { });
       throw e;
     }
+    this.checkAborted();
+    if (remux && this.subtitle && !this.subtitle.embedded)
+      await this.embedTrailing(outHandle);
     this.checkAborted();
 
     // The browser downloads. This resolves when the file is on disk.
@@ -882,7 +931,9 @@ export class Loader {
     } finally {
       URL.revokeObjectURL(blobURL);
     }
-    await this.saveSubtitles();
+    if (this.subtitle && !this.subtitle.embedded)
+      await this.saveSidecar(this.subtitle, remux ? this.videoOrigin : 0);
+    this.subtitle = undefined;
     this.progress.phase = "";
     this.emit("progress", this.publicProgress());
   }
@@ -897,19 +948,74 @@ export class Loader {
   }
 
   /**
-   * Fetches the WebVTT segments of the selected subtitle rendition, one after the other.
-   * Merges them on the video timeline and saves <name>.<language>.vtt next to the video.
+   * Fetches the selected subtitle before the remux. The cues go into the MP4.
+   * A failure does not stop the download: the video is saved without subtitles.
    */
-  private async saveSubtitles() {
+  private async prepareSubtitle(): Promise<PendingSubtitle | undefined> {
     const track = this.subtitleTracks[this.subtitleSelected];
     if (!track || track.segments.length === 0)
-      return;
+      return undefined;
+    try {
+      return { vtt: await this.fetchSubtitle(track), name: track.name, lang: track.lang ?? "", embedded: false };
+    } catch (e: any) {
+      Log(LogType.WARN, "#loader", "subtitle " + track.name + " failed, video saved without it: " + (e?.message ?? e));
+      return undefined;
+    }
+  }
+
+  /**
+   * Fetches the segments of a subtitle track, one after the other.
+   * Returns a function that merges them into WebVTT on the video timeline (input timestamp `origin` is 0).
+   */
+  protected async fetchSubtitle(track: Track): Promise<(origin: number) => string> {
     const texts: string[] = [];
     for (const s of track.segments)
       texts.push(await (await safeFetch(s.url, this.referer)).text());
-    const vtt = mergeWebVtt(texts, this.remux ? this.videoOrigin : 0);
-    const tag = safeFilename(track.name.replace(/\s+/g, "_")).replace(/\.+$/, "") || "sub";
+    return origin => mergeWebVtt(texts, origin, track.segments.map(s => s.offset ?? 0));
+  }
+
+  /** The cues of the current subtitle on the output timeline. Undefined when it has no cues. */
+  private textTrack(): TextTrack | undefined {
+    const s = this.subtitle;
+    if (!s)
+      return undefined;
+    const cues = parseVttCues(s.vtt(this.videoOrigin));
+    if (cues.length === 0)
+      Log(LogType.WARN, "#mux", "subtitle " + s.name + " has no cues: not embedded");
+    return cues.length > 0 ? { cues, lang: s.lang, name: s.name } : undefined;
+  }
+
+  /**
+   * Adds the subtitle to an MP4 whose moov is the last box (the unchunked remux).
+   * The moov is replaced by an mdat with the cues and a new moov, so the media data does not move.
+   */
+  private async embedTrailing(handle: FileSystemFileHandle) {
+    try {
+      const file = await handle.getFile();
+      const last = (await topBoxes(file)).at(-1);
+      if (last?.type !== "moov")
+        throw new Error("the moov is not at the end");
+      const text = this.textTrack();
+      if (!text)
+        return;
+      const tail = trailingTextTrack(new Uint8Array(await file.slice(last.start).arrayBuffer()), last.start, text);
+      const w: FileSystemWritableFileStream = await (handle as any).createWritable({ keepExistingData: true });
+      await w.write({ type: "write", position: last.start, data: tail });
+      await w.truncate(last.start + tail.length);
+      await w.close();
+      this.subtitle!.embedded = true;
+    } catch (e: any) {
+      Log(LogType.WARN, "#mux", "subtitle not embedded, saved as .vtt: " + (e?.message ?? e));
+    }
+  }
+
+  /** Saves the subtitle as <video name>.<track name>.vtt next to the video. */
+  private async saveSidecar(sub: PendingSubtitle, origin: number) {
+    const tag = safeFilename(sub.name.replace(/\s+/g, "_")).replace(/\.+$/, "") || "sub";
     const name = this.fileName.replace(/\.[^.\/]*$/, "") + "." + tag + ".vtt";
+    const vtt = sub.vtt(origin);
+    if (parseVttCues(vtt).length === 0)
+      return;
     const url = URL.createObjectURL(new Blob([vtt], { type: "text/vtt" }));
     try {
       await hooks.host.saveBlob(url, name);

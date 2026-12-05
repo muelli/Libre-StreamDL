@@ -652,10 +652,46 @@ def verify_media(path: str, label: str, height: int, audio: bool, dur_min: float
     check(r.returncode == 0 and not r.stderr.strip(), f"{label}: decodes without errors", r.stderr.strip()[:300])
 
 
+def verify_continuous(path: str, label: str, frames: int):
+    """Find gaps and overlaps, for example at a Period boundary."""
+    for kind, max_gap in (("v", 0.1), ("a", 0.1)):
+        r = run(["ffprobe", "-v", "error", "-select_streams", kind, "-show_entries", "packet=pts_time", "-of", "csv=p=0", path])
+        pts = sorted(float(x) for x in r.stdout.split() if x.strip() not in ("", "N/A"))
+        gaps = [b - a for a, b in zip(pts, pts[1:])]
+        check(bool(gaps) and max(gaps) < max_gap and min(gaps) > 0, f"{label}: {kind} timestamps continuous (no gap/overlap)",
+              f"max gap {max(gaps, default=0):.3f}, min {min(gaps, default=0):.3f}")
+        if kind == "v":
+            check(abs(len(pts) - frames) <= 2, f"{label}: {frames} video frames", str(len(pts)))
+
+
+def vtt_cues(text: str) -> list[tuple[float, float, str]]:
+    """(start, end, text) of each cue. Hours are optional (ffmpeg's WebVTT writer omits them)."""
+    t = lambda h, mi, se, ms: int(h or 0) * 3600 + int(mi) * 60 + int(se) + int(ms) / 1000
+    out = []
+    for m in re.finditer(r"(?:(\d+):)?(\d{2}):(\d{2})\.(\d{3}) --> (?:(\d+):)?(\d{2}):(\d{2})\.(\d{3})[^\n]*\n(.*?)(?:\n\n|\n*\Z)", text, re.S):
+        g = m.groups()
+        out.append((t(*g[0:4]), t(*g[4:8]), g[8].strip()))
+    return out
+
+
+def check_embedded_subs(path: str, label: str, lang: str, want: list[tuple[float, float, str]]):
+    """The MP4 has one tx3g (mov_text) subtitle stream in `lang` with the cues of `want` (times within 0.1 s)."""
+    subs = [s for s in probe(path).get("streams", []) if s["codec_type"] == "subtitle"]
+    check(len(subs) == 1 and subs[0]["codec_name"] == "mov_text" and subs[0].get("tags", {}).get("language") == lang,
+          f"{label}: one embedded subtitle stream (tx3g, {lang})", str([(s["codec_name"], s.get("tags")) for s in subs]))
+    r = run(["ffmpeg", "-v", "error", "-i", path, "-map", "0:s:0", "-f", "webvtt", "-"])
+    got = vtt_cues(r.stdout)
+    check([c[2] for c in got] == [c[2] for c in want], f"{label}: the cues once each, in order", str(got))
+    if len(got) == len(want):
+        off = max(abs(a[0] - b[0]) + abs(a[1] - b[1]) for a, b in zip(got, want))
+        check(off < 0.1, f"{label}: cue times on the video timeline", f"max offset {off:.3f} s: {got}")
+
+
 # ------------------------------------------------------------------------------------------------------------ main
 make_fixtures(args.fixtures)
 make_dash_fixtures(args.fixtures)
 make_hls3_fixtures(args.fixtures)
+make_dash2_fixtures(args.fixtures)
 make_det_fixtures(args.fixtures)
 print("fixtures:", args.fixtures, f"({sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(args.fixtures) for f in fs) // 1024} kB)")
 BIG_URL = "big/index.m3u8"
@@ -1016,53 +1052,15 @@ with sync_playwright() as p:
         check(scratch == [], "scratch directories are removed once the downloads are finished", str(scratch))
         dls = sw.evaluate("() => globalThis.__streamdl.downloads()")
         print("  chrome.downloads:", [(d["id"], os.path.basename(d["filename"]), d["state"], d.get("fileSize")) for d in dls])
-        extra = 1 if SUBS_URL in start_order else 0   # hlssubs also saves a .vtt file.
-        check(len(dls) == len(start_order) + extra and all(d["state"] == "complete" for d in dls),
-              "one finished browser download per item (not the DRM ones), plus the hlssubs .vtt", str(len(dls)))
+        check(len(dls) == len(start_order) and all(d["state"] == "complete" for d in dls),
+              "one finished browser download per item (not the DRM ones; the hlssubs subtitle is in its MP4)", str(len(dls)))
 
         # Playwright can rename downloads to GUIDs. Then the start order identifies them.
         files = [d["filename"] for d in sorted(dls, key=lambda d: d["id"])]
         names = [os.path.basename(f) for f in files]
         print("  files:", names)
 
-        def verify_continuous(path: str, label: str, frames: int):
-            """Find gaps and overlaps, for example at a Period boundary."""
-            for kind, max_gap in (("v", 0.1), ("a", 0.1)):
-                r = run(["ffprobe", "-v", "error", "-select_streams", kind, "-show_entries", "packet=pts_time", "-of", "csv=p=0", path])
-                pts = sorted(float(x) for x in r.stdout.split() if x.strip() not in ("", "N/A"))
-                gaps = [b - a for a, b in zip(pts, pts[1:])]
-                check(bool(gaps) and max(gaps) < max_gap and min(gaps) > 0, f"{label}: {kind} timestamps continuous (no gap/overlap)",
-                      f"max gap {max(gaps, default=0):.3f}, min {min(gaps, default=0):.3f}")
-                if kind == "v":
-                    check(abs(len(pts) - frames) <= 2, f"{label}: {frames} video frames", str(len(pts)))
-
-        per_item: list[tuple[str, str]] = []
-        rest = list(files)
-        hlssubs_vtt = None
-        for url in start_order:
-            if rest:
-                per_item.append((url, rest.pop(0)))
-            if url == SUBS_URL and rest:
-                hlssubs_vtt = rest.pop(0)
-
-        def verify_vtt(path: str):
-            text = open(path, encoding="utf-8", errors="replace").read()
-            check(text.startswith("WEBVTT"), "hlssubs vtt: a WebVTT file", text[:60])
-            got = []
-            for m in re.finditer(r"(\d+):(\d{2}):(\d{2})\.(\d{3}) --> (\d+):(\d{2}):(\d{2})\.(\d{3})\n([^\n]+)", text):
-                g = m.groups()
-                t = lambda h, mi, se, ms: int(h) * 3600 + int(mi) * 60 + int(se) + int(ms) / 1000
-                got.append((t(*g[0:4]), t(*g[4:8]), g[8]))
-            check([c[2] for c in got] == [c[2] for c in SUBS_CUES], "hlssubs vtt: the four cues once each, in order (repeated cue merged)", str(got))
-            if len(got) == len(SUBS_CUES):
-                off = max(abs(a[0] - b[0]) for a, b in zip(got, SUBS_CUES))
-                check(off < 0.1, "hlssubs vtt: cue times on the video timeline (X-TIMESTAMP-MAP applied)", f"max offset {off:.3f} s: {got}")
-
-        if SUBS_URL in start_order:
-            if hlssubs_vtt:
-                verify_vtt(hlssubs_vtt)
-            else:
-                check(False, "hlssubs: the .vtt was saved")
+        per_item = list(zip(start_order, files))
         for url, f in per_item:
             if url == "akamai/master.m3u8":
                 verify_media(f, "akamai (video .ts + audio .aac)", 180, True)
@@ -1097,6 +1095,8 @@ with sync_playwright() as p:
                 verify_continuous(f, "disc", 200)
             elif url == SUBS_URL:
                 verify_media(f, "hlssubs (video with subtitle renditions)", 180, True)
+                # X-TIMESTAMP-MAP applied, the cue repeated in two segments kept once.
+                check_embedded_subs(f, "hlssubs (English rendition embedded)", "eng", SUBS_CUES)
             elif url == LIVE_URL:
                 verify_media(f, f"live (sliding window of {LIVE_WINDOW}, recorded until EXT-X-ENDLIST)", 180, True, LIVE_SEGMENTS - 0.6, LIVE_SEGMENTS + 0.6)
                 verify_continuous(f, "live", LIVE_SEGMENTS * 25)
@@ -1127,9 +1127,8 @@ with sync_playwright() as p:
         print("  file names requested:", saved)
         for want in ("akamai", "std", "std2", "plainmp4", "vtt", "big", "bigav", *DASH, *HLS3):
             check(any(n.startswith(want) for n in saved), f"saved file name derives from the page title ({want}...)", str(saved))
-        check(sum(n.endswith(".mp4") for n in saved) == 6 + len(DASH) + len(HLS3) and sum(n.endswith(".vtt") for n in saved) == 2,
-              f"extensions: {6 + len(DASH) + len(HLS3)} .mp4 (HLS and DASH remuxed) and two .vtt", str(saved))
-        check(any(n.startswith("hlssubs_master.") and n.endswith(".English.vtt") for n in saved), "hlssubs: subtitle saved as <video name>.English.vtt", str(saved))
+        check(sum(n.endswith(".mp4") for n in saved) == 6 + len(DASH) + len(HLS3) and sum(n.endswith(".vtt") for n in saved) == 1,
+              f"extensions: {6 + len(DASH) + len(HLS3)} .mp4 (HLS and DASH remuxed) and one .vtt (no subtitle side file)", str(saved))
         for name in DASH:
             check(any(n.startswith(name + "_manifest") and n.endswith(".mp4") for n in saved), f"{name}: file name is <page title>_<mpd name>.mp4", str(saved))
         errors = [l for l in logs if " - ERROR - " in l]
