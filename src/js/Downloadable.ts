@@ -135,7 +135,8 @@ export class Downloadable {
       progressMode: this.loader.progressMode,
       qualities: this.loader.getVideoStreamNames(),
       audioQualities: this.loader.getAudioStreamNames(),
-      selected: { video: this.loader.videoTrackSelected, audio: this.loader.audioTrackSelected }
+      subtitles: this.loader.getSubtitleNames(),
+      selected: { video: this.loader.videoTrackSelected, audio: this.loader.audioTrackSelected, subtitle: this.loader.subtitleSelected }
     });
   }
   onStarted() {
@@ -209,8 +210,8 @@ export class Downloadable {
       state: this.state,
       tabId: this.tabId,
       fetched: this.loader.fetched,
-      qualities: { video: this.loader.getVideoStreamNames(), audio: this.loader.getAudioStreamNames() },
-      selected: { video: this.loader.videoTrackSelected, audio: this.loader.audioTrackSelected }
+      qualities: { video: this.loader.getVideoStreamNames(), audio: this.loader.getAudioStreamNames(), subtitles: this.loader.getSubtitleNames() },
+      selected: { video: this.loader.videoTrackSelected, audio: this.loader.audioTrackSelected, subtitle: this.loader.subtitleSelected }
     };
     return serializedObject;
   }

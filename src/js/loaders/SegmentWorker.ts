@@ -21,6 +21,7 @@
 // a segment never sits in memory. The file is opened with a sync access handle, which only Workers may use.
 
 import { safeFetch } from "../common";
+import { Aes128CbcDecryptor } from "./aes";
 
 let identifier: number;
 let url: string;
@@ -30,6 +31,8 @@ let dirName = "";
 let fileName = "";
 /** HLS audio segments start with an ID3 tag; it is dropped while writing. */
 let strip = false;
+/** AES-128 (HLS EXT-X-KEY METHOD=AES-128): key URL and the 16-byte IV of the current segment. */
+let keyInfo: { uri: string, iv: Uint8Array } | undefined;
 let paused: boolean = false;
 /** A segment is assigned and not yet complete (or cleared). */
 let inFlight = false;
@@ -45,6 +48,14 @@ let head: Uint8Array[] = [];
 let headLen = 0;
 let headDone = true;   // the first 10 bytes are known (ID3 or not)
 let skip = 0;          // ID3 bytes still to drop
+// Byte range: bytes to drop before the range starts (the server ignored Range) and bytes still wanted
+let drop = 0;
+let left = Infinity;
+
+// AES-128-CBC, decrypted as the bytes arrive (aes.ts: no buffer per chunk)
+let decryptor: Aes128CbcDecryptor | undefined;
+/** Keys by URL (a key is usually shared by many segments; each worker fetches it once). */
+const keys = new Map<string, Promise<Uint8Array>>();
 
 function resetProgress(stripTag: boolean) {
     raw = 0;
@@ -53,6 +64,24 @@ function resetProgress(stripTag: boolean) {
     headLen = 0;
     headDone = !stripTag;
     skip = 0;
+    drop = 0;
+    left = Infinity;
+    decryptor = undefined;
+}
+
+async function loadKey(uri: string): Promise<Uint8Array> {
+    let p = keys.get(uri);
+    if (!p) {
+        p = (async () => {
+            const raw = new Uint8Array(await (await safeFetch(uri, referer)).arrayBuffer());
+            if (raw.length !== 16)
+                throw new Error("AES-128 key is " + raw.length + " bytes, not 16: " + uri);
+            return raw;
+        })();
+        keys.set(uri, p);
+        p.catch(() => keys.delete(uri));
+    }
+    return p;
 }
 
 /** Size of a leading ID3v2 tag (header, body and footer), 0 when there is none. */
@@ -76,7 +105,7 @@ function concat(parts: Uint8Array[], length: number): Uint8Array {
 /** Write a chunk of the segment (after the ID3 tag, if one is dropped). */
 function feed(chunk: Uint8Array) {
     if (!headDone) {
-        head.push(chunk);
+        head.push(chunk.slice());   // the decryptor reuses its output buffer
         headLen += chunk.length;
         if (headLen < 10)
             return;
@@ -110,7 +139,8 @@ function closeAccess() {
     access = undefined;
 }
 
-function set(index: number, urlSet: string, refererSet: string, rangeSet: { start: number, end?: number } | undefined, dir: string, file: string, stripSet: boolean) {
+function set(index: number, urlSet: string, refererSet: string, rangeSet: { start: number, end?: number } | undefined, dir: string, file: string, stripSet: boolean, keySet?: { uri: string, iv: Uint8Array }) {
+    keyInfo = keySet;
     identifier = index;
     url = urlSet;
     referer = refererSet;
@@ -139,6 +169,12 @@ async function begin(fresh: boolean) {
         }
         if (fresh)
             access.truncate(0);
+        if (keyInfo && !decryptor) {
+            const key = await loadKey(keyInfo.uri);
+            if (gen !== generation)
+                throw null;
+            decryptor = new Aes128CbcDecryptor(key, keyInfo.iv);
+        }
 
         // Continue where the file stops (after a pause); a whole segment starts at its beginning
         let init: RequestInit | undefined;
@@ -155,6 +191,12 @@ async function begin(fresh: boolean) {
             access.truncate(0);
             resetProgress(strip);
         }
+        if (range) {
+            // A byte range of a bigger file; a server that ignores Range sends the whole file
+            const length = range.end !== undefined ? range.end - range.start + 1 : Infinity;
+            drop = res.status === 200 ? range.start : 0;
+            left = length - raw;
+        }
 
         stream = res.body?.getReader();
         if (!stream)
@@ -168,17 +210,39 @@ async function begin(fresh: boolean) {
             if (paused || gen !== generation)
                 throw null;
 
-            if (r.value) {
-                raw += r.value.length;
-                feed(r.value);
+            let value = r.value;
+            if (value && drop > 0) {
+                const d = Math.min(drop, value.length);
+                drop -= d;
+                value = value.subarray(d);
+            }
+            let end = r.done;
+            if (value && value.length >= left) {
+                value = value.subarray(0, left);
+                end = true;
+            }
+            if (value && value.length > 0) {
+                raw += value.length;
+                left -= value.length;
+                const plain = decryptor ? decryptor.update(value) : value;
+                if (plain.length > 0)
+                    feed(plain);
                 sendMessage("progress", {
                     segmentDone: raw,
-                    deltaBytes: r.value.length
+                    deltaBytes: value.length
                 });
             }
 
-            if (r.done)
+            if (end) {
+                if (!r.done)
+                    stream.cancel().catch(() => { });
                 break;
+            }
+        }
+        if (decryptor) {
+            const plain = decryptor.final();
+            if (plain.length > 0)
+                feed(plain);
         }
         if (!headDone && headLen > 0) {
             // Shorter than 10 bytes: nothing to decide, keep it as it is
@@ -208,7 +272,7 @@ async function begin(fresh: boolean) {
 
 onmessage = (e) => {
     if (e.data.message == "start") {
-        set(e.data.index, e.data.url, e.data.referer, e.data.range, e.data.dir, e.data.file, !!e.data.strip);
+        set(e.data.index, e.data.url, e.data.referer, e.data.range, e.data.dir, e.data.file, !!e.data.strip, e.data.key);
     }
     else if (e.data.message == "pause") {
         paused = true;
@@ -226,6 +290,7 @@ onmessage = (e) => {
         url = "";
         referer = "";
         range = undefined;
+        keyInfo = undefined;
         paused = false;
         inFlight = false;
         stream?.cancel().catch(() => { });

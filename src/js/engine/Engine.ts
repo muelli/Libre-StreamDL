@@ -108,8 +108,10 @@ export class Engine {
     return d;
   }
 
-  select(id: number, videoTrack: number, audioTrack: number) {
+  select(id: number, videoTrack: number, audioTrack: number, subtitle?: number) {
     const loader = this.item(id).loader;
+    if (subtitle !== undefined && subtitle !== null && !isNaN(Number(subtitle)))
+      loader.subtitleSelected = Math.max(-1, Math.min(Number(subtitle), loader.subtitleTracks.length - 1));
     loader.videoTrackSelected = Math.max(0, Math.min(Number(videoTrack), loader.muxTracks.videoTracks.length - 1));
     loader.audioTrackSelected = Math.max(0, Math.min(Number(audioTrack), loader.muxTracks.audioTracks.length - 1));
     loader.updateSize();
@@ -140,7 +142,7 @@ export class Engine {
       case "stop": this.item(id!).stopDownload(); return;
       case "remove": this.remove(id!); return;
       case "rename": this.item(id!).loader.fileName = cmd.fileName; return;
-      case "select": this.select(id!, cmd.video, cmd.audio); return;
+      case "select": this.select(id!, cmd.video, cmd.audio, cmd.subtitle); return;
       case "dump":
         for (const d of this.Downloadables)
           if (d)

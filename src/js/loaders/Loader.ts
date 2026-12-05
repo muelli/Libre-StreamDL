@@ -21,9 +21,10 @@
 
 import { EventEmitter } from "eventemitter3";
 import WorkerModule from "./SegmentWorker?worker";
-import { Log, LogType, safeFilename } from "../common";
+import { Log, LogType, safeFetch, safeFilename } from "../common";
 import { hooks } from "../engine/hooks";
 import { concatSource, newScratch, removeScratch, scratchDir } from "./Scratch";
+import { mergeWebVtt } from "./webvtt";
 import { ALL_FORMATS, Conversion, Input, Mp4OutputFormat, Output, StreamTarget } from "mediabunny";
 
 export interface Segment {
@@ -43,8 +44,13 @@ export interface Segment {
   /** Seconds (HLS EXTINF, DASH), when the playlist says: the chunked remux groups video and audio segments by time.
    * Only media segments have one (an init segment never does). */
   duration?: number,
-  /** The timeline may restart here (first media segment of a later DASH Period): the remux starts a new piece. */
-  discontinuity?: boolean
+  /** The timeline may restart here (first media segment of a later DASH Period, HLS EXT-X-DISCONTINUITY): the remux
+   * starts a new piece. */
+  discontinuity?: boolean,
+  /** AES-128-CBC encrypted (HLS EXT-X-KEY METHOD=AES-128): key URL and IV; the worker decrypts while writing. */
+  key?: { uri: string, iv: Uint8Array },
+  /** HLS media sequence number (a live playlist is refreshed by it). */
+  seq?: number
 };
 
 export interface Track {
@@ -92,6 +98,12 @@ export class Loader {
   private lastProgressEmit = 0;
   private byId = new Map<number, Segment>();
   workers: { worker: Worker, active: boolean, ack?: () => void }[];
+
+  /** Subtitle renditions (segmented WebVTT), saved next to the video as one .vtt; -1: none chosen. */
+  subtitleTracks: Track[] = [];
+  subtitleSelected = -1;
+  /** Input timestamp (seconds) that became 0 in the output video (subtitle times are shifted by it). */
+  protected videoOrigin = 0;
 
   get videoTrack(): Track { return this.muxTracks.videoTracks[this.videoTrackSelected] }
   get audioTrack(): Track { return this.muxTracks.audioTracks[this.audioTrackSelected] }
@@ -228,9 +240,14 @@ export class Loader {
     const urls: string[] = [];
     for (const t of [...this.muxTracks.videoTracks, ...this.muxTracks.audioTracks])
       for (const seg of t.segments)
+        for (const u of [seg.url, seg.key?.uri])
+          if (u?.startsWith("http"))
+            urls.push(u);
+    for (const t of this.subtitleTracks)
+      for (const seg of t.segments)
         if (seg.url.startsWith("http"))
           urls.push(seg.url);
-    return urls;
+    return [...new Set(urls)];
   }
 
   /** URLs that belong to this item and must not be listed as separate downloads. */
@@ -259,7 +276,8 @@ export class Loader {
         dir: this.scratch,
         file: source.id + ".seg",
         // HLS audio segments carry an ID3 timestamp tag each; the tag is dropped while writing
-        strip: /\.(aac|mp3)(\?|#|$)/i.test(source.url)
+        strip: /\.(aac|mp3)(\?|#|$)/i.test(source.url),
+        key: source.key
       });
       source.alotted = true;
       worker.active = true;
@@ -271,7 +289,7 @@ export class Loader {
 
     // Save the output once every segment of the selected tracks is complete
     const complete = (t: Track) => t.segments.every(s => s.done || s.inline !== undefined);
-    if (!this.saving && !this.finished && complete(this.videoTrack) && complete(this.audioTrack)) {
+    if (!this.saving && !this.finished && !this.isOpen() && complete(this.videoTrack) && complete(this.audioTrack)) {
       this.saving = true;
       this.save().then(async () => {
         this.finished = true;
@@ -286,6 +304,11 @@ export class Loader {
         this.interruptDownload();
       }).finally(() => { this.saving = false; });
     }
+  }
+
+  /** More segments may still come (a live playlist being recorded): not complete yet. */
+  isOpen(): boolean {
+    return false;
   }
 
   pause() {
@@ -529,8 +552,11 @@ export class Loader {
           for (const job of jobs) {
             const t = job.track;
             const first = await job.input.getFirstTimestamp(await tracksOf(job));
-            if (k === 0)
+            if (k === 0) {
               origin[t] = first;
+              if (t === 0)
+                this.videoOrigin = first;
+            }
             else if (brk || first - origin[t] < elapsed[t] - 1)
               origin[t] = first - elapsed[t];
             const conversion = await Conversion.init({
@@ -606,6 +632,8 @@ export class Loader {
     if (audioParts) {
       const videoInput = new Input({ formats: ALL_FORMATS, source: concatSource(videoParts) });
       const audioInput = new Input({ formats: ALL_FORMATS, source: concatSource(audioParts) });
+      const vt = await videoInput.getPrimaryVideoTrack();
+      this.videoOrigin = await videoInput.getFirstTimestamp(vt ? [vt] : undefined);
       const videoConversion = await Conversion.init({
         input: videoInput, output: output, composable: true, audio: { discard: true }
       });
@@ -619,6 +647,7 @@ export class Loader {
       await output.finalize();
     } else {
       const input = new Input({ formats: ALL_FORMATS, source: concatSource(videoParts) });
+      this.videoOrigin = await input.getFirstTimestamp();
       const conversion = await Conversion.init({ input, output });
       Log(LogType.TRACE, "#mux", "single input, discarded: " + JSON.stringify(conversion.discardedTracks.map(t => t.reason)));
       if (!conversion.isValid)
@@ -671,6 +700,29 @@ export class Loader {
       await hooks.host.saveBlob(blobURL, this.fileName);
     } finally {
       URL.revokeObjectURL(blobURL);
+    }
+    await this.saveSubtitles();
+  }
+
+  /**
+   * The chosen subtitle rendition: its WebVTT segments fetched (small text, one after another), merged into one
+   * file with cue times on the video's timeline, saved as <name>.<language>.vtt next to the video.
+   */
+  private async saveSubtitles() {
+    const track = this.subtitleTracks[this.subtitleSelected];
+    if (!track || track.segments.length === 0)
+      return;
+    const texts: string[] = [];
+    for (const s of track.segments)
+      texts.push(await (await safeFetch(s.url, this.referer)).text());
+    const vtt = mergeWebVtt(texts, this.remux ? this.videoOrigin : 0);
+    const tag = safeFilename(track.name.replace(/\s+/g, "_")).replace(/\.+$/, "") || "sub";
+    const name = this.fileName.replace(/\.[^.\/]*$/, "") + "." + tag + ".vtt";
+    const url = URL.createObjectURL(new Blob([vtt], { type: "text/vtt" }));
+    try {
+      await hooks.host.saveBlob(url, name);
+    } finally {
+      URL.revokeObjectURL(url);
     }
   }
 
@@ -771,5 +823,8 @@ export class Loader {
   }
   getAudioStreamNames() {
     return this.muxTracks.audioTracks.map(s => s.name);
+  }
+  getSubtitleNames() {
+    return this.subtitleTracks.map(s => s.name);
   }
 }

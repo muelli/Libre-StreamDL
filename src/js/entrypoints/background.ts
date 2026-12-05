@@ -243,7 +243,7 @@ export default defineBackground(() => {
         case "rename":
           cmd = { op: "rename", id, fileName: signal.data.fileName }; break;
         case "qualitySelect":
-          cmd = { op: "select", id, video: signal.data.videoTrack, audio: signal.data.audioTrack }; break;
+          cmd = { op: "select", id, video: signal.data.videoTrack, audio: signal.data.audioTrack, subtitle: signal.data.subtitle }; break;
         case "sendLogs":
           Promise.all([engineCall({ op: "logs", n: 5000 }).catch(() => []), Promise.resolve(Logs)])
             .then(([e, sw]) => port?.postMessage({ type: "logs", data: [...sw, ...e].sort() }));
@@ -333,7 +333,8 @@ export default defineBackground(() => {
     stop: (id: number) => engineCall({ op: "stop", id }),
     remove: (id: number) => engineCall({ op: "remove", id }),
     rename: (id: number, fileName: string) => engineCall({ op: "rename", id, fileName }),
-    select: (id: number, video: number, audio: number) => engineCall({ op: "select", id, video, audio }),
+    /** `subtitle`: index into qualities.subtitles, -1 for none, omitted to keep the current choice. */
+    select: (id: number, video: number, audio: number, subtitle?: number) => engineCall({ op: "select", id, video, audio, subtitle }),
     /** Resolve once item `id` reaches the named state (e.g. "IDLE", "COMPLETED", "FAILED"), or reject on timeout. */
     waitFor: (id: number, state: string, timeoutMs = 30000) => engineCall({ op: "waitFor", id, state, timeoutMs }),
     /** Files the browser downloaded (chrome.downloads), for tests. */

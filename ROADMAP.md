@@ -17,10 +17,14 @@ that passes unattended; a step is not done before that.
 - [ ] DASH subtitles (text AdaptationSets are skipped), live (`type="dynamic"`, refused).
 
 ## 3. HLS completeness
-- Live and event playlists (poll until ENDLIST or stop), `EXT-X-DISCONTINUITY`.
-- `EXT-X-MEDIA` subtitle renditions offered as `.vtt`, optional embedding into the MP4.
-- AES-128 with `EXT-X-KEY` only where the key is an ordinary URL in the playlist; nothing DRM-related.
-- Progress in bytes/time, not only segment counts.
+- [x] Live and event playlists (poll until ENDLIST or stop, 4 h cap), `EXT-X-DISCONTINUITY`. (2026-12-04)
+- [x] `EXT-X-MEDIA` subtitle renditions offered as `.vtt` (segmented WebVTT merged, X-TIMESTAMP-MAP applied). (2026-12-04)
+- [ ] Optional embedding of subtitles into the MP4.
+- [x] AES-128 with `EXT-X-KEY` only where the key is an ordinary URL in the playlist; SAMPLE-AES/DRM key formats marked and
+  refused, nothing DRM-related. `EXT-X-BYTERANGE`/`EXT-X-MAP` byte ranges, audio-group naming/defaults, quality names.
+  Fixtures in `../test_streamdl.py` (aes, aesiv, sampleaes, brts, brfmp4, disc, hlssubs, live), `../test_firefox.py --fmt aes`. (2026-12-04)
+- [ ] Progress in bytes/time, not only segment counts.
+- [ ] Live A+V alignment by `EXT-X-PROGRAM-DATE-TIME`; LL-HLS.
 
 ## 4. Detection beyond network requests
 - Blob/MSE sources and inline manifests; make the `content-m3u8` content script robust.

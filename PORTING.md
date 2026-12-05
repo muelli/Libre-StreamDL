@@ -73,8 +73,7 @@ Code from the former free (CC0) Video DownloadHelper repository may be reused wi
 ## Still missing compared to a full VDH replacement
 
 - Vimeo JSON-DASH (loader exists, untested here); DASH subtitles and live DASH (see below).
-- HLS: encryption (AES-128 `EXT-X-KEY` is not decrypted), live playlists (downloads what is listed), `EXT-X-MEDIA` subtitle renditions,
-  discontinuities, a real progress/bytes estimate (progress is by segment count).
+- HLS: a real progress/bytes estimate (progress is by segment count); subtitles are a separate .vtt, not embedded (see "HLS completeness").
 - Subtitle handling beyond saving the file as is (no conversion, no embedding, no pairing with a video).
 - Per-site rules, page-embedded stream sniffing beyond the `content-m3u8` inline playlist, blob/MSE sources.
 - Whole file is assembled in memory (a long video means a big Blob); no streaming to disk.
@@ -217,3 +216,27 @@ Fixture notes: ffmpeg 8 `-f dash` with `$Time$` names the first audio segment by
 writes a single-file `-global_sidx 1` output and rewrites its SegmentList into `SegmentBase indexRange`. ffmpeg's
 SegmentList/SegmentTemplate `@duration` is nominal (audio has one more, short segment than the MPD implies); the loader
 follows the MPD, so up to one audio frame block at the end may be missing for such MPDs (within the test tolerance).
+
+## HLS completeness (ROADMAP step 3, 2026-12-04)
+
+| Feature | State |
+|---|---|
+| AES-128 (`EXT-X-KEY METHOD=AES-128`, key URL): IV explicit or from the media sequence number, key rotation (key per segment), encrypted `EXT-X-MAP` | works (tested: IV from sequence starting at 5, explicit IV, key in another directory behind the Referer check; Firefox `--fmt aes`); rotation and encrypted MAP implemented, not tested |
+| SAMPLE-AES, SAMPLE-AES-CTR, FairPlay/Widevine/PlayReady key formats | tracks marked " [DRM]", start refused (WARN, FAILED); nothing circumvented (tested: SAMPLE-AES) |
+| `EXT-X-BYTERANGE`, `EXT-X-MAP` with `BYTERANGE` | works (tested: `-hls_flags single_file` .ts and fMP4); a server that ignores Range is handled (whole response cut to the range), not tested |
+| `EXT-X-DISCONTINUITY` | `Segment.discontinuity` as for DASH Periods: new remux piece, each track's timeline continues (tested: two encodes, timestamps restart, continuous output, 200 frames) |
+| Subtitle renditions (`EXT-X-MEDIA TYPE=SUBTITLES`, segmented WebVTT) | offered as a third list in the popup ("No subtitles" default) and as `qualities.subtitles` / `select(id, v, a, subtitle)` in the API; the chosen one is fetched after the video, merged into one `<video name>.<rendition>.vtt` (X-TIMESTAMP-MAP applied relative to the output video's first timestamp, cues repeated across segments kept once). Tested (cue times within 0.1 s). Not embedded into the MP4 |
+| Audio groups (`EXT-X-MEDIA TYPE=AUDIO`) | renditions de-duplicated by URI; same NAME in several groups gets ` [group]`; language appended when the name does not contain it; default audio = DEFAULT=YES of the chosen quality's group, else the group's first |
+| Live/event playlists (no `EXT-X-ENDLIST`) | listed with " [LIVE]"; a download records: the chosen playlists are read again every target duration (1-10 s), new segments appended by media sequence number, until `EXT-X-ENDLIST`, Stop (saves what is complete), or 4 h of media. Segments that left the window before a refresh are logged (WARN) and the gap is treated as a discontinuity. Tested: sliding window of 3, 6 x 1 s, all 6 recorded, continuous |
+| Quality names | `<height>p[fps if > 30] <bandwidth k/M> [codec family if mixed] [HDR range]`, best first (height, then bandwidth); best unprotected preselected |
+| Progress in bytes/time | not done (still segment counts) |
+
+AES-128 is decrypted in the segment worker as the bytes arrive (`loaders/aes.ts`, table-driven AES, one reused output buffer,
+last block held back for the PKCS#7 padding); nothing beyond the chunk in flight is buffered and a pause/resume continues the
+CBC chain. A first version used WebCrypto (one-shot `decrypt` per chunk with an appended padding block): correct, but in Firefox
+the per-chunk buffers were collected late and memory grew with the download (40 x 10 s 720p: tab +948 MB vs +670 MB for the same
+stream unencrypted). With `aes.ts`: +635 MB (same as unencrypted, i.e. bounded as before). JS AES runs at ~60 MB/s per worker (node).
+
+Live limits: separate video and audio playlists are refreshed independently from where each stood when the download started;
+no alignment by `EXT-X-PROGRAM-DATE-TIME`, so a live A+V pair can start out of sync by up to a segment. Pause keeps refreshing
+(segments are listed, fetched after resume). LL-HLS parts, `EXT-X-SKIP` delta updates and blocking reloads are not used.

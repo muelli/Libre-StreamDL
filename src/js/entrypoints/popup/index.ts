@@ -174,6 +174,7 @@ function addEntry(entryVars: any) {
   // Tracks
   updateVideoTracks(entryVars.id, entryVars.qualities.video, entryVars.selected.video);
   updateAudioTracks(entryVars.id, entryVars.qualities.audio, entryVars.selected.audio);
+  updateSubtitleTracks(entryVars.id, entryVars.qualities.subtitles, entryVars.selected.subtitle);
 
   // Datasets
   entry.dataset.id = entryVars.id;
@@ -201,6 +202,7 @@ function addEntry(entryVars: any) {
   entry.querySelector("#saveEdit")?.addEventListener("click", saveEditAction);
   entry.querySelector("#tracksVideo")?.addEventListener("change", trackSelect);
   entry.querySelector("#tracksAudio")?.addEventListener("change", trackSelect);
+  entry.querySelector("#tracksSubs")?.addEventListener("change", trackSelect);
 
   updateState(entryVars.id, entryVars.state);
   updateSize(entryVars.id, totalSegmentsOrBytes, entryVars.progressMode);
@@ -307,7 +309,8 @@ function trackSelect(this: HTMLElement, event: Event) {
     data: {
       downloadId: id,
       videoTrack: (entry.querySelector("#tracksVideo") as HTMLSelectElement).value,
-      audioTrack: (entry.querySelector("#tracksAudio") as HTMLSelectElement).value
+      audioTrack: (entry.querySelector("#tracksAudio") as HTMLSelectElement).value,
+      subtitle: (entry.querySelector("#tracksSubs") as HTMLSelectElement | null)?.value
     }
   });
 }
@@ -434,6 +437,24 @@ function updateAudioTracks(id: string, tracks: string[], selected: number) {
   tracks?.forEach((quality: string, index: number) => entry!.querySelector("#tracksAudio")!.innerHTML += `<option value="${index}" ${index == selected ? "selected" : ""}>${quality}</option>`)
 }
 
+function updateSubtitleTracks(id: string, tracks: string[] | undefined, selected: number | undefined) {
+  const select = findContainer(id)?.querySelector<HTMLSelectElement>("#tracksSubs");
+  if (!select)
+    return;
+  select.innerHTML = "";
+  // only items with subtitle renditions show the list
+  select.style.display = tracks && tracks.length > 0 ? "" : "none";
+  if (!tracks || tracks.length === 0)
+    return;
+  for (const [index, name] of [[-1, "No subtitles"] as const, ...tracks.map((t, i) => [i, "Subtitles: " + t] as const)]) {
+    const option = document.createElement("option");
+    option.value = String(index);
+    option.textContent = name;
+    option.selected = index === (selected ?? -1);
+    select.appendChild(option);
+  }
+}
+
 function onDownloadComplete(id: string, filename: string) { }
 
 function onDownloadFail(id: string) {
@@ -554,6 +575,7 @@ let signalListener = (signal: any) => {
       updateSize(signal.data.downloadId, signal.data.size, signal.data.progressMode);
       updateVideoTracks(signal.data.downloadId, signal.data.qualities, signal.data.selected?.video ?? 0);
       updateAudioTracks(signal.data.downloadId, signal.data.audioQualities, signal.data.selected?.audio ?? 0);
+      updateSubtitleTracks(signal.data.downloadId, signal.data.subtitles, signal.data.selected?.subtitle);
       break;
     case "stateChanged":
       updateState(signal.data.downloadId, signal.data.state);
