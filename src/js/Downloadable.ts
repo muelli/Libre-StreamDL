@@ -29,12 +29,25 @@ import { JSONDASH } from "./loaders/jsondash";
 import { MPDLoader } from "./loaders/mpd";
 import { Log, LogType } from "./common";
 
+function extOf(url: string, known: string[]): string | undefined {
+  try {
+    const e = new URL(url).pathname.match(/\.([A-Za-z0-9]{2,4})$/)?.[1]?.toLowerCase();
+    return e && known.includes(e) ? e : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export class Downloadable {
   id: number;
   source: string;
   tabId: number;
   type: FileTypes;
   loader: Loader;
+  /** How it was detected (see DetectedReq.via). */
+  via = "";
+  /** The page uses EME: this stream is probably DRM-protected (marked only). */
+  drmPage = false;
 
   private _state: any;
   private _signalSender: (signalType: string, signalData: any) => void;
@@ -56,11 +69,11 @@ export class Downloadable {
         this.loader = new M3U8ELoader(this.source, referer);
         break;
       case FileTypes.VIDEO_FILE:
-        ext = "mp4";
+        ext = extOf(source, ["mp4", "webm", "mkv", "mov", "m4v", "ogv"]) ?? "mp4";
         this.loader = new FileLoader(this.source, referer, ext);
         break;
       case FileTypes.AUDIO_FILE:
-        ext = "mp3";
+        ext = extOf(source, ["mp3", "m4a", "aac", "ogg", "oga", "opus", "flac", "wav", "weba"]) ?? "mp3";
         this.loader = new FileLoader(this.source, referer, ext);
         break;
       case FileTypes.SUB_VTT:
@@ -209,6 +222,8 @@ export class Downloadable {
       progressMode: this.loader.progressMode,
       state: this.state,
       tabId: this.tabId,
+      via: this.via,
+      drm: this.drmPage || this.loader.getVideoStreamNames().some((n: string) => n.includes("[DRM]")),
       fetched: this.loader.fetched,
       qualities: { video: this.loader.getVideoStreamNames(), audio: this.loader.getAudioStreamNames(), subtitles: this.loader.getSubtitleNames() },
       selected: { video: this.loader.videoTrackSelected, audio: this.loader.audioTrackSelected, subtitle: this.loader.subtitleSelected }

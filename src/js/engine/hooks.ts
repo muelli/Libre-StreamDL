@@ -33,7 +33,7 @@ export interface EngineHost {
   saveBlob(url: string, filename: string): Promise<void>;
   /** Make requests the extension itself sends to these URLs carry this Referer/Origin. */
   setReferer(urls: string[], referer: string | undefined): Promise<void>;
-  getSettings(): Promise<{ threads: number }>;
+  getSettings(): Promise<{ threads: number, minFileSize?: number }>;
 }
 
 export const hooks: { host: EngineHost } = {

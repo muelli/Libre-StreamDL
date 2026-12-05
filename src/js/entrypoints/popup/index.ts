@@ -204,6 +204,8 @@ function addEntry(entryVars: any) {
   entry.querySelector("#tracksAudio")?.addEventListener("change", trackSelect);
   entry.querySelector("#tracksSubs")?.addEventListener("change", trackSelect);
 
+  if (entryVars.drm)
+    markDrm(entryVars.id);
   updateState(entryVars.id, entryVars.state);
   updateSize(entryVars.id, totalSegmentsOrBytes, entryVars.progressMode);
   updateProgress(entryVars.id, entryVars.progress);
@@ -428,11 +430,15 @@ function updateSize(id: string, size: number, progressMode: number) {
 
 function updateVideoTracks(id: string, tracks: string[], selected: number) {
   let entry = findContainer(id);
+  if (!entry)
+    return;   // signals of items not (yet) listed, e.g. a file whose size is being checked
   entry!.querySelector("#tracksVideo")!.innerHTML = "";
   tracks?.forEach((quality: string, index: number) => entry!.querySelector("#tracksVideo")!.innerHTML += `<option value="${index}" ${index == selected ? "selected" : ""}>${quality}</option>`)
 }
 function updateAudioTracks(id: string, tracks: string[], selected: number) {
   let entry = findContainer(id);
+  if (!entry)
+    return;
   entry!.querySelector("#tracksAudio")!.innerHTML = "";
   tracks?.forEach((quality: string, index: number) => entry!.querySelector("#tracksAudio")!.innerHTML += `<option value="${index}" ${index == selected ? "selected" : ""}>${quality}</option>`)
 }
@@ -453,6 +459,18 @@ function updateSubtitleTracks(id: string, tracks: string[] | undefined, selected
     option.selected = index === (selected ?? -1);
     select.appendChild(option);
   }
+}
+
+/** The page uses EME (or the manifest declares protection): show it; the stream is probably not downloadable. */
+function markDrm(id: string) {
+  const name = findContainer(id)?.querySelector("#name");
+  if (!name || name.parentElement?.querySelector(".drm-mark"))
+    return;
+  const mark = document.createElement("span");
+  mark.className = "drm-mark tag is-warning is-light ml-1";
+  mark.textContent = "DRM";
+  mark.title = "The page uses DRM (EME); this stream is probably protected and cannot be downloaded.";
+  name.after(mark);
 }
 
 function onDownloadComplete(id: string, filename: string) { }
@@ -550,11 +568,34 @@ function fill() {
     });
   })
 
+  // Show the current tab's items when it has any (as long as the user did not pick a category)
+  defaultToActiveTab();
+
   // Start receiving signals on load
   port = browser.runtime.connect({ name: "popup" });
 
   // Attach signal handlers
   port.onMessage.addListener(signalListener);
+}
+
+let categoryPicked = false;
+document.addEventListener("click", e => { if ((e.target as HTMLElement)?.closest?.(".category")) categoryPicked = true; }, true);
+let activeTabId: number | undefined;
+browser.tabs.query({ currentWindow: true, active: true }).then(t => { activeTabId = t[0]?.id; });
+
+function defaultToActiveTab() {
+  const pick = () => {
+    if (categoryPicked || activeTabId === undefined || !document.querySelector(`.entry[data-tab="${activeTabId}"]`))
+      return;
+    if (document.querySelector("#category-activeTab")?.classList.contains("is-active"))
+      return;
+    document.querySelector(".tabs li.is-active")?.classList.remove("is-active");
+    document.querySelector("#category-activeTab")?.classList.add("is-active");
+    refreshUI();
+  };
+  // entries arrive over the port shortly after opening
+  for (const ms of [50, 300, 1000])
+    setTimeout(pick, ms);
 }
 
 function showLogs(logs: string[]) {
@@ -576,6 +617,12 @@ let signalListener = (signal: any) => {
       updateVideoTracks(signal.data.downloadId, signal.data.qualities, signal.data.selected?.video ?? 0);
       updateAudioTracks(signal.data.downloadId, signal.data.audioQualities, signal.data.selected?.audio ?? 0);
       updateSubtitleTracks(signal.data.downloadId, signal.data.subtitles, signal.data.selected?.subtitle);
+      break;
+    case "entryRemoved":
+      findContainer(signal.data.downloadId)?.remove();
+      break;
+    case "drmChanged":
+      markDrm(signal.data.downloadId);
       break;
     case "stateChanged":
       updateState(signal.data.downloadId, signal.data.state);

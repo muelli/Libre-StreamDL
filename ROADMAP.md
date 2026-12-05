@@ -27,8 +27,15 @@ that passes unattended; a step is not done before that.
 - [ ] Live A+V alignment by `EXT-X-PROGRAM-DATE-TIME`; LL-HLS.
 
 ## 4. Detection beyond network requests
-- Blob/MSE sources and inline manifests; make the `content-m3u8` content script robust.
-- Per-site rules (`src/siterules.ts`): headers, URL patterns, title extraction. Keep rules declarative.
+- [x] Content script in all frames: `<video>`/`<audio>` src/currentSrc and `<source>` (also preload="none", inserted
+  later, in iframes), reported with the frame as Referer. Blob/MSE players: the blob is never listed, script-fetched
+  files of such a page are treated as segments and hidden. Direct media files also by extension (octet-stream), size from
+  Content-Length/Content-Range, files under 64 KiB dropped (`minFileSize`), one item per resource and tab. List per tab:
+  badge count, cleared on navigation (items not downloaded), popup opens on the current tab's items. File names from
+  og:title, else the tab title. EME (MediaKeys attached) marks the page's streams "DRM" (marked only).
+  `content-m3u8` uses the sending tab (was: the active tab). Tests: `../test_streamdl.py` (det_*), `../test_firefox.py --fmt detect`. (2026-12-04)
+- [ ] Inline manifests beyond a VOD `#EXTM3U` in the page source (JSON player configs, data: URLs), SPA navigations (pushState).
+- [ ] Per-site rules (`src/siterules.ts`): headers, URL patterns, title extraction. Keep rules declarative.
 
 ## 5. Usability
 - Parallel downloads (queue with a limit), history that survives restarts, file-name templates, choose folder.

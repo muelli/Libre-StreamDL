@@ -240,3 +240,35 @@ stream unencrypted). With `aes.ts`: +635 MB (same as unencrypted, i.e. bounded a
 Live limits: separate video and audio playlists are refreshed independently from where each stood when the download started;
 no alignment by `EXT-X-PROGRAM-DATE-TIME`, so a live A+V pair can start out of sync by up to a segment. Pause keeps refreshing
 (segments are listed, fetched after resume). LL-HLS parts, `EXT-X-SKIP` delta updates and blocking reloads are not used.
+
+## Detection beyond network requests (ROADMAP step 4, 2026-12-04)
+
+No new permission. The content script needs the existing `<all_urls>` host permission only (`all_frames`, `document_idle`,
+read-only: it injects no page script and changes nothing in the page); the badge uses `browser_action`/`action`, which
+needs no permission; navigation is seen through the `main_frame` requests `webRequest` already observes (no `webNavigation`).
+
+| Feature | State |
+|---|---|
+| `<video>`/`<audio>` with http(s) `src`/`currentSrc`, `<source>` children, preload="none" (never requested) | works (tested Chromium + Firefox: plain, `<source>`) |
+| Elements inserted/changed later (MutationObserver on `src` and added media nodes, capture-phase `loadstart`/`loadedmetadata`/`play`) | works (tested: inserted after 0.8 s) |
+| Iframes (`all_frames`; items belong to the top tab, Referer = the frame's URL) | works (tested, and downloaded) |
+| DOM and network report the same file: listed once (one item per resource and tab) | works (tested: `<source>` with preload) |
+| Audio files (`audio/*`, or `.mp3/.m4a/.ogg/.opus/.flac/...` with a generic content type); fallback extension from the URL | works (tested: mp3 played by a detached `<audio>`) |
+| Blob/MediaSource players: blob never listed; the tab is marked MSE and files fetched by script (`xmlhttprequest`) there are segments: hidden, also if they were listed before the MSE report | works (tested: master m3u8 + `.mp4` fragment, only the master listed) |
+| Small files: under 64 KiB (storage key `minFileSize`) dropped; size from Content-Range total or Content-Length; DOM finds without a known size are HEAD-checked before they are shown | works (tested: autoplayed and fetched 1-frame mp4s, nothing listed) |
+| Per-tab list: badge count per tab; a new `main_frame` request clears the tab's items that are not downloading/downloaded and its MSE/EME state; popup selects "Active tab" when the current tab has items | works (tested: badge per page, navigation in one tab drops the previous page's item; Firefox runs all pages in one tab) |
+| File name from `og:title` (or `twitter:title`), else the tab title | works (tested) |
+| EME: MediaKeys attached to a media element (polled 60 s) or an `encrypted` event marks the page's streams `drm` (popup tag "DRM"); nothing refused or circumvented by this (manifest-declared protection still refuses as before) | works (tested with ClearKey `setMediaKeys`) |
+| Inline VOD playlist (`content-m3u8`) | now tagged with the sending tab and frame URL (was the active tab); not tested |
+| Tab closed | items stay listed (downloads may run on); only the tab's page state is dropped |
+| SPA navigations (`history.pushState`), `<a href=*.mp4>` links, JSON player configs | not detected |
+
+Engine: `claimed` is now url -> item id and is released when the item is removed (it used to keep blocking a removed master's
+variants). Remove emits `entryRemoved`; `drmChanged` marks an item. Firefox: the extension's own requests are recognised by
+`originUrl` (Chromium: `initiator`); before, in Firefox they reached the detector.
+
+Network detection fixes found on the way (Firefox): a playlist the page fetched a second time came from the HTTP cache /
+a 304 revalidation and was never detected: `onBeforeSendHeaders` does not fire for cache hits, and a 304 carries no
+Content-Type, which made `detectFiletype` give up before the URL rules. Requests are now tracked from `onBeforeRequest`
+(Referer filled in by `onBeforeSendHeaders` when it fires, else the tab URL), responses handled by whichever of
+`onHeadersReceived`/`onResponseStarted` comes first, and URL rules apply without a Content-Type.

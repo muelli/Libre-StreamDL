@@ -40,8 +40,15 @@ interface iReq {
   source: string,
   referer: string | undefined,
   tabId: number,
-  fileType: FileTypes | null
+  fileType: FileTypes | null,
+  /** network request type ("media", "xhr", "main_frame", ...), "dom" (content script), "inline", "api" */
+  via?: string,
+  size?: number
 }
+
+/** What the top frame of a tab told us about its page (content script). Cleared when the tab navigates. */
+interface TabInfo { title?: string, ogTitle?: string }
+const Tabs = new Map<number, TabInfo>();
 const Requests = new Map<string, iReq>();
 const Logs: string[] = ((globalThis as any).__streamdlLogs ??= []);   // shared with Log() in common.ts
 
@@ -52,8 +59,8 @@ function errStr(e: unknown): string {
 var port: Browser.runtime.Port | null;
 
 function detectFiletype(contentType: string | undefined, req: iReq) {
-  if (!contentType)
-    return null;
+  // no Content-Type (e.g. a 304 revalidation of a cached playlist): only URL rules can match
+  contentType ??= "";
 
   for (const rule of rules) {
     const matchContentType: boolean = rule.match.content_type != undefined;
@@ -61,7 +68,7 @@ function detectFiletype(contentType: string | undefined, req: iReq) {
     const matchReferers: boolean = rule.match.referers != undefined && rule.match.referers.length > 0;
 
     // Match content type
-    if (!matchContentType || new RegExp(rule.match.content_type!.source, "i").test(contentType))
+    if (!matchContentType || (contentType && new RegExp(rule.match.content_type!.source, "i").test(contentType)))
       // Match sources
       if (!matchSources || rule.match.sources?.some(s => new RegExp(s.source, "i").test(req.source)))
         // Match referers
@@ -154,14 +161,94 @@ async function saveBlob(url: string, filename: string) {
 
 async function getSettings() {
   const value = await browser.storage.local.get();
-  return { threads: Number(value.threads) || 4 };
+  return { threads: Number(value.threads) || 4, ...(value.minFileSize !== undefined && { minFileSize: Number(value.minFileSize) }) };
+}
+
+// ---- badge: number of items of a tab ----------------------------------------------------------------------------
+
+const badgeTimers = new Map<number, ReturnType<typeof setTimeout>>();
+function refreshBadge(tabId: number) {
+  if (!(tabId >= 0) || badgeTimers.has(tabId))
+    return;
+  badgeTimers.set(tabId, setTimeout(async () => {
+    badgeTimers.delete(tabId);
+    try {
+      const n = ((await engineCall({ op: "list" })) as any[]).filter(i => i.tabId === tabId).length;
+      const action = (browser as any).action ?? (browser as any).browserAction;
+      await action.setBadgeText({ tabId, text: n > 0 ? String(n) : "" });
+      await action.setBadgeBackgroundColor?.({ tabId, color: "#3273dc" });
+    } catch { /* tab gone */ }
+  }, 100));
+}
+
+/** Engine signals: to the popup, and badge updates. */
+function onEngineSignal(signal: any) {
+  port?.postMessage(signal);
+  if (signal?.type === "entryAdded")
+    refreshBadge(signal.data?.entry?.tabId);
+  else if (signal?.type === "entryRemoved")
+    refreshBadge(signal.data?.tabId);
 }
 
 /** Same-context host for Firefox, where the engine lives in this page. */
 const localHost: EngineHost = {
-  emit: (signal) => port?.postMessage(signal),
+  emit: onEngineSignal,
   saveBlob, setReferer, getSettings
 };
+
+// ---- page-side detection (content script) -------------------------------------------------------------------------
+
+const AUDIO_EXT = /\.(mp3|m4a|aac|oga|ogg|opus|flac|wav|weba)$/i;
+const VIDEO_EXT = /\.(mp4|m4v|webm|mkv|mov|ogv)$/i;
+const SEGMENT_EXT = /\.(ts|m4s|cmf[va]|m4f)$/i;
+
+/** Type of a media element URL the page showed us. */
+function typeOfElementUrl(url: string, tag: string): FileTypes | null {
+  let path: string;
+  try { path = new URL(url).pathname; } catch { return null; }
+  if (/\.m3u8$/i.test(path)) return FileTypes.VIDEO_M3U8_REMOTE;
+  if (/\.mpd$/i.test(path)) return FileTypes.VIDEO_DASH_XML;
+  if (SEGMENT_EXT.test(path)) return null;
+  if (AUDIO_EXT.test(path)) return FileTypes.AUDIO_FILE;
+  if (VIDEO_EXT.test(path)) return FileTypes.VIDEO_FILE;
+  return tag === "audio" ? FileTypes.AUDIO_FILE : FileTypes.VIDEO_FILE;   // no telling extension: what the element plays
+}
+
+let domSeq = 0;
+function onContent(m: any, sender: any) {
+  const tabId: number = sender?.tab?.id ?? -1;
+  if (tabId < 0)
+    return;
+  const top = sender.frameId === 0;
+  if (top && (m.title !== undefined || m.ogTitle !== undefined))
+    Tabs.set(tabId, { title: m.title || undefined, ogTitle: m.ogTitle || undefined });
+  if (m.mse)
+    engineCall({ op: "mse", tabId }).catch(e => Log(LogType.ERROR, "#SW", "mse failed: " + errStr(e)));
+  if (m.drm)
+    engineCall({ op: "drm", tabId }).catch(e => Log(LogType.ERROR, "#SW", "drm failed: " + errStr(e)));
+  for (const it of (m.media ?? []) as { url: string, tag: string }[]) {
+    if (!/^https?:/i.test(it.url))
+      continue;
+    const fileType = typeOfElementUrl(it.url, it.tag);
+    if (fileType === null)
+      continue;
+    const req: iReq = { id: "#DOM" + (++domSeq), source: it.url, referer: sender.url, tabId, fileType, via: "dom" };
+    Log(LogType.TRACE, req.id, "DOM(" + it.tag + (top ? "" : ", frame " + sender.frameId) + "): " + it.url);
+    enqueue(req);
+  }
+}
+
+/** Total size of a response: Content-Range's total for partial responses, else Content-Length. */
+function responseSize(details: any): number | undefined {
+  const h = (n: string) => details.responseHeaders?.find((x: any) => x.name.toLowerCase() === n)?.value;
+  const range = h("content-range")?.match(/\/(\d+)\s*$/);
+  if (range)
+    return Number(range[1]);
+  const len = h("content-length");
+  if (details.statusCode === 200 && len !== undefined && /^\d+$/.test(len.trim()))
+    return Number(len);
+  return undefined;
+}
 
 // ---- detection ------------------------------------------------------------------------------------------------
 
@@ -176,11 +263,12 @@ function enqueue(req: iReq) {
     if (req.tabId >= 0) {
       try {
         const tab = await browser.tabs.get(req.tabId);
-        tabTitle = tab.title;
+        // og:title is usually the video's own name; the tab title often carries the site name too
+        tabTitle = Tabs.get(req.tabId)?.ogTitle || tab.title;
         referer ||= tab.url;   // no Referer on the request: the page it came from
       } catch { }
     }
-    await forward({ id: req.id, source: req.source, referer, tabId: req.tabId, tabTitle, fileType: req.fileType! });
+    await forward({ id: req.id, source: req.source, referer, tabId: req.tabId, tabTitle, fileType: req.fileType!, via: req.via, size: req.size });
   }).catch(e => Log(LogType.ERROR, req.id, "forwarding to the engine failed: " + errStr(e)));
   return forwardChain;
 }
@@ -207,18 +295,21 @@ export default defineBackground(() => {
   browser.runtime.onMessage.addListener((signal: any, _sender: any, sendResponse: (r?: any) => void) => {
     // Content script: an inline playlist in the page
     if (signal.type == "content-m3u8") {
-      browser.tabs.query({ active: true, currentWindow: true }).then(tabs => {
-        const req: iReq = { id: "#M3U8" + Date.now(), fileType: FileTypes.VIDEO_M3U8_INLINE, referer: "", tabId: tabs[0]?.id ?? -1, source: signal.data };
-        Log(LogType.SUCCESS, req.id, "LISTING (inline)");
-        enqueue(req);
-      });
+      const req: iReq = { id: "#M3U8" + Date.now(), fileType: FileTypes.VIDEO_M3U8_INLINE, referer: _sender?.url ?? "", tabId: _sender?.tab?.id ?? -1, source: signal.data, via: "inline" };
+      Log(LogType.SUCCESS, req.id, "LISTING (inline)");
+      enqueue(req);
+      return;
+    }
+    // Content script: media elements, MediaSource/EME use, page title
+    if (signal.type == "content-media") {
+      onContent(signal, _sender);
       return;
     }
     // From the offscreen engine
     if (signal.target !== "sw")
       return;
     if (signal.signal) {
-      port?.postMessage(signal.signal);
+      onEngineSignal(signal.signal);
       return;
     }
     const run = signal.host === "saveBlob" ? saveBlob(signal.url, signal.filename)
@@ -259,40 +350,54 @@ export default defineBackground(() => {
   // Start listening for new streams
   const filters: Browser.webRequest.RequestFilter = { urls: ["<all_urls>"], types: ["xmlhttprequest", "media", "main_frame"] };
 
-  browser.webRequest.onBeforeSendHeaders.addListener((details) => {
-    // Our own requests (playlists, segments) are not downloads
-    if (details.tabId < 0 && details.initiator === location.origin)
-      return { requestHeaders: details.requestHeaders };
-    let referer = details.requestHeaders?.find(r => r.name.toLowerCase() === "referer")?.value;
+  // Tracked from onBeforeRequest: responses from the HTTP cache skip onBeforeSendHeaders (Firefox), and would be missed.
+  browser.webRequest.onBeforeRequest.addListener((details): undefined => {
+    // Our own requests (playlists, segments) are not downloads (Chromium: initiator; Firefox: originUrl)
+    const origin = (details as any).initiator ?? (details as any).originUrl ?? "";
+    if (details.tabId < 0 && origin.startsWith(location.origin))
+      return;
+    // A new page in the tab: its list starts empty
+    if (details.type === "main_frame" && details.tabId >= 0 && !Requests.has(details.requestId)) {
+      Tabs.delete(details.tabId);
+      const tabId = details.tabId;
+      forwardChain = forwardChain.then(() => engineCall({ op: "clearTab", tabId })).catch(e => Log(LogType.ERROR, "#SW", "clearTab failed: " + errStr(e)));
+    }
     Requests.set(details.requestId, {
       id: details.requestId,
       source: details.url,
-      referer: referer,
+      referer: undefined,
       tabId: details.tabId,
-      fileType: null
+      fileType: null,
+      via: details.type === "xmlhttprequest" ? "xhr" : details.type
     });
+  }, filters);
 
-    Log(LogType.TRACE, details.requestId, "TRACK(" + referer + "): " + details.url);
-
-    return {
-      requestHeaders: details.requestHeaders
+  browser.webRequest.onBeforeSendHeaders.addListener((details) => {
+    const req = Requests.get(details.requestId);
+    if (req) {
+      req.referer = details.requestHeaders?.find(r => r.name.toLowerCase() === "referer")?.value;
+      req.source = details.url;   // after a redirect
+      Log(LogType.TRACE, details.requestId, "TRACK(" + req.referer + "): " + details.url);
     }
+    return { requestHeaders: details.requestHeaders };
   }, filters, import.meta.env.CHROME ? ['requestHeaders', 'extraHeaders'] : ['requestHeaders'])   // Chromium hides Referer without extraHeaders
 
-  browser.webRequest.onHeadersReceived.addListener((details) => {
+  const onResponse = (details: any) => {
     try {
       const req = Requests.get(details.requestId);
       if (!req)
-        return details;
+        return;
       Requests.delete(details.requestId);
+      req.source = details.url;
 
-      const contentType = details.responseHeaders?.find(h => h.name.toLowerCase() === "content-type")?.value;
+      const contentType = details.responseHeaders?.find((h: any) => h.name.toLowerCase() === "content-type")?.value;
       const fileType = detectFiletype(contentType?.toLowerCase(), req);
-      const len = details.responseHeaders?.find(h => h.name.toLowerCase() === "content-length");
+      const len = details.responseHeaders?.find((h: any) => h.name.toLowerCase() === "content-length");
 
       if (fileType !== null) {
-        Log(LogType.TRACE, details.requestId, "SET(" + contentType + "|" + len?.value + "): " + FileTypes[fileType]);
+        Log(LogType.TRACE, details.requestId, "SET(" + contentType + "|" + len?.value + (details.fromCache ? "|cache" : "") + "): " + FileTypes[fileType]);
         req.fileType = fileType;
+        req.size = responseSize(details);
         if (fileType == FileTypes.ENC1_REF)
           req.source = req.referer!;
         enqueue(req);
@@ -300,8 +405,13 @@ export default defineBackground(() => {
     } catch (e) {
       Log(LogType.ERROR, details.requestId, "onHeadersReceived threw: " + errStr(e));
     }
-    return details;
-  }, filters, ["responseHeaders"]);
+  };
+  browser.webRequest.onHeadersReceived.addListener((details) => { onResponse(details); return {}; }, filters, ["responseHeaders"]);
+  // cache hits may only show up here; whichever event comes first handles the request
+  browser.webRequest.onResponseStarted.addListener(onResponse, filters, ["responseHeaders"]);
+  browser.webRequest.onErrorOccurred.addListener((details) => { Requests.delete(details.requestId); }, filters);
+
+  browser.tabs.onRemoved.addListener((tabId: number) => { Tabs.delete(tabId); });
 
   // Control surface for tests and tooling (Playwright worker.evaluate, CDP Runtime.evaluate on the worker):
   //   await worker.evaluate(() => globalThis.__streamdl.list())
@@ -337,6 +447,12 @@ export default defineBackground(() => {
     select: (id: number, video: number, audio: number, subtitle?: number) => engineCall({ op: "select", id, video, audio, subtitle }),
     /** Resolve once item `id` reaches the named state (e.g. "IDLE", "COMPLETED", "FAILED"), or reject on timeout. */
     waitFor: (id: number, state: string, timeoutMs = 30000) => engineCall({ op: "waitFor", id, state, timeoutMs }),
+    /** Per-tab page state: titles from the content script, MediaSource/EME tabs from the engine. */
+    tabs: async () => ({ info: Object.fromEntries(Tabs), ...(await engineCall({ op: "tabs" })) }),
+    /** Badge text of a tab (number of its items, "" for none). */
+    badge: (tabId: number) => ((browser as any).action ?? (browser as any).browserAction).getBadgeText({ tabId }),
+    /** Id of the first tab whose URL contains `part` (tests). */
+    tabIdOf: async (part: string) => (await browser.tabs.query({})).find(t => t.url?.includes(part))?.id ?? -1,
     /** Files the browser downloaded (chrome.downloads), for tests. */
     downloads: () => browser.downloads.search({}),
   };
