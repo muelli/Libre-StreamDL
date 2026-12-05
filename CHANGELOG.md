@@ -10,17 +10,22 @@ First release of the fork. Licence: AGPL-3.0-or-later for the whole (upstream pa
 ### Release notes (for AMO "Release notes")
 
 First release of this StreamDL fork. Downloads HLS (.m3u8) and DASH (.mpd) streams and plain video/audio files from
-web pages and saves them as MP4 – also long videos, without holding them in memory. Picks quality, audio track and
-subtitles; AES-128 encrypted HLS (key in the playlist) and live recording supported. DRM-protected streams are only
-marked, never downloaded. No data collection, no remote requests besides the media you download.
+web pages and saves them as MP4, also long videos, without holding them in memory. Picks quality, audio track and
+subtitles (embedded in the MP4); AES-128 encrypted HLS (key in the playlist) and live recording (HLS and DASH)
+supported. DRM-protected streams are only marked, never downloaded. No data collection, no remote requests besides
+the media you download.
 
 ### Added
 - DASH (`.mpd`): SegmentTemplate (`$Number$`, `$Time$`, `$Bandwidth$`), SegmentTimeline, SegmentList, SegmentBase
-  (`sidx`), BaseURL, multiple Periods; separate audio; ContentProtection marked "DRM" and refused.
+  (`sidx`), BaseURL, multiple Periods; separate audio; ContentProtection marked "DRM" and refused. Subtitles from text
+  AdaptationSets (WebVTT file or segments, TTML file or segments, `stpp`). Live MPDs (`type="dynamic"`) recorded
+  until the MPD becomes static, Stop, 60 s without a new segment, or 4 h.
 - HLS: master playlists grouped into one item with qualities and audio renditions; fMP4 (`EXT-X-MAP`); AES-128 with
   the key URL from the playlist (explicit IV or from the sequence number); `EXT-X-BYTERANGE`; `EXT-X-DISCONTINUITY`;
-  subtitle renditions saved as `.vtt`; live/event playlists recorded until ENDLIST, Stop or 4 h. SAMPLE-AES and
+  subtitle renditions; live/event playlists recorded until ENDLIST, Stop or 4 h. SAMPLE-AES and
   FairPlay/Widevine/PlayReady key formats are marked "DRM" and refused.
+- Subtitles embedded in the MP4 as a tx3g text track (plays in VLC, mpv, ffmpeg, QuickTime); a `.vtt` next to the
+  video only when embedding fails.
 - Always remuxed to MP4 (mediabunny), in pieces of 8 segments with temporary files in OPFS, so memory stays bounded
   for long videos (tested 40 x 10 s 720p and more, Chromium and Firefox).
 - Detection in the page: `<video>`/`<audio>`/`<source>` (also in iframes and inserted later), media links, SPA

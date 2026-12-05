@@ -14,12 +14,18 @@ that passes unattended; a step is not done before that.
   Periods, video and audio adaptation sets as tracks, same quality/audio choice as HLS; ContentProtection marked, not
   downloaded. Fixtures (ffmpeg `-f dash`) in `tests/test_streamdl.py` (dash*), `tests/test_firefox.py --fmt dash|dashsb`. (2026-12-04)
 - [ ] Check the existing Vimeo JSON-DASH loader with a fixture too (currently untested).
-- [ ] DASH subtitles (text AdaptationSets are skipped), live (`type="dynamic"`, refused).
+- [x] DASH subtitles: text AdaptationSets offered as subtitles (WebVTT file/segments, TTML file/segments, `stpp`);
+  `wvtt` listed as not supported (start fails with the reason). Tests: `tests/test_streamdl.py` (dashsubs). (2026-12-05)
+- [x] DASH live (`type="dynamic"`): MPD read again, new segments appended (SegmentTimeline, SegmentTemplate `@duration`
+  from `availabilityStartTime`), until static, Stop, 60 s without a segment, or 4 h. Tests: dashlive (timeline, number,
+  user stop). (2026-12-05)
+- [ ] DASH `wvtt` (WebVTT in MP4) subtitles; subtitles of live MPDs.
 
 ## 3. HLS completeness
 - [x] Live and event playlists (poll until ENDLIST or stop, 4 h cap), `EXT-X-DISCONTINUITY`. (2026-12-04)
 - [x] `EXT-X-MEDIA` subtitle renditions offered as `.vtt` (segmented WebVTT merged, X-TIMESTAMP-MAP applied). (2026-12-04)
-- [ ] Optional embedding of subtitles into the MP4.
+- [x] Subtitles embedded into the MP4 as a tx3g text track (mediabunny 1.55.7 writes only `wvtt`, which ffmpeg/mpv do
+  not read); `.vtt` side file only as fallback. Tests: hlssubs (unchunked), dashsubs (chunked). (2026-12-05)
 - [x] AES-128 with `EXT-X-KEY` only where the key is an ordinary URL in the playlist; SAMPLE-AES/DRM key formats marked and
   refused, nothing DRM-related. `EXT-X-BYTERANGE`/`EXT-X-MAP` byte ranges, audio-group naming/defaults, quality names.
   Fixtures in `tests/test_streamdl.py` (aes, aesiv, sampleaes, brts, brfmp4, disc, hlssubs, live), `tests/test_firefox.py --fmt aes`. (2026-12-04)

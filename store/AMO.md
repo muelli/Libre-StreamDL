@@ -33,16 +33,16 @@ Qualität, Tonspur und Untertitel wählbar, Live-Aufnahme. Kein Tracking, keine 
 
 ## Description (EN)
 
-Libre StreamDL detects the media a web page loads – HLS playlists, DASH manifests, MP4/WebM/MP3 and other files, also
-`<video>` and `<audio>` elements and links to media files – and lists them per tab in the toolbar popup. One click
+Libre StreamDL detects the media a web page loads (HLS playlists, DASH manifests, MP4/WebM/MP3 and other files, also
+`<video>` and `<audio>` elements and links to media files) and lists them per tab in the toolbar popup. One click
 saves a video as a single MP4 file.
 
 **What it does**
 - HLS (.m3u8): all qualities and audio tracks of a master playlist as one entry; MPEG-TS and fMP4; AES-128
   encrypted streams whose key is an ordinary URL in the playlist; byte ranges; discontinuities.
 - DASH (.mpd): SegmentTemplate, SegmentTimeline, SegmentList, SegmentBase; several periods; separate audio.
-- Live streams: recorded until the stream ends or you press Stop.
-- Subtitles (HLS WebVTT) saved as a .vtt file next to the video.
+- Live streams (HLS and DASH): recorded until the stream ends or you press Stop.
+- Subtitles (HLS WebVTT; DASH WebVTT and TTML) embedded in the MP4 as a text track (VLC, mpv, QuickTime).
 - Long videos: segments are stored temporarily and remuxed in pieces, so memory use does not grow with the length.
 - Progress in bytes and time with speed and time left; pause, resume, cancel, retry with the error cause.
 - Rename, copy or open the media URL (e.g. for yt-dlp or ffmpeg), download all, parallel downloads queue.
@@ -65,16 +65,16 @@ Based on StreamDL by Hari Saksena (Antiquete). Source code and bug reports: http
 
 ## Beschreibung (DE)
 
-Libre StreamDL erkennt die Medien, die eine Webseite lädt – HLS-Playlists, DASH-Manifeste, MP4/WebM/MP3 und andere Dateien,
-auch `<video>`- und `<audio>`-Elemente und Links auf Mediendateien – und listet sie pro Tab im Popup der
+Libre StreamDL erkennt die Medien, die eine Webseite lädt (HLS-Playlists, DASH-Manifeste, MP4/WebM/MP3 und andere Dateien,
+auch `<video>`- und `<audio>`-Elemente und Links auf Mediendateien) und listet sie pro Tab im Popup der
 Symbolleiste. Ein Klick speichert ein Video als eine MP4-Datei.
 
 **Was es kann**
 - HLS (.m3u8): alle Qualitäten und Tonspuren einer Master-Playlist als ein Eintrag; MPEG-TS und fMP4; mit AES-128
   verschlüsselte Streams, deren Schlüssel eine normale URL in der Playlist ist; Byte-Ranges; Diskontinuitäten.
 - DASH (.mpd): SegmentTemplate, SegmentTimeline, SegmentList, SegmentBase; mehrere Perioden; getrennter Ton.
-- Live-Streams: Aufnahme bis zum Ende des Streams oder bis „Stopp“.
-- Untertitel (HLS WebVTT) als .vtt-Datei neben dem Video.
+- Live-Streams (HLS und DASH): Aufnahme bis zum Ende des Streams oder bis „Stopp“.
+- Untertitel (HLS WebVTT; DASH WebVTT und TTML) als Textspur in der MP4-Datei (VLC, mpv, QuickTime).
 - Lange Videos: Segmente werden zwischengespeichert und stückweise zu MP4 zusammengesetzt; der Speicherbedarf wächst
   nicht mit der Länge.
 - Fortschritt in Bytes und Zeit mit Geschwindigkeit und Restzeit; Pause, Fortsetzen, Abbrechen, Wiederholen mit

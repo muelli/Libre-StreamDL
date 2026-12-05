@@ -77,9 +77,8 @@ Code from the former free (CC0) Video DownloadHelper repository may be reused wi
 
 ## Still missing compared to a full VDH replacement
 
-- Vimeo JSON-DASH (loader exists, untested here); DASH subtitles and live DASH (see below).
-- HLS: a real progress/bytes estimate (progress is by segment count); subtitles are a separate .vtt, not embedded (see "HLS completeness").
-- Subtitle handling beyond saving the file as is (no conversion, no embedding, no pairing with a video).
+- Vimeo JSON-DASH (loader exists, untested here); DASH `wvtt` subtitles and subtitles of live streams.
+- A plain `.vtt` file found on its own is saved as is (no pairing with a video).
 - Per-site rules, page-embedded stream sniffing beyond the `content-m3u8` inline playlist, blob/MSE sources.
 - Whole file is assembled in memory (a long video means a big Blob); no streaming to disk.
 - Only the default tab-title-based file names; no templates. Referer rules are per media host and persist until the
@@ -204,8 +203,8 @@ AdaptationSets the audio tracks (Role main first), plus "None". Output always re
 | Init segments (fMP4), separate audio AdaptationSet, per-segment durations | works (tested) |
 | Audio-only MPD (audio offered as the "video" track) | implemented, not tested |
 | ContentProtection (DRM): track names get " [DRM]", start refuses (WARN, FAILED) | works (tested); nothing circumvented |
-| Subtitles (text AdaptationSets), trick-play/image sets | skipped (TRACE log) |
-| Live (`type="dynamic"`) | refused at listing (FAILED) |
+| Subtitles (text AdaptationSets) | offered as subtitles, embedded into the MP4 (see "Subtitles in the MP4"); trick-play/image sets skipped (TRACE log) |
+| Live (`type="dynamic"`) | recorded (see "DASH subtitles and live") |
 | xlink Periods, `Location`, multiple BaseURL (CDN failover), `$SubNumber$` | not supported (first BaseURL used) |
 
 Loader changes shared with HLS:
@@ -230,7 +229,7 @@ follows the MPD, so up to one audio frame block at the end may be missing for su
 | SAMPLE-AES, SAMPLE-AES-CTR, FairPlay/Widevine/PlayReady key formats | tracks marked " [DRM]", start refused (WARN, FAILED); nothing circumvented (tested: SAMPLE-AES) |
 | `EXT-X-BYTERANGE`, `EXT-X-MAP` with `BYTERANGE` | works (tested: `-hls_flags single_file` .ts and fMP4); a server that ignores Range is handled (whole response cut to the range), not tested |
 | `EXT-X-DISCONTINUITY` | `Segment.discontinuity` as for DASH Periods: new remux piece, each track's timeline continues (tested: two encodes, timestamps restart, continuous output, 200 frames) |
-| Subtitle renditions (`EXT-X-MEDIA TYPE=SUBTITLES`, segmented WebVTT) | offered as a third list in the popup ("No subtitles" default) and as `qualities.subtitles` / `select(id, v, a, subtitle)` in the API; the chosen one is fetched after the video, merged into one `<video name>.<rendition>.vtt` (X-TIMESTAMP-MAP applied relative to the output video's first timestamp, cues repeated across segments kept once). Tested (cue times within 0.1 s). Not embedded into the MP4 |
+| Subtitle renditions (`EXT-X-MEDIA TYPE=SUBTITLES`, segmented WebVTT) | offered as a third list in the popup ("No subtitles" default) and as `qualities.subtitles` / `select(id, v, a, subtitle)` in the API; the chosen one is fetched before the remux, merged (X-TIMESTAMP-MAP applied relative to the output video's first timestamp, cues repeated across segments kept once) and embedded into the MP4 (2026-12-05; before: a `<video name>.<rendition>.vtt` side file). Tested (cue times within 0.1 s) |
 | Audio groups (`EXT-X-MEDIA TYPE=AUDIO`) | renditions de-duplicated by URI; same NAME in several groups gets ` [group]`; language appended when the name does not contain it; default audio = DEFAULT=YES of the chosen quality's group, else the group's first |
 | Live/event playlists (no `EXT-X-ENDLIST`) | listed with " [LIVE]"; a download records: the chosen playlists are read again every target duration (1-10 s), new segments appended by media sequence number, until `EXT-X-ENDLIST`, Stop (saves what is complete), or 4 h of media. Segments that left the window before a refresh are logged (WARN) and the gap is treated as a discontinuity. Tested: sliding window of 3, 6 x 1 s, all 6 recorded, continuous |
 | Quality names | `<height>p[fps if > 30] <bandwidth k/M> [codec family if mixed] [HDR range]`, best first (height, then bandwidth); best unprotected preselected |
@@ -245,6 +244,54 @@ stream unencrypted). With `aes.ts`: +635 MB (same as unencrypted, i.e. bounded a
 Live limits: separate video and audio playlists are refreshed independently from where each stood when the download started;
 no alignment by `EXT-X-PROGRAM-DATE-TIME`, so a live A+V pair can start out of sync by up to a segment. Pause keeps refreshing
 (segments are listed, fetched after resume). LL-HLS parts, `EXT-X-SKIP` delta updates and blocking reloads are not used.
+
+## Subtitles in the MP4 (2026-12-05)
+
+mediabunny 1.55.7 has subtitle tracks (`TextSubtitleSource`, `Output.addSubtitleTrack`), but writes them only as WebVTT
+in MP4 (`wvtt`); ffprobe 8 shows such a track as `data`/`unknown` and ffmpeg, mpv and ffmpeg-based players cannot read
+it (checked). So `loaders/mp4text.ts` writes a 3GPP timed text track (`tx3g`, ffmpeg `mov_text`) into the finished MP4:
+- Cues: the merged WebVTT is parsed, tags removed (tx3g has no inline markup), and the timeline is cut at every cue
+  boundary (overlapping cues share a sample, gaps are empty samples). Timescale 1000, sample entry with the default
+  style of ffmpeg's `mov_text` encoder, handler `sbtl`, `nmhd`, language from HLS `LANGUAGE` / DASH `@lang` (ISO 639-2/T).
+- Unchunked remux (moov at the end): the moov is cut off and replaced by an mdat with the samples and a new moov with
+  one more trak (`next_track_ID` raised). The media data does not move.
+- Chunked remux (fragmented): the moov of the first piece gets the trak and a `trex`; one moof/mdat with all samples
+  (`tfdt` 0, `default-base-is-moof`) follows the moov directly, so a player has all cues before the media. Fragment
+  sequence numbers continue after it.
+- Fallback: when embedding fails (or the output is not remuxed), the WebVTT is saved as `<video name>.<track>.vtt` as
+  before (WARN in the trace). A subtitle download failure does not fail the download (WARN, saved without it).
+- Checked: ffprobe shows `mov_text`, language tag; `ffmpeg -map 0:s:0 -f webvtt` gives the cues back (tests compare
+  text and times, within 0.1 s); `ffmpeg -f null` decodes without errors. Browsers do not render MP4 text tracks.
+
+## DASH subtitles and live (2026-12-05)
+
+| Feature | State |
+|---|---|
+| Text AdaptationSets (`contentType="text"`, `text/vtt`, `application/ttml+xml`, codecs `stpp`/`wvtt`) | offered as subtitles: name from Label, else `@lang`; the format is added when two have the same name. Cue times are relative to the Period start (Period start added; `stpp`: `presentationTimeOffset` removed) |
+| WebVTT: one file (BaseURL) or segments (SegmentTemplate/List) | works (tested: file; `$Number$` segments with a cue repeated in two segments, kept once) |
+| TTML: one file or segments as plain XML | works (tested: clock times, ticks with `ttp:tickRate`, `s` offsets, `dur`, `<span>`). Text and timing only: `<p>` is a cue, `<br/>` a line break; styles, regions, sequential (`seq`) timing ignored |
+| TTML in MP4 (`stpp`): TTML documents read from the mdat boxes | works (tested with hand-made segments: init without samples, two media segments, a cue repeated in both) |
+| WebVTT in MP4 (`wvtt`), unknown formats | listed with " [not supported]"; the start fails with "Subtitle "...": WebVTT in MP4 segments (wvtt) is not supported yet. Choose another subtitle or none." (tested) |
+| Live (`type="dynamic"`): SegmentTimeline (`$Number$` with moving `startNumber`, or `$Time$`) | works (tested: window of 3, 1 s segments, video + audio, 6 recorded until `type="static"`, continuous, 150 frames) |
+| Live: SegmentTemplate `@duration` without a timeline | the complete segments from `availabilityStartTime` and the local clock; starts at most 30 s (or `timeShiftBufferDepth`) behind the edge (tested: same layout, 6 segments) |
+| Live: SegmentTimeline `r=-1` | ends at the live edge (not tested) |
+| Live: user Stop | saves what is complete (tested: never-ending MPD stopped after 4.5 s, file valid, scratch removed) |
+| Live: end conditions | MPD becomes static; Stop; no new segment for 60 s; 5 MPD failures in a row; 4 h of media |
+| Live: new Periods, `Location` | a new Period continues the track by representation id (else nearest size) and restarts the timeline (discontinuity); `Location` is used for refreshes (not tested) |
+| Live: subtitles | not offered (text sets of a dynamic MPD are skipped) |
+
+Live details: the listing shows the window at fetch time; the start reads the MPD again and takes the current window
+(old segments may be gone from the server by then). Refreshes run every `minimumUpdatePeriod` (else the segment
+duration), 1-10 s; new segments are recognised by URL and byte range. A segment that left the window before a refresh
+is logged (WARN) and the gap becomes a discontinuity. Segments go to OPFS as for VOD, the output is remuxed in pieces at
+the end (memory bounded, disk grows with the recording). Video and audio each start at 0 (no alignment by presentation
+time, as for HLS live). Loader changes: `Segment.time` (DASH presentation time), `Segment.offset` (subtitle cue shift),
+`Track.lang`, `Track.unsupported`, `fetchSubtitle` is overridable, `mergeWebVtt` takes per-segment shifts.
+
+Fixtures (`tests/test_streamdl.py`): `dashsubs` (ffmpeg `-f dash` 10 x 1 s, so the chunked remux; text sets added to the
+MPD: `subs_en.vtt`, `sub_de_$Number$.vtt`, `subs_fr.ttml`, `stpp_$Number$.m4s`, a `wvtt` set without files);
+`dashlive` (ffmpeg `-f dash` with SegmentTimeline; the media server builds `live.mpd`, `num.mpd` and `stop.mpd` from it
+with a clock, as for the HLS live fixture).
 
 ## Detection beyond network requests (ROADMAP step 4, 2026-12-04)
 

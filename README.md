@@ -21,8 +21,9 @@ Homepage, repository and issue tracker: https://github.com/muelli/Libre-StreamDL
 | HLS | master playlists as one item with qualities and audio tracks; MPEG-TS and fMP4 (`EXT-X-MAP`); separate audio renditions; `EXT-X-BYTERANGE`; `EXT-X-DISCONTINUITY`; ID3-tagged AAC/MP3 segments |
 | HLS AES-128 | `METHOD=AES-128` where the key is an ordinary URL in the playlist (explicit IV or from the sequence number), decrypted while downloading |
 | HLS live | live/event playlists recorded until the stream ends, you press Stop, or 4 h |
-| Subtitles | HLS WebVTT renditions merged into one `.vtt` next to the video (timestamps aligned) |
+| Subtitles | embedded in the MP4 as a text track (tx3g: VLC, mpv, ffmpeg, QuickTime): HLS WebVTT renditions (timestamps aligned), DASH WebVTT (file or segments), TTML (file or segments) and TTML in MP4 (`stpp`); a `.vtt` next to the video only when embedding fails |
 | DASH | SegmentTemplate (`$Number$`/`$Time$`/`$Bandwidth$`), SegmentTimeline, SegmentList, SegmentBase (`sidx`), BaseURL, multiple Periods, separate audio |
+| DASH live | `type="dynamic"` MPDs (SegmentTimeline or SegmentTemplate `@duration`) recorded until the MPD becomes static, you press Stop, no segment comes for 60 s, or 4 h |
 | Files | MP4/WebM/MKV/MOV, MP3/M4A/AAC/OGG/Opus/FLAC/WAV; size from the server; tiny files (< 64 KiB) ignored |
 | Detection | network requests plus `<video>`/`<audio>`/`<source>` in all frames (also added later), media links, single-page-app navigation; per-tab list with badge; names from `og:title` / page title |
 | Output | always MP4 (remux, no re-encoding) in bounded memory: temporary files in the extension's private storage, remuxed in pieces |
@@ -36,9 +37,9 @@ Homepage, repository and issue tracker: https://github.com/muelli/Libre-StreamDL
 - Peak memory is bounded but not small (Firefox: about +450-650 MB for a 300 MB download, independent of length).
 - No download history across browser restarts. In Chromium a restart of the service worker during a download is not
   recovered yet.
-- DASH subtitles and live DASH are not supported; HLS low-latency parts are not used; live A+V streams are not aligned
-  by program date time.
-- Subtitles are saved as a separate `.vtt`, not embedded.
+- DASH WebVTT in MP4 segments (`wvtt`) is listed as not supported; subtitles of live streams are not recorded; HLS
+  low-latency parts are not used; live A+V streams are not aligned by program date time.
+- Embedded subtitles keep text and timing only (no styles or positions). Browsers do not show MP4 text tracks.
 - Sites that build their streams in script (JSON player configs, `data:` URLs) are only found when the player
   requests a playlist or file over the network.
 - Firefox for Android is not tested.
