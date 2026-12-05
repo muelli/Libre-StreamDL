@@ -3,11 +3,10 @@
 # requires-python = ">=3.10"
 # dependencies = ["selenium>=4.25"]
 # ///
-"""Firefox runtime check of the StreamDL build (.output/firefox-mv2): load it as a temporary add-on through
-geckodriver, push an HLS fixture through the detection path, download it, ffprobe the result, report memory.
-Control goes through an extension page (moz-extension://<fixed uuid>/popup.html) that reaches the background page's
-globalThis.__streamdl with browser.runtime.getBackgroundPage(). Throw-away profile inside this directory (snap Firefox
-cannot read hidden folders); nothing of the user's profile is touched."""
+"""Test the Firefox build (.output/firefox-mv2) as a temporary add-on through geckodriver.
+
+The profile is in this directory, because snap Firefox cannot read hidden folders.
+"""
 import argparse, http.server, json, os, re, shutil, socketserver, subprocess, sys, tempfile, threading, time
 
 from selenium import webdriver
@@ -167,7 +166,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             self.send_response(200); self.send_header("Content-Type", "text/html"); self.send_header("Content-Length", str(len(b)))
             self.end_headers(); self.wfile.write(b)
             return
-        if self.path.startswith("/slow/"):   # throttled, counted (control)
+        if self.path.startswith("/slow/"):
             return self.slow(self.path[5:])
         m = re.match(r"bytes=(\d+)-(\d*)$", self.headers.get("Range", ""))
         path = self.translate_path(self.path)
@@ -222,7 +221,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         super().end_headers()
 
 
-# same pages as test_streamdl.py (one origin here, no Referer check)
+# Same pages as test_streamdl.py, but on one origin.
 DET_PAGES = {
     "plain": '<meta property="og:title" content="OG Plain Title"><title>det plain - Some Site</title>'
              '<video src="/det/a.mp4" preload="none"></video><script>document.title += " [done]"</script>',
@@ -296,13 +295,13 @@ def anon_pids(root):
     return res
 
 
-# test-only copy of the build with a fixed add-on id, so the moz-extension uuid is known in advance
+# A fixed add-on id gives a known moz-extension uuid.
 ext_copy = os.path.join(work, "ext")
 shutil.copytree(args.ext, ext_copy)
 mf = json.load(open(os.path.join(ext_copy, "manifest.json")))
 mf.setdefault("browser_specific_settings", {}).setdefault("gecko", {})["id"] = "streamdl@test"
-# test-only bridge: page --postMessage--> content script --runtime message--> second background script (same global as the
-# real one, so it sees globalThis.__streamdl) and back. Marionette cannot navigate to moz-extension:// pages.
+# Marionette cannot open moz-extension:// pages.
+# Thus a content script relays page messages to a background script that sees __streamdl.
 open(os.path.join(ext_copy, "testbridge.js"), "w").write("""
 browser.runtime.onMessage.addListener((m) => {
   if (!m || !m.__streamdlTest) return;
@@ -320,7 +319,7 @@ window.addEventListener('message', async (ev) => {
 """)
 mf["background"]["scripts"].append("testbridge.js")
 mf["content_scripts"].append({"matches": ["http://127.0.0.1/*"], "js": ["testcs.js"], "run_at": "document_start"})
-# test-only: the popup and options pages may be framed by the test page (Selenium drives them there)
+# Selenium drives the popup and options pages in an iframe.
 mf["web_accessible_resources"] = ["popup.html", "options.html", "assets/*", "chunks/*", "icons/*", "_locales/*"]
 json.dump(mf, open(os.path.join(ext_copy, "manifest.json"), "w"))
 args.ext = ext_copy
@@ -338,7 +337,7 @@ drv = None
 ok = True
 try:
     drv = webdriver.Firefox(options=opts, service=svc)
-    root = drv.service.process.pid   # geckodriver; Firefox and its content processes are its descendants
+    root = drv.service.process.pid   # Firefox processes are children of geckodriver.
     drv.install_addon(args.ext, temporary=True)  # noqa
     time.sleep(3)
     uuid = UUID
@@ -358,7 +357,7 @@ try:
     if not r.get("ok"):
         sys.exit("no control API in the Firefox background page: " + str(r))
     if args.fmt == "detect":
-        # all pages in the one tab Selenium drives: each navigation must drop the previous page's items
+        # All pages use one tab. Each navigation must remove the items of the previous page.
         fails = []
 
         def chk(cond, what, detail=""):
@@ -408,7 +407,7 @@ try:
                 files = [f for f in os.listdir(dls) if not f.endswith(".part")]
                 dec = subprocess.run(["ffmpeg", "-v", "error", "-i", os.path.join(dls, files[0]), "-f", "null", "-"], capture_output=True, text=True) if files else None
                 chk(len(files) == 1 and dec.returncode == 0 and not dec.stderr.strip(), "det iframe: saved file decodes", str(files))
-                # a downloaded item survives navigation by design; remove it so the next pages' lists are exact
+                # A downloaded item stays after navigation.
                 api("remove", iid)
                 got.pop("det/d.mp4", None)
         errs = [l for l in (api("logs", 2000).get("ok") or []) if " - ERROR - " in l]
@@ -503,7 +502,6 @@ try:
                 g = ok_(api("get", iid)) or {}
                 chk(g.get("progress", {}).get("sizeExact") and g.get("size") == os.path.getsize(pth), "progress: exact size after saving", f"{g.get('size')}")
             chk(scratch_empty() == [], "pause/resume: scratch removed", str(ok_(api("scratch"))))
-            # cancel mid-download
             api("start", iid)
             wait_for(lambda: ((ok_(api("get", iid)) or {}).get("progress", {}).get("percent") or 0) >= 0.2, 90)
             chk(ok_(api("scratch")) != [], "cancel: scratch exists while running")
@@ -512,7 +510,6 @@ try:
             chk(scratch_empty() == [], "cancel: scratch removed", str(ok_(api("scratch"))))
             quiet("cancel")
             chk(len(files()) == 1, "cancel: nothing saved", str(files()))
-            # remove mid-download
             api("start", iid)
             wait_for(lambda: ((ok_(api("get", iid)) or {}).get("progress", {}).get("percent") or 0) >= 0.15, 90)
             api("remove", iid)
@@ -520,7 +517,6 @@ try:
             chk(scratch_empty() == [], "remove: scratch removed", str(ok_(api("scratch"))))
             quiet("remove")
 
-        # popup and options in an iframe of the test page (test-only web_accessible_resources)
         drv.get(f"http://127.0.0.1:{PORT}/det.html?k=links")
         wait_for(lambda: "[" in drv.title, 15)
         ltab = ok_(api("tabIdOf", "det.html?k=links"))
@@ -585,7 +581,6 @@ try:
         finally:
             drv.switch_to.default_content()
 
-        # SPA navigation
         drv.get(f"http://127.0.0.1:{PORT}/det.html?k=spa")
         wait_for(lambda: "[" in drv.title, 15)
         stab = ok_(api("tabIdOf", "det.html?k=spa"))

@@ -2,9 +2,9 @@
 # Copyright (C) 2026 Tobias Mueller
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Rebuild the Firefox extension from .output/streamdl-<version>-sources.zip in a fresh directory and compare every
-# file with .output/firefox-mv2 and with the files in .output/streamdl-<version>-firefox.zip.
-# Run `pnpm zip` first. Usage: scripts/verify-reproducible.sh [work-dir]   (default: $HOME/.cache/streamdl-repro)
+# Rebuilds the Firefox extension from the sources zip in a new directory.
+# Compares each file with the local build and with the Firefox zip.
+# Usage: scripts/verify-reproducible.sh [work-dir] (after `pnpm zip`)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export COREPACK_HOME="${COREPACK_HOME:-$HOME/.cache/corepack-streamdl}" COREPACK_ENABLE_DOWNLOAD_PROMPT=0 CI=1

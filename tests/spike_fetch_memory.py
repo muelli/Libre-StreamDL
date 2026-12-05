@@ -3,16 +3,13 @@
 # requires-python = ">=3.10"
 # dependencies = ["playwright==1.65.3"]
 # ///
-"""Fetch-only memory spike (ROADMAP step 1): where does Chromium memory go while many MB are fetched?
+"""Find where Chromium memory goes during a big fetch (ROADMAP step 1). No extension.
 
-A plain page on http://localhost serves 40 synthetic "segments" (default 7.5 MB each, 300 MB) from this script.
-A Worker fetches them with 4 in flight, per variant:
-  discard : read every chunk, drop it                      (cost of fetching alone)
-  opfs    : read every chunk, write it to OPFS with a sync access handle   (what SegmentWorker does)
-  opfs-main : like opfs, but the stream is read in the page (no Worker), written via createWritable
-Memory is the private anonymous memory per Chromium process type (browser, renderer, network utility, gpu ...),
-sampled every 0.2 s from /proc; the report is the peak above the value before the run, per type, in MB.
-Fresh browser (throw-away profile) per variant.  No extension, no profile of the user's.
+Variants:
+  discard   : drop each chunk (cost of the fetch only)
+  opfs      : write to OPFS with a sync access handle (as SegmentWorker does)
+  opfs-main : read in the page, write with createWritable
+Output: peak anonymous memory growth per process type, in MB.
 """
 import argparse, os, re, shutil, tempfile, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -29,7 +26,7 @@ ap.add_argument("--no-store", action="store_true", help="answer with Cache-Contr
 args = ap.parse_args()
 
 SEG = int(args.seg_mb * 2**20)
-BUF = os.urandom(1 << 20) * int(args.seg_mb + 1)   # incompressible-ish, reused for every segment
+BUF = os.urandom(1 << 20) * int(args.seg_mb + 1)   # Random data does not compress.
 
 
 class H(BaseHTTPRequestHandler):
@@ -100,7 +97,7 @@ def chromium_pids(root: int) -> list[int]:
 
 
 def kind(pid: int) -> str:
-    """Process type from the command line (helpers rewrite argv into one string, so search it as a whole)."""
+    """Helpers write argv as one string. Thus search all of it."""
     try:
         cmd = open(f"/proc/{pid}/cmdline", "rb").read()
     except OSError:
@@ -179,7 +176,7 @@ def run_raw(variant: str) -> dict[str, float]:
                              "--disable-gpu", f"http://localhost:{PORT}/run/{variant}"],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
-        time.sleep(4)   # page loaded, waiting 5 s before it starts
+        time.sleep(4)   # The page waits 5 s before it starts.
         base = anon_by_kind(proc.pid)
         peak = dict(base)
         stop = threading.Event()
@@ -250,7 +247,7 @@ def run(variant: str) -> dict[str, float]:
 
 
 def chromium_pids_of(ctx) -> list[int]:
-    # the browser process is the parent of everything Playwright launched; find it by the profile arg
+    # The browser process has a profile argument but no --type.
     me = os.getpid()
     for p in chromium_pids(me):
         try:

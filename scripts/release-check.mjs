@@ -1,8 +1,8 @@
 // Copyright (C) 2026 Tobias Mueller
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Refuses a release while placeholders are left in the built Firefox manifest. Run after `pnpm zip`.
-// Usage: pnpm release-check
+// Stops a release if the built Firefox manifest has placeholders.
+// Usage: pnpm release-check (after `pnpm zip`)
 
 import fs from "node:fs";
 

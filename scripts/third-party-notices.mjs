@@ -1,9 +1,9 @@
 // Copyright (C) 2026 Tobias Mueller
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Writes public/THIRD-PARTY-NOTICES.txt (shipped inside the extension) with the licence texts of every third-party
-// package that ends up in the built extension. The list below was taken from the source maps of a production build
-// (see LICENSES/THIRD-PARTY.md, "How the list was made"); re-check it when dependencies change.
+// Writes public/THIRD-PARTY-NOTICES.txt with the licence of each bundled package.
+// The list comes from production source maps (LICENSES/THIRD-PARTY.md).
+// Check the list again when dependencies change.
 // Usage: pnpm notices
 
 import fs from "node:fs";
@@ -11,7 +11,7 @@ import path from "node:path";
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 
-// [package, resolved from (a package directory relative to which it is looked up), what is bundled]
+// [package, package that resolves it, bundled part]
 const BUNDLED = [
   ["mediabunny", ".", "media demuxing/muxing (remux to MP4); whole library code"],
   ["m3u8-parser", ".", "HLS playlist parser"],
@@ -23,7 +23,6 @@ const BUNDLED = [
   ["wxt", ".", "small runtime helpers (browser shim, background/content script wrappers)"],
   ["@wxt-dev/browser", "wxt", "browser/chrome API shim"],
   ["vite-plugin-node-polyfills", ".", "Buffer/global shims"],
-  // inlined into vite-plugin-node-polyfills' shims/buffer/dist/index.js
   ["buffer", null, "inlined in the Buffer shim of vite-plugin-node-polyfills"],
   ["base64-js", null, "inlined in the Buffer shim of vite-plugin-node-polyfills"],
   ["ieee754", null, "inlined in the Buffer shim of vite-plugin-node-polyfills"],
@@ -31,15 +30,14 @@ const BUNDLED = [
 
 function pkgDir(name, from) {
   if (from !== null) {
-    // node resolution by directory (package "exports" may hide package.json): base/node_modules/name, or a sibling
-    // in the pnpm virtual store (.pnpm/<pkg>@<v>/node_modules/<dep>)
+    // Resolve by directory, because "exports" can hide package.json.
     const base = from === "." ? root : pkgDir(from, ".");
     const nm = base.slice(0, base.lastIndexOf("node_modules") + "node_modules".length);
     for (const c of [path.join(base, "node_modules", name), path.join(nm, name)])
       if (fs.existsSync(path.join(c, "package.json"))) return fs.realpathSync(c);
     throw new Error(`cannot resolve ${name} from ${base}`);
   }
-  // not resolvable from a package: take the copy in the pnpm store (same author/licence)
+  // Inlined packages have no resolver. Use the copy in the pnpm store.
   const store = path.join(root, "node_modules/.pnpm");
   const hit = fs.readdirSync(store).filter((d) => d.startsWith(name.replace("/", "+") + "@")).sort().pop();
   if (!hit) throw new Error(`not found: ${name}`);
@@ -86,7 +84,7 @@ for (const [name, from, what] of BUNDLED) {
   let text;
   if (lf) text = fs.readFileSync(path.join(dir, lf), "utf8").trim();
   else if (lic === "MIT") {
-    // the package ships no licence file (wxt, @wxt-dev/browser): standard MIT text with the package's author
+    // Some packages (wxt) have no licence file.
     const who = typeof pj.author === "string" ? pj.author : pj.author?.name;
     if (!who) throw new Error(`no licence file and no author in ${dir}`);
     text = `(no licence file in the package; standard MIT licence text, author from package.json)\n\n` + MIT(who);

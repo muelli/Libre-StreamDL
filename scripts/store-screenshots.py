@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # Copyright (C) 2026 Tobias Mueller
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Compose AMO screenshots (1280x800 PNG) from the raw popup/options screenshots the Chromium test writes.
+"""Make AMO screenshots (1280x800 PNG) from the Chromium test screenshots.
 
-    STREAMDL_SHOTS=$HOME/.cache/streamdl-shots tests/test_streamdl.py      # writes popup-*.png, options.png
-    scripts/store-screenshots.py $HOME/.cache/streamdl-shots              # -> store/screenshots/*.png
+    STREAMDL_SHOTS=$HOME/.cache/streamdl-shots tests/test_streamdl.py
+    scripts/store-screenshots.py $HOME/.cache/streamdl-shots
 
-Needs Pillow. The popup is drawn the same way in Firefox (same HTML/CSS)."""
+Needs Pillow. Firefox shows the same popup HTML and CSS."""
 import os
 import sys
 
@@ -41,8 +41,7 @@ def main(src: str) -> None:
         shot = Image.open(p).convert("RGB")
         top, room = 90, H - 90 - 30
         if inp.startswith("popup"):
-            # the popup is 460 px wide at the left of a page-sized screenshot: cut it out, down to its last content row
-            # (at most what fits at 1.5x), then enlarge it
+            # The popup is a 460 px strip at the left of a page-sized screenshot.
             bgc = shot.getpixel((shot.width - 5, shot.height - 5))
             px = shot.load()
             bottom = max((y for y in range(min(shot.height, int(room / 1.5))) for x in range(0, 472, 4) if px[x, y] != bgc), default=shot.height)

@@ -3,13 +3,11 @@
 # requires-python = ">=3.10"
 # dependencies = ["websockets>=13"]
 # ///
-"""Memory of the real extension during a big HLS download, measured WITHOUT Playwright/CDP on the offscreen document.
+"""Measure extension memory during a big HLS download, without CDP on the offscreen document.
 
-spike_fetch_memory.py showed that a Playwright-driven browser grows ~0.8 per fetched byte in the renderer even for a page
-that fetches and discards (CDP network tracking), so the number in test_streamdl.py overstates the extension's own use.
-Here a plain headless Chromium (throw-away profile, extension loaded) is only touched through the debugging socket of the
-service worker target (start the download, poll its state); memory is read from /proc per process type.
-Fixture: 40 x ~7 MB 720p transport-stream segments, generated with ffmpeg, served on 127.0.0.1.
+CDP network tracking adds about 0.8 byte per fetched byte (see spike_fetch_memory.py).
+Thus this script uses only the service worker debugging socket.
+It reads memory per process type from /proc.
 """
 import argparse, json, os, re, shutil, socketserver, subprocess, sys, tempfile, threading, time, urllib.request
 import http.server
@@ -46,7 +44,7 @@ if args.fmt == "ts":
         lines += [f"#EXTINF:{SEG_S}.000,", n]
     lines.append("#EXT-X-ENDLIST")
     open(os.path.join(fx, "index.m3u8"), "w").write("\n".join(lines) + "\n")
-else:   # one fMP4 HLS (init segment + .m4s): the TS copies with timestamp offsets joined, then repackaged with stream copy
+else:   # fMP4 HLS: join the TS copies, then repackage them.
     allts = os.path.join(work, "all.ts")
     with open(allts, "wb") as out_f:
         for i in range(args.segments):
@@ -169,8 +167,7 @@ def _cdp(ws_url, expr, timeout):
 
 
 def sw_eval(expr, timeout=30):
-    """Evaluate in the StreamDL service worker through its own debugging socket only (nothing is attached to the
-    offscreen document). Chromium itself runs other extensions' workers; the right one is the one with __streamdl."""
+    """Evaluate in the StreamDL service worker. Other workers have no __streamdl."""
     for _ in range(60):
         try:
             tg = json.load(urllib.request.urlopen(f"http://127.0.0.1:{DEBUG}/json/list", timeout=3))
@@ -206,7 +203,7 @@ try:
     iid = items[0]["id"]
     if args.spike:
         sw_eval(f"chrome.storage.local.set({{spike: {json.dumps(args.spike)}}}).then(() => 0)")
-    time.sleep(4)   # let the browser settle
+    time.sleep(4)   # Let the browser become stable.
     base_mem = anon(proc.pid)
     peak = dict(base_mem)
     stop = threading.Event()
@@ -245,7 +242,7 @@ try:
         open(os.environ.get("SPIKE_LOGS", "/dev/null"), "w").write("\n".join(str(x) for x in logs))
     except Exception as e:
         print("logs failed:", e)
-    size = max(os.path.getsize(out) / 2**20, 1.0) if not args.spike else 280.0   # a discarded output is empty: use the normal size
+    size = max(os.path.getsize(out) / 2**20, 1.0) if not args.spike else 280.0   # A spike discards the output.
     r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", out], capture_output=True, text=True) if out != "-" else type("R", (), {"stdout": "n/a"})()
     print(f"output {size:.0f} MB in {dt:.0f}s, duration {r.stdout.strip()} s")
     grow = {k: max(0.0, peak[k] - base_mem.get(k, 0)) for k in peak}
