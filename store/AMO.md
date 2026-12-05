@@ -33,8 +33,8 @@ Qualität, Tonspur und Untertitel wählbar, Live-Aufnahme. Kein Tracking, keine 
 
 ## Description (EN)
 
-Libre StreamDL detects the media a web page loads – HLS playlists, DASH manifests, MP4/WebM/MP3 and other files, also
-`<video>` and `<audio>` elements and links to media files – and lists them per tab in the toolbar popup. One click
+Libre StreamDL detects the media a web page loads (HLS playlists, DASH manifests, MP4/WebM/MP3 and other files, also
+`<video>` and `<audio>` elements and links to media files) and lists them per tab in the toolbar popup. One click
 saves a video as a single MP4 file.
 
 **What it does**
@@ -65,8 +65,8 @@ Based on StreamDL by Hari Saksena (Antiquete). Source code and bug reports: http
 
 ## Beschreibung (DE)
 
-Libre StreamDL erkennt die Medien, die eine Webseite lädt – HLS-Playlists, DASH-Manifeste, MP4/WebM/MP3 und andere Dateien,
-auch `<video>`- und `<audio>`-Elemente und Links auf Mediendateien – und listet sie pro Tab im Popup der
+Libre StreamDL erkennt die Medien, die eine Webseite lädt (HLS-Playlists, DASH-Manifeste, MP4/WebM/MP3 und andere Dateien,
+auch `<video>`- und `<audio>`-Elemente und Links auf Mediendateien) und listet sie pro Tab im Popup der
 Symbolleiste. Ein Klick speichert ein Video als eine MP4-Datei.
 
 **Was es kann**
@@ -115,8 +115,8 @@ Permissions are explained in PERMISSIONS.md. No remote code, no data collection;
 network requests only to media URLs referenced by the visited page (PRIVACY.md).
 DRM-protected streams (EME, Widevine/PlayReady/FairPlay, SAMPLE-AES, DASH ContentProtection)
 are detected and refused; nothing is circumvented.
-globalThis.__streamdl in the background page is a control API used by the automated tests
-(reachable only from extension code).
+The automated tests use a control API (globalThis.__streamdl) that exists only in test builds
+(STREAMDL_TEST=1); this release build does not contain it (pnpm release-check verifies this).
 To test: open a page with an HLS stream, e.g. a test stream from https://test-streams.mux.dev/
 (public HLS test streams by Mux), click the toolbar icon, press Download.
 ```

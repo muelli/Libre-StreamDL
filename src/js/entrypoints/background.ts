@@ -44,6 +44,8 @@ declare const chrome: any;
 import type { EngineHost } from "../engine/hooks";
 import { loadSettings } from "../settings";
 import { addHistory, clearHistory, loadActive, loadHistory, removeHistory, saveActive, type HistoryEntry } from "../history";
+// Vite sets this (wxt.config.ts). It is true only in test builds (build-chrome.sh, tests/test_firefox.py).
+declare const __STREAMDL_TEST__: boolean;
 
 /**
  * Background: detects downloadable responses and connects popup and engine.
@@ -512,7 +514,8 @@ export default defineBackground(() => {
 
   // Control interface for tests and tools (Playwright worker.evaluate, CDP Runtime.evaluate on the worker).
   // All calls are async, because the engine can be in a different document.
-  (globalThis as any).__streamdl = {
+  // Release builds do not have it: Rollup removes the block, scripts/release-check.mjs makes sure.
+  if (__STREAMDL_TEST__) (globalThis as any).__streamdl = {
     api: 2,
     /** Trace lines of this worker and of the engine, sorted by time. */
     logs: async (n = 200) => [...new Set([...Logs, ...(await engineCall({ op: "logs", n: 5000 }).catch(() => []))])].sort().slice(-n),   // one Set, because on Firefox the engine shares this page and its log

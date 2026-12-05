@@ -63,15 +63,19 @@ Node.js 22 and pnpm 10 (pinned in `package.json`). Details, reproducibility chec
 
 ## Tests
 
-The tests live in the parent directory of the development checkout (`uv` scripts; need ffmpeg/ffprobe). They generate
-HLS/DASH fixtures, serve them from local servers (media on a different origin that checks the Referer), drive the
-extension and check every output with `ffprobe` and a full decode:
+The tests are in `tests/` (`uv` scripts; need ffmpeg/ffprobe). They generate HLS/DASH fixtures, serve them from local
+servers (media on a different origin that checks the Referer), drive the extension and check every output with
+`ffprobe` and a full decode. They need a test build: only it has the control API `globalThis.__streamdl`
+(`STREAMDL_TEST=1`, see [BUILD.md](BUILD.md)); release builds do not.
 
 ```bash
-./build-chrome.sh && tests/test_streamdl.py          # Chromium (Playwright), all scenarios
-pnpm build && tests/test_firefox.py --fmt ts --segments 6   # Firefox (geckodriver)
-tests/test_firefox.py --fmt control --segments 20             # Firefox: pause/resume/cancel/remove, popup, options
+./build-chrome.sh && tests/test_streamdl.py                    # Chromium (Playwright), all scenarios
+tests/test_firefox.py --fmt ts --segments 6                    # Firefox (geckodriver); makes the Firefox test build first
+tests/test_firefox.py --fmt control --segments 20              # Firefox: pause/resume/cancel/remove, popup, options
 ```
+
+`tests/isolated.sh <command>` runs a test in a transient systemd unit that stops all browser and driver processes at
+the end. `test_firefox.py` takes geckodriver from `$GECKODRIVER`, else from `PATH`, else `/snap/bin/geckodriver`.
 
 GitHub Actions runs the build checks and these tests on every push and pull request (see "CI" in
 [BUILD.md](BUILD.md)).
