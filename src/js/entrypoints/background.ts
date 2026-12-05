@@ -132,23 +132,23 @@ async function setReferer(urls: string[], referer: string | undefined) {
 }
 
 async function saveBlob(url: string, filename: string) {
-  const downloadId = await chrome.downloads.download({ url, filename, conflictAction: "uniquify" });
+  const downloadId = await browser.downloads.download({ url, filename, conflictAction: "uniquify" });
   Log(LogType.TRACE, "#SW", "downloads.download -> " + downloadId + " as " + filename);
   await new Promise<void>((resolve, reject) => {
     const listener = (delta: any) => {
       if (delta.id !== downloadId || !delta.state)
         return;
       if (delta.state.current === "complete") {
-        chrome.downloads.onChanged.removeListener(listener);
+        browser.downloads.onChanged.removeListener(listener);
         resolve();
       } else if (delta.state.current === "interrupted") {
-        chrome.downloads.onChanged.removeListener(listener);
+        browser.downloads.onChanged.removeListener(listener);
         reject(new Error("download interrupted: " + delta.error?.current));
       }
     };
-    chrome.downloads.onChanged.addListener(listener);
+    browser.downloads.onChanged.addListener(listener);
     // It may have finished before the listener was attached
-    chrome.downloads.search({ id: downloadId }).then(([d]: any[]) => d?.state === "complete" && listener({ id: downloadId, state: { current: "complete" } } as any));
+    browser.downloads.search({ id: downloadId }).then(([d]: any[]) => d?.state === "complete" && listener({ id: downloadId, state: { current: "complete" } } as any));
   });
 }
 
@@ -309,7 +309,7 @@ export default defineBackground(() => {
   (globalThis as any).__streamdl = {
     api: 2,
     /** Trace lines of this worker and of the engine, merged by time. */
-    logs: async (n = 200) => [...Logs, ...(await engineCall({ op: "logs", n: 5000 }).catch(() => []))].sort().slice(-n),
+    logs: async (n = 200) => [...new Set([...Logs, ...(await engineCall({ op: "logs", n: 5000 }).catch(() => []))])].sort().slice(-n),   // one Set: in Firefox the engine shares this page and its log
     clearLogs: async () => { Logs.length = 0; await engineCall({ op: "clearLogs" }); },
     /** Scratch directories (OPFS) the engine still holds; empty when no download is in progress. */
     scratch: () => engineCall({ op: "scratch" }),
@@ -337,6 +337,6 @@ export default defineBackground(() => {
     /** Resolve once item `id` reaches the named state (e.g. "IDLE", "COMPLETED", "FAILED"), or reject on timeout. */
     waitFor: (id: number, state: string, timeoutMs = 30000) => engineCall({ op: "waitFor", id, state, timeoutMs }),
     /** Files the browser downloaded (chrome.downloads), for tests. */
-    downloads: () => chrome.downloads.search({}),
+    downloads: () => browser.downloads.search({}),
   };
 });

@@ -83,3 +83,69 @@ Code from the former free (CC0) Video DownloadHelper repository may be reused wi
 - Firefox path untested; service-worker restart (state lives in the offscreen document, but it was not exercised);
   the real lecture page was downloaded once by hand with `probe_streamdl.py --hold 330 --try-download 0 <url>`: 720p,
   2082.78 s video and audio, decodes without errors, sound present at 60/1000/2000 s (lip-sync and playback not checked by ear).
+
+## Big downloads: where the memory goes (fetch-only spike, 2026-12-04)
+Measured with `../spike_fetch_memory.py` and `../spike_extension_memory.py` (private anonymous memory per Chromium process type).
+- Fetching and writing segments is cheap: in a plain Chromium, 900 MB fetched and discarded grows the renderer by 33 MB,
+  300 MB written to OPFS from a Worker by 22-30 MB. In the extension the whole fetch phase (300 MB, 4 in flight) costs 10-56 MB.
+- Playwright inflates what it watches: a Playwright-driven page grows ~0.8 per fetched byte even when it only fetches and discards
+  (CDP network tracking). Earlier harness numbers summed all processes and mislabelled them (helpers rewrite argv into one string,
+  so `--type=` has to be searched in the whole command line); `test_streamdl.py` now reports per process type and ignores the browser process.
+- The growth is in the remux. With the output sink replaced by a discarding one it is the same (+289 MB); reading the segment files
+  alone is +90 MB; demuxing only (mediabunny `EncodedPacketSink.packets()` over the segments, nothing written) is +246 MB, with our
+  `concatSource` or with mediabunny's own `BlobSource` on a `Blob` of the parts. So mediabunny 1.55.7's MPEG-TS demuxer holds about
+  the whole input while it iterates (0.9 per byte); 722 MB output peaked at 660 MB in the offscreen renderer and fell back to 94 MB
+  when the conversion ended, so it is retention, not lazy garbage collection.
+- Not yet measured: fMP4/CMAF input (most non-Akamai HLS), audio-only TS. Cause inside mediabunny not found.
+- Options: find and fix the retention in mediabunny (upstream), remux per segment where the format allows, or write raw `.ts` when
+  the input is large (no memory, plays everywhere), or test the fMP4 path first: it may not be affected.
+
+## Firefox runtime (first run, 2026-12-04; Firefox 161, `../test_firefox.py`)
+Selenium + geckodriver load `.output/firefox-mv2` as a temporary add-on (test-only copy with a fixed add-on id and a bridge:
+page postMessage -> content script -> second background script -> `globalThis.__streamdl`; Marionette cannot open moz-extension pages).
+- Works: detection, listing, 4 parallel fetches into OPFS from Workers spawned by the background page (sync access handles),
+  mediabunny remux through `StreamTarget` onto an OPFS writable, download of a blob URL made from an OPFS file.
+  40 x 10 s 720p TS (275 MB) and fMP4 (278 MB): complete in 38 s / 11 s, ffprobe reads them, `ffmpeg -f null` decodes with no errors.
+- Fixed on the way: `saveBlob` used `chrome.downloads.download`, which returns undefined in Firefox (callback API); now `browser.downloads`.
+  The merged log showed every line twice because the engine shares the page with the background (deduplicated).
+- NOT fine: memory. The content process hosting the background page peaks at about +1960 MB (TS) / +1466 MB (fMP4) for a 275 MB output,
+  7x. Firefox would not survive a 1 GB download. Cause not isolated; same bisect as for Chromium is needed (fetch only, read only,
+  demux only), plus whether it is garbage-collection lag (a forced GC or a longer run would show it).
+
+### Firefox memory bisect (2026-12-04, 40 segments, 300 MB, peak growth of the add-on's content process; `../test_firefox.py --spike MODE`, temporary switches since removed)
+| mode | growth |
+|---|---|
+| fetch + OPFS write only | +201 MB |
+| + read all segment files | +201 MB |
+| + demux only (`EncodedPacketSink`, our source) | +420 MB |
+| + demux only (mediabunny `BlobSource`) | +487 MB |
+| full remux, output sink discarded | +1975 MB |
+| full remux, real output | +1845 MB |
+- Linear in size: 68 MB output +538 MB, 141 MB +1096 MB, 275 MB +1845..1975 MB (7-8x). An 80-segment (550 MB) run did not finish on this
+  machine (15 GB RAM, nearly all in use); do not scale up here.
+- So in Firefox the Conversion/Output half of the remux costs ~1.4 GB on top of the demux (Chromium: the whole remux ~ the demux, +250..310 MB).
+  Not the sink, not the demuxer alone, not our source. Candidates: packet data copied and freed late (SpiderMonkey counts ArrayBuffer
+  memory late, so garbage may simply not be collected under no pressure), or mediabunny's muxer holding sample data.
+- Next: a mediabunny-free path for the common case (per-segment fMP4 -> concatenation needs no remux; TS -> own minimal TS demux or raw .ts),
+  or process the input in pieces with a fresh Input/Output per chunk to bound what any one holds.
+
+## Chunked remux (bounded memory)
+
+`Loader.muxChunked` (single-input HLS, more than 8 segments): every 8 segments get their own `Input`/`Output`
+(fragmented MP4 in a temp OPFS file, `input.dispose()` afterwards); the pieces are joined (first piece's
+ftyp+moov, every piece's moof/mdat with renumbered mfhd sequence numbers; mfra dropped). `Conversion` rebases
+each output to its input's first timestamp, so each piece is converted with `trim: { start: origin }` to keep
+one timeline (a piece starting before the previous end continues the timeline instead). Segment files are
+deleted as their piece is joined. The result is a fragmented MP4 (ffprobe/ffmpeg read it, duration and A/V
+start are right; players that need a classic moov at the start may not like it: not checked beyond ffmpeg).
+Audio+video (two inputs) still uses the single remux: not chunked yet.
+
+| | before | after |
+|---|---|---|
+| Chromium raw (no CDP), 541 MB output | renderer peak ~660 MB (0.9x) | +257 MB; 40 segments gives the same peak (bounded) |
+| Firefox 281 MB output | +1845 MB | +497 MB |
+| Firefox 574 MB output | not runnable | +581 MB, valid file, 0 decode errors |
+
+Firefox: without deleting segment files as they are consumed, 80 segments (600 MB) + output (560 MB) ended
+in `QuotaExceededError` at save time (OPFS quota, about 1.1 GB total on this machine). `unlimitedStorage` did not
+lift it in the Selenium temporary install (not kept). Deleting consumed segments fixed the 80-segment case.

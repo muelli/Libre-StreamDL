@@ -55,6 +55,8 @@ interface MUX {
 const PROGRESS_UPDATE_INTERVAL = 500;
 /** Chunk size for the output written to the scratch file (memory used while writing it). */
 const WRITE_CHUNK = 4 << 20;
+/** Segments remuxed per piece in a long single-input download (see muxChunked). */
+const CHUNK_SEGMENTS = 8;
 
 export enum ProgressMode {
   BYTES = 0,
@@ -273,7 +275,8 @@ export class Loader {
         // Emit completed event
         this.emit("completed");
       }).catch((e: any) => {
-        Log(LogType.ERROR, "#loader", "save failed: " + (e?.stack ?? e));
+        // DOMExceptions have an empty stack in Firefox: name and message say what happened
+        Log(LogType.ERROR, "#loader", "save failed: " + [e?.name, e?.message, e?.stack].filter(Boolean).join(" | ") || String(e));
         this.interruptDownload();
       }).finally(() => { this.saving = false; });
     }
@@ -358,21 +361,108 @@ export class Loader {
       if (s.inline !== undefined)
         parts.push(new Blob([s.inline as BlobPart]));
       else if (s.done && s.id !== undefined && dir)
-        parts.push(await (await dir.getFileHandle(s.id + ".seg")).getFile());
+      {
+        const file = await (await dir.getFileHandle(s.id + ".seg")).getFile();
+        this.fileOf.set(file, s.id + ".seg");
+        parts.push(file);
+      }
     }
     return parts;
+  }
+  /** Scratch file name of each segment Blob made by partsOf (the chunked remux deletes the files it is done with). */
+  private fileOf = new WeakMap<Blob, string>();
+
+  private streamTarget(writable: FileSystemWritableFileStream): StreamTarget {
+    // Writes are awaited one at a time (highWaterMark 1): no queue of unwritten chunks builds up in memory
+    return new StreamTarget(new WritableStream<any>({
+      write: (chunk) => writable.write(chunk),
+      close: () => writable.close(),
+      abort: (reason) => writable.abort(reason)
+    }, { highWaterMark: 1 }), { chunked: true, chunkSize: WRITE_CHUNK });
+  }
+
+  /**
+   * Remux a long single input piece by piece: every CHUNK_SEGMENTS segments get their own Input and Output (a
+   * fragmented MP4 in a temporary file), so what the remux holds in memory is freed after each piece. The pieces
+   * are then joined: the first one's header (ftyp+moov) and every piece's moof/mdat fragments, renumbered.
+   * Fragments carry absolute timestamps, so the pieces line up without further work.
+   */
+  private async muxChunked(parts: Blob[], writable: FileSystemWritableFileStream) {
+    const dir = await scratchDir(this.scratch!);
+    let seq = 1;
+    let origin = 0;    // input timestamp that is 0 in the output
+    let elapsed = 0;   // length of the output so far
+    for (let i = 0, k = 0; i < parts.length; i += CHUNK_SEGMENTS, k++) {
+      const name = "chunk-" + k + ".mp4";
+      const handle = await dir.getFileHandle(name, { create: true });
+      {
+        const w: FileSystemWritableFileStream = await handle.createWritable();
+        const output = new Output({ format: new Mp4OutputFormat({ fastStart: "fragmented" }), target: this.streamTarget(w) });
+        const input = new Input({ formats: ALL_FORMATS, source: concatSource(parts.slice(i, i + CHUNK_SEGMENTS)) });
+        try {
+          // Conversion starts every output at the input's first timestamp. To keep one timeline across the pieces,
+          // each piece is trimmed from the stream's origin instead (a piece that starts before where the last one
+          // ended, a timestamp restart, continues the timeline instead).
+          const first = await input.getFirstTimestamp();
+          if (k === 0)
+            origin = first;
+          else if (first - origin < elapsed - 1)
+            origin = first - elapsed;
+          const conversion = await Conversion.init({ input, output, trim: { start: origin } });
+          if (!conversion.isValid)
+            throw new Error("remux: nothing to convert");
+          await conversion.execute();
+          elapsed = (await input.computeDuration()) - origin;
+        } finally {
+          input.dispose();   // frees the demuxer's caches; without it each piece's data stays in memory
+        }
+      }
+      seq = await this.appendFragments(await handle.getFile(), writable, k === 0, seq);
+      await dir.removeEntry(name);
+      // The piece is joined: its segment files are not needed any more. This keeps disk use (OPFS quota, notably
+      // Firefox's) to the segments still to do plus the output, instead of all segments plus the output.
+      for (const p of parts.slice(i, i + CHUNK_SEGMENTS)) {
+        const file = this.fileOf.get(p);
+        if (file)
+          await dir.removeEntry(file).catch(() => { });
+      }
+    }
+    await writable.close();
+  }
+
+  /** Append a fragmented MP4 to `writable`: with its header when `first`, without mfra; moof sequence numbers continue from `seq`. */
+  private async appendFragments(file: Blob, writable: FileSystemWritableFileStream, first: boolean, seq: number): Promise<number> {
+    let pos = 0;
+    while (pos < file.size) {
+      const head = new DataView(await file.slice(pos, pos + 16).arrayBuffer());
+      let size = head.getUint32(0);
+      const type = String.fromCharCode(head.getUint8(4), head.getUint8(5), head.getUint8(6), head.getUint8(7));
+      if (size === 1)
+        size = Number(head.getBigUint64(8));
+      else if (size === 0)
+        size = file.size - pos;
+      if (type === "moof") {
+        // moof > mfhd > sequence_number (at offset 8 + 8 + 4)
+        const bytes = new Uint8Array(await file.slice(pos, pos + size).arrayBuffer());
+        new DataView(bytes.buffer).setUint32(20, seq++);
+        await writable.write(bytes);
+      } else if (type === "mdat" || (first && (type === "ftyp" || type === "moov"))) {
+        for (let o = 0; o < size; o += WRITE_CHUNK)
+          await writable.write(new Uint8Array(await file.slice(pos + o, pos + Math.min(o + WRITE_CHUNK, size)).arrayBuffer()));
+      }
+      pos += size;
+    }
+    return seq;
   }
 
   /** Remux one or two inputs (separate video and audio) into one MP4 written to `writable`. */
   async MUX(videoParts: Blob[], audioParts: Blob[] | null, writable: FileSystemWritableFileStream) {
+    if (!audioParts && videoParts.length > CHUNK_SEGMENTS)
+      return this.muxChunked(videoParts, writable);
+
     const output = new Output({
       format: new Mp4OutputFormat({ fastStart: false }),   // moov at the end: 'reserve' needs maximumPacketCount, which Conversion does not give
-      // Writes are awaited one at a time (highWaterMark 1): no queue of unwritten chunks builds up in memory
-      target: new StreamTarget(new WritableStream<any>({
-        write: (chunk) => writable.write(chunk),
-        close: () => writable.close(),
-        abort: (reason) => writable.abort(reason)
-      }, { highWaterMark: 1 }), { chunked: true, chunkSize: WRITE_CHUNK })
+      target: this.streamTarget(writable)
     });
 
     if (audioParts) {
