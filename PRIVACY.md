@@ -49,4 +49,4 @@ extension's own background page, nowhere else.
 
 ## Contact
 
-TODO(release): contact address / issue tracker of this fork.
+Contact and issue tracker of this fork: https://github.com/muelli/Libre-StreamDL/issues

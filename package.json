@@ -22,7 +22,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "TODO(release): our repository URL"
+    "url": "git+https://github.com/muelli/Libre-StreamDL.git"
   },
   "keywords": [
     "stream",
@@ -40,9 +40,9 @@
   ],
   "license": "AGPL-3.0-or-later",
   "bugs": {
-    "url": "TODO(release): our issue tracker URL"
+    "url": "https://github.com/muelli/Libre-StreamDL/issues"
   },
-  "homepage": "TODO(release): our homepage URL",
+  "homepage": "https://github.com/muelli/Libre-StreamDL",
   "devDependencies": {
     "@types/m3u8-parser": "^7.2.6",
     "@typescript-eslint/eslint-plugin": "^8.69.0",

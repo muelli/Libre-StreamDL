@@ -12,7 +12,7 @@ This is a fork of [StreamDL by Hari Saksena (Antiquete)](https://gitlab.com/Anti
 extended into a free alternative to Video DownloadHelper. Firefox (MV2) is the release target on addons.mozilla.org;
 a Chromium (MV3) build exists and is tested the same way.
 
-TODO(release): homepage / repository / issue tracker of this fork.
+Homepage, repository and issue tracker: https://github.com/muelli/Libre-StreamDL
 
 ## Features
 
@@ -45,7 +45,7 @@ TODO(release): homepage / repository / issue tracker of this fork.
 
 ## Install
 
-- Firefox: from addons.mozilla.org once published (TODO(release): link), or load `.output/firefox-mv2/manifest.json`
+- Firefox: from addons.mozilla.org once published (link follows after the first release), or load `.output/firefox-mv2/manifest.json`
   as a temporary add-on in `about:debugging`.
 - Chromium: load `.output/chrome-mv3` as an unpacked extension (`chrome://extensions`, developer mode).
 

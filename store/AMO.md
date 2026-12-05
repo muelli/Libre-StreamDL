@@ -8,7 +8,7 @@ Text to paste into the AMO developer hub when submitting. Fields marked TODO nee
 |---|---|
 | Name | Libre StreamDL (slug `libre-streamdl`; distinct from the original "StreamDL" listing) |
 | Add-on URL (slug) | TODO, e.g. `streamdl-fork` (`streamdl` is taken by upstream) |
-| Add-on id | the `GECKO_ID` placeholder in `wxt.config.ts` (TODO: choose, permanent) |
+| Add-on id | `libre-streamdl@muelli.github.io` (permanent) |
 | Version | 0.1.0 |
 | Categories (Firefox) | Download Management; Photos, Music & Videos |
 | Tags | download, video, stream, hls, m3u8, dash, mpd, downloader, media, mp4 |
@@ -61,7 +61,7 @@ saves a video as a single MP4 file.
 
 Please respect copyright and the terms of the sites you use; download only what you are allowed to.
 
-Based on StreamDL by Hari Saksena (Antiquete). Source code and bug reports: TODO(link).
+Based on StreamDL by Hari Saksena (Antiquete). Source code and bug reports: https://github.com/muelli/Libre-StreamDL.
 
 ## Beschreibung (DE)
 
@@ -96,7 +96,7 @@ Symbolleiste. Ein Klick speichert ein Video als eine MP4-Datei.
 
 Bitte beachten Sie Urheberrecht und Nutzungsbedingungen der Seiten; laden Sie nur herunter, was Sie dürfen.
 
-Basiert auf StreamDL von Hari Saksena (Antiquete). Quellcode und Fehlermeldungen: TODO(Link).
+Basiert auf StreamDL von Hari Saksena (Antiquete). Quellcode und Fehlermeldungen: https://github.com/muelli/Libre-StreamDL.
 
 ## Release notes 0.1.0
 
