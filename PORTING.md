@@ -272,3 +272,29 @@ a 304 revalidation and was never detected: `onBeforeSendHeaders` does not fire f
 Content-Type, which made `detectFiletype` give up before the URL rules. Requests are now tracked from `onBeforeRequest`
 (Referer filled in by `onBeforeSendHeaders` when it fires, else the tab URL), responses handled by whichever of
 `onHeadersReceived`/`onResponseStarted` comes first, and URL rules apply without a Content-Type.
+
+## Usability (ROADMAP step 5, 2026-12-04)
+
+No new permission: "Show file" is `downloads.show` (`downloads`), "open" is `tabs.create` (none), SPA navigation is seen
+through `tabs.onUpdated` (`tabs`), the clipboard is written from the popup on a click (user activation, no
+`clipboardWrite`), settings are in `storage.local` (`storage`). The ko-fi image the old popup loaded from the web is gone
+(a remote request every time the popup opened).
+
+| Feature | State |
+|---|---|
+| Progress in bytes and time: bytes done, size (exact for files; streams: estimated per track from bytes per media second of the segments done, before that from the playlist's AVERAGE-BANDWIDTH/BANDWIDTH or DASH `@bandwidth`), speed over the last 5 s, time left, media time done/total, phase (download, writing MP4 with piece count, saving) | works (tested Chromium + Firefox: estimate within 10 % of the real size once a segment is in, speed/ETA known, percent never goes back, exact size after saving) |
+| Pause / resume on the OPFS path | works (tested both, throttled 300 MB / 140 MB fixture): requests are aborted (`AbortController`, also before the response headers arrived; before, a request still waiting for headers ran on), nothing is transferred while paused, resume continues cut segments with a Range request (bytes sent = size), output complete and decodes. Fixed: resume never handed out new segments when the workers were idle at the pause (the download hung). Pause is ignored while the MP4 is written |
+| Cancel (new): abort, delete the scratch files, back to IDLE | works (tested both: IDLE, scratch empty, no request running 1 s later, nothing saved); also during the remux (Chromium tested: stops at the next piece) |
+| Remove during a download | works (tested both: gone, scratch empty, no request running); a remux in progress is stopped first, workers terminated |
+| Stop and save (live recordings) | button only for live items; unchanged otherwise (no test of its own: the live test ends by ENDLIST) |
+| Segment errors | a failed segment is fetched again twice (after 1 s, 2 s; WARN), then the download fails with a message: "Segment 3 of 40 failed: HTTP 404 Not Found (url)"; also "Could not read the playlist: ...", "The chosen track is DRM-protected ...", "Not enough storage for the temporary files", "not saved: the save dialog was cancelled". Shown in the item with a Retry button. Tested Chromium (404 x 3 -> FAILED, message, retry -> COMPLETED; every segment failing once -> COMPLETED) |
+| Queue: at most `maxDownloads` (default 3) downloads run, more are QUEUED (new state 8) and start in order | works (tested Chromium with 1) |
+| Popup rewritten: views "This tab" (default when the tab has items) / "All" / "Downloads" with counts, newest first; per item name, host, kind, size (~estimate), duration, tags DRM/LIVE/state, quality/audio/subtitle pickers (hidden when there is no choice, locked while downloading), progress line, error, buttons Download/Resume/Pause/Stop and save/Cancel/Retry/Show file, rename, copy URL, open URL in a new tab, remove; toolbar: download all (2+ idle items shown), clear (shown items that are not running), settings | works (tested Chromium: views, arrow keys, per-tab list, DRM tag on an EME page and on the protected MPD with start disabled, quality picker reaches the engine, rename (extension kept, Escape cancels) and the saved name, copy (notice; clipboard read not allowed headless), open in a new tab, download all, clear, labels on every control); Firefox (popup framed by the test page): list, rename, start, completed state, clear |
+| Page-derived text in the popup | was inserted as HTML (a page title with markup ran in the extension page); now always `textContent` |
+| Options page (`options.html`, opens in a tab): folder inside the download folder, ask where to save (`saveAs`), file name template (`{title}` `{name}` `{host}` `{date}`, default `{title}_{name}` = old names) with example, downloads at a time, connections per download (was the +/- in the popup), minimum media size (KiB), list linked media files, theme; stored on change, restore defaults | works (tested Chromium: stored, template applied to a new item, saved into the folder, min size hides a file, queue with 1, defaults restored; Firefox: defaults shown, a change stored). `saveAs` not tested (needs a dialog) |
+| Light/dark follows the system (`prefers-color-scheme`), override in the options | works (tested Chromium: computed background differs) |
+| i18n: `browser.i18n`, `_locales/en` and `de` (all popup/options strings) | works (en tested; de has every key; German UI not driven by a test) |
+| SPA navigation (`history.pushState`): `tabs.onUpdated` with a URL no `main_frame` request explains clears the tab's items that were not downloaded; the content script reports the page again 1 s after it sees the new URL; fragment-only changes are ignored | works (tested Chromium + Firefox) |
+| `<a href="....mp4|mp3|m3u8|mpd|...">` links (top frame, at most 30 per page, setting `links`, default on); files are HEAD-checked like other DOM finds | works (tested Chromium + Firefox) |
+| `list()` only returns items that are shown (a file whose size is still being checked is not) | changed |
+| Not done | history that survives a browser restart; recovery after a service-worker restart (test that kills it); "Show file" for the subtitle file; German UI in a test; screen-reader pass beyond labels |

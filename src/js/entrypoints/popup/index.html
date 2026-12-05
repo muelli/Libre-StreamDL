@@ -1,189 +1,90 @@
 <!--
- Copyright (C) 2026 cognizance
- 
+ Copyright (C) 2026 Tobias Mueller
+
  This file is part of StreamDL.
- 
+
  StreamDL is free software: you can redistribute it and/or modify
- it under the terms of the GNU General Public License as published by
+ it under the terms of the GNU Affero General Public License as published by
  the Free Software Foundation, either version 3 of the License, or
  (at your option) any later version.
- 
+
  StreamDL is distributed in the hope that it will be useful,
  but WITHOUT ANY WARRANTY; without even the implied warranty of
  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- GNU General Public License for more details.
- 
- You should have received a copy of the GNU General Public License
+ GNU Affero General Public License for more details.
+
+ You should have received a copy of the GNU Affero General Public License
  along with StreamDL.  If not, see <https://www.gnu.org/licenses/>.
 -->
-
 <!doctype html>
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>StreamDL Downloads</title>
+    <meta name="color-scheme" content="light dark" />
+    <title>StreamDL</title>
   </head>
-  <body class="dark-mode">
-    <div class="card" style="margin: 0">
-      <header class="card-header">
-        <p class="card-header-icon">
-          <img
-            src="../../../../public/icons/icon.svg"
-            alt="Icon"
-            width="60"
-            height="60"
-          />
-        </p>
-        <p class="card-header-title">StreamDL Downloads</p>
-        <a class="card-header-controls" href="#" aria-label="more options">
-          <span
-            class="icon has-tooltip-left toggleTheme"
-            data-tooltip="Light Mode"
-            id="toggleLightMode"
-          >
-            <i class="fas fa-sun" aria-hidden="true"></i>
-          </span>
-          <span
-            class="icon has-tooltip-left toggleTheme is-hidden"
-            data-tooltip="Dark Mode"
-            id="toggleDarkMode"
-          >
-            <i class="fas fa-moon" aria-hidden="true"></i>
-          </span>
-          <span
-            class="icon has-tooltip-left"
-            data-tooltip="Clear Downloads"
-            id="clearButton"
-          >
-            <i class="fas fa-broom" aria-hidden="true"></i>
-          </span>
-          <!-- <span
-            class="icon has-tooltip-left"
-            data-tooltip="See logs"
-            id="logButton"
-          >
-            <i class="fas fa-file-lines" aria-hidden="true"></i>
-          </span> -->
-        </a>
-      </header>
-      <div class="card-content pt-0">
-        <div class="tabs is-centered">
-          <ul>
-            <li class="category is-active" id="category-all">
-              <a
-                ><span class="icon is-small"
-                  ><i class="fas fa-bars" aria-hidden="true"></i></span
-                ><span>All</span></a
-              >
-            </li>
-            <li class="category" id="category-activeTab">
-              <a
-                ><span class="icon is-small"
-                  ><i
-                    class="fas fa-window-restore"
-                    aria-hidden="true"
-                  ></i></span
-                ><span>This Tab</span></a
-              >
-            </li>
-            <li class="category" id="category-streams">
-              <a
-                ><span class="icon is-small"
-                  ><i
-                    class="fas fa-broadcast-tower"
-                    aria-hidden="true"
-                  ></i></span
-                ><span>Streams</span></a
-              >
-            </li>
-            <li class="category" id="category-videos">
-              <a
-                ><span class="icon is-small"
-                  ><i class="fas fa-film" aria-hidden="true"></i></span
-                ><span>Videos</span></a
-              >
-            </li>
-            <li class="category" id="category-subtitles">
-              <a
-                ><span class="icon is-small"
-                  ><i
-                    class="fas fa-closed-captioning"
-                    aria-hidden="true"
-                  ></i></span
-                ><span>Subtitles</span></a
-              >
-            </li>
-          </ul>
-        </div>
-        <div class="level is-mobile m-0">
-          <div class="level-left field is-grouped mb-0">
-            <div class="filters is-small has-addons">
-              <span class="tag is-dark is-uppercase has-text-weight-semibold"
-                >Filters</span
-              ><span class="tag">
-                <input
-                  class="switch is-small filter"
-                  type="checkbox"
-                  checked="checked"
-                  id="filter-active"
-                />
-                <label class="pt-0" for="filter-active">Active</label></span
-              ><span class="tag">
-                <input
-                  class="switch is-small is-link filter"
-                  type="checkbox"
-                  checked="checked"
-                  id="filter-idle"
-                />
-                <label class="pt-0" for="filter-idle">Idle</label></span
-              >
-              <span class="tag">
-                <input
-                  class="switch is-small is-success filter"
-                  type="checkbox"
-                  checked="checked"
-                  id="filter-completed"
-                />
-                <label class="pt-0" for="filter-completed">Completed</label>
-              </span>
-              <span class="tag">
-                <input
-                  class="switch is-small is-success filter"
-                  type="checkbox"
-                  checked="checked"
-                  id="filter-empty"
-                />
-                <label class="pt-0" for="filter-empty">Empty</label>
-              </span>
-            </div>
-          </div>
-          <div class="level-right" id="notify"></div>
-        </div>
-        <div class="mt-1" id="dl-entries"></div>
+  <body>
+    <header class="bar">
+      <img src="/icons/icon.svg" alt="" width="22" height="22" />
+      <h1>StreamDL</h1>
+      <div class="views" role="tablist" data-i18n-aria="viewsLabel">
+        <button type="button" role="tab" id="view-tab" data-view="tab" aria-selected="true"><span data-i18n="viewTab">This tab</span> <span class="count"></span></button>
+        <button type="button" role="tab" id="view-all" data-view="all" aria-selected="false"><span data-i18n="viewAll">All</span> <span class="count"></span></button>
+        <button type="button" role="tab" id="view-downloads" data-view="downloads" aria-selected="false"><span data-i18n="viewDownloads">Downloads</span> <span class="count"></span></button>
       </div>
-    </div>
-    <div class="footer">
-      <div class="thread-input">
-        <span class="icon has-text-primary">Threads</span>
-        <span id="threads-plus">
-          <i class="fa fa-plus"></i>
-        </span>
-        <input id="threads-input" value="1" type="number" readonly />
-        <span id="threads-minus">
-          <i class="fa fa-minus"></i>
-        </span>
-      </div>
-      <a href="https://ko-fi.com/M4M8CX3K9" target="_blank"
-        ><img
-          height="36"
-          style="border: 0px; height: 36px"
-          src="https://storage.ko-fi.com/cdn/kofi6.png?v=6"
-          border="0"
-          alt="Buy Me a Coffee at ko-fi.com"
-      /></a>
-    </div>
+      <span class="spacer"></span>
+      <button type="button" class="icon-btn" id="downloadAll" data-i18n-title="downloadAll" hidden><i class="fas fa-download" aria-hidden="true"></i></button>
+      <button type="button" class="icon-btn" id="clearButton" data-i18n-title="clearList"><i class="fas fa-broom" aria-hidden="true"></i></button>
+      <button type="button" class="icon-btn" id="optionsButton" data-i18n-title="openOptions"><i class="fas fa-gear" aria-hidden="true"></i></button>
+    </header>
 
-    <script type="module" src="index.ts"></script>
+    <main id="dl-entries" role="tabpanel" aria-labelledby="view-tab"></main>
+    <p id="empty" class="empty" hidden></p>
+    <div id="notify" role="status" aria-live="polite"></div>
+
+    <template id="entry-template">
+      <article class="entry">
+        <div class="head">
+          <i class="type fas" aria-hidden="true"></i>
+          <div class="title">
+            <span class="name"></span>
+            <form class="rename" hidden>
+              <input class="name-input" type="text" spellcheck="false" data-i18n-aria="fileName" />
+              <button type="submit" class="icon-btn" data-i18n-title="save"><i class="fas fa-check" aria-hidden="true"></i></button>
+              <button type="button" class="icon-btn rename-cancel" data-i18n-title="cancel"><i class="fas fa-xmark" aria-hidden="true"></i></button>
+            </form>
+          </div>
+          <span class="tags"></span>
+        </div>
+        <div class="meta"></div>
+        <div class="pickers">
+          <select class="q-video" data-i18n-aria="quality"></select>
+          <select class="q-audio" data-i18n-aria="audioTrack"></select>
+          <select class="q-subs" data-i18n-aria="subtitles"></select>
+        </div>
+        <div class="progress-area" hidden>
+          <progress max="1" value="0"></progress>
+          <div class="progress-text" aria-live="off"></div>
+        </div>
+        <div class="error" role="alert" hidden></div>
+        <div class="actions">
+          <button type="button" class="btn primary" data-action="start"><i class="fas fa-download" aria-hidden="true"></i> <span data-i18n="download">Download</span></button>
+          <button type="button" class="btn" data-action="resume"><i class="fas fa-play" aria-hidden="true"></i> <span data-i18n="resume">Resume</span></button>
+          <button type="button" class="btn" data-action="pause"><i class="fas fa-pause" aria-hidden="true"></i> <span data-i18n="pause">Pause</span></button>
+          <button type="button" class="btn" data-action="stop"><i class="fas fa-stop" aria-hidden="true"></i> <span data-i18n="stopSave">Stop and save</span></button>
+          <button type="button" class="btn" data-action="cancel"><i class="fas fa-ban" aria-hidden="true"></i> <span data-i18n="cancel">Cancel</span></button>
+          <button type="button" class="btn primary" data-action="retry"><i class="fas fa-rotate-right" aria-hidden="true"></i> <span data-i18n="retry">Retry</span></button>
+          <button type="button" class="btn" data-action="show"><i class="fas fa-folder-open" aria-hidden="true"></i> <span data-i18n="showFile">Show file</span></button>
+          <span class="spacer"></span>
+          <button type="button" class="icon-btn" data-action="rename" data-i18n-title="rename"><i class="fas fa-pen" aria-hidden="true"></i></button>
+          <button type="button" class="icon-btn" data-action="copy" data-i18n-title="copyUrl"><i class="fas fa-copy" aria-hidden="true"></i></button>
+          <button type="button" class="icon-btn" data-action="open" data-i18n-title="openUrl"><i class="fas fa-up-right-from-square" aria-hidden="true"></i></button>
+          <button type="button" class="icon-btn" data-action="remove" data-i18n-title="remove"><i class="fas fa-trash-can" aria-hidden="true"></i></button>
+        </div>
+      </article>
+    </template>
+
+    <script type="module" src="./index.ts"></script>
   </body>
 </html>

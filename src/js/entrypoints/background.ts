@@ -26,6 +26,7 @@ import type { DetectedReq } from "../engine/Engine";
 // chrome.* is only used in Chromium builds (no @types/chrome here)
 declare const chrome: any;
 import type { EngineHost } from "../engine/hooks";
+import { loadSettings } from "../settings";
 
 /**
  * Background: detection of downloadable responses, the hub between popup and engine, and the few things only
@@ -49,6 +50,10 @@ interface iReq {
 /** What the top frame of a tab told us about its page (content script). Cleared when the tab navigates. */
 interface TabInfo { title?: string, ogTitle?: string }
 const Tabs = new Map<number, TabInfo>();
+/** URL (without fragment) of each tab's last main_frame request, and the URL the tab showed last (SPA navigation). */
+const mainNav = new Map<number, string>();
+const pageUrl = new Map<number, string>();
+const noHash = (u: string) => u.split("#")[0];
 const Requests = new Map<string, iReq>();
 const Logs: string[] = ((globalThis as any).__streamdlLogs ??= []);   // shared with Log() in common.ts
 
@@ -56,7 +61,8 @@ function errStr(e: unknown): string {
   return e instanceof Error ? `${e.name}: ${e.message}\n${e.stack ?? ""}` : String(e);
 }
 
-var port: Browser.runtime.Port | null;
+/** Open popups (and test pages showing popup.html): engine signals go to all of them. */
+const ports = new Set<Browser.runtime.Port>();
 
 function detectFiletype(contentType: string | undefined, req: iReq) {
   // no Content-Type (e.g. a 304 revalidation of a cached playlist): only URL rules can match
@@ -138,9 +144,19 @@ async function setReferer(urls: string[], referer: string | undefined) {
   Log(LogType.TRACE, "#SW", "Referer rule for " + hosts.join(",") + " -> " + referer);
 }
 
-async function saveBlob(url: string, filename: string) {
-  const downloadId = await browser.downloads.download({ url, filename, conflictAction: "uniquify" });
-  Log(LogType.TRACE, "#SW", "downloads.download -> " + downloadId + " as " + filename);
+async function saveBlob(url: string, filename: string): Promise<number | undefined> {
+  const settings = await loadSettings();
+  const path = settings.subfolder ? settings.subfolder + "/" + filename : filename;
+  let downloadId: number;
+  try {
+    downloadId = await browser.downloads.download({ url, filename: path, conflictAction: "uniquify", ...(settings.saveAs && { saveAs: true }) });
+  } catch (e: any) {
+    // the save dialog was closed without saving (Firefox rejects; Chromium reports an interrupted download)
+    throw new Error(/cancel/i.test(String(e?.message ?? e)) ? "not saved: the save dialog was cancelled" : "the browser refused the download: " + (e?.message ?? e));
+  }
+  if (downloadId === undefined)
+    throw new Error("the browser refused the download: " + ((globalThis as any).chrome?.runtime?.lastError?.message ?? "no download id"));
+  Log(LogType.TRACE, "#SW", "downloads.download -> " + downloadId + " as " + path);
   await new Promise<void>((resolve, reject) => {
     const listener = (delta: any) => {
       if (delta.id !== downloadId || !delta.state)
@@ -150,18 +166,19 @@ async function saveBlob(url: string, filename: string) {
         resolve();
       } else if (delta.state.current === "interrupted") {
         browser.downloads.onChanged.removeListener(listener);
-        reject(new Error("download interrupted: " + delta.error?.current));
+        const why = delta.error?.current ?? "";
+        reject(new Error(why === "USER_CANCELED" ? "not saved: the save dialog or the download was cancelled" : "the browser could not write the file: " + why));
       }
     };
     browser.downloads.onChanged.addListener(listener);
     // It may have finished before the listener was attached
     browser.downloads.search({ id: downloadId }).then(([d]: any[]) => d?.state === "complete" && listener({ id: downloadId, state: { current: "complete" } } as any));
   });
+  return downloadId;
 }
 
 async function getSettings() {
-  const value = await browser.storage.local.get();
-  return { threads: Number(value.threads) || 4, ...(value.minFileSize !== undefined && { minFileSize: Number(value.minFileSize) }) };
+  return loadSettings();
 }
 
 // ---- badge: number of items of a tab ----------------------------------------------------------------------------
@@ -183,7 +200,8 @@ function refreshBadge(tabId: number) {
 
 /** Engine signals: to the popup, and badge updates. */
 function onEngineSignal(signal: any) {
-  port?.postMessage(signal);
+  for (const p of ports)
+    try { p.postMessage(signal); } catch { ports.delete(p); }
   if (signal?.type === "entryAdded")
     refreshBadge(signal.data?.entry?.tabId);
   else if (signal?.type === "entryRemoved")
@@ -321,15 +339,17 @@ export default defineBackground(() => {
   });
 
   // Popup: a port; its commands go to the engine
-  browser.runtime.onConnect.addListener(p => {
-    port = p;
-    engineCall({ op: "dump" }).catch(e => Log(LogType.ERROR, "#SW", "dump failed: " + errStr(e)));
+  browser.runtime.onConnect.addListener(port => {
+    ports.add(port);
+    // the whole list for this popup; later changes arrive as signals
+    engineCall({ op: "list" }).then(entries => { try { port.postMessage({ type: "list", data: entries }); } catch { } })
+      .catch(e => Log(LogType.ERROR, "#SW", "list failed: " + errStr(e)));
 
     port.onMessage.addListener(signal => {
       const id = signal.data?.downloadId;
       let cmd: any;
       switch (signal.type) {
-        case "start": case "pause": case "stop": case "remove":
+        case "start": case "pause": case "stop": case "remove": case "cancel":
           cmd = { op: signal.type, id }; break;
         case "rename":
           cmd = { op: "rename", id, fileName: signal.data.fileName }; break;
@@ -337,14 +357,14 @@ export default defineBackground(() => {
           cmd = { op: "select", id, video: signal.data.videoTrack, audio: signal.data.audioTrack, subtitle: signal.data.subtitle }; break;
         case "sendLogs":
           Promise.all([engineCall({ op: "logs", n: 5000 }).catch(() => []), Promise.resolve(Logs)])
-            .then(([e, sw]) => port?.postMessage({ type: "logs", data: [...sw, ...e].sort() }));
+            .then(([e, sw]) => port.postMessage({ type: "logs", data: [...sw, ...e].sort() }));
           return;
         default: return;
       }
       engineCall(cmd).catch(e => Log(LogType.ERROR, "#SW", signal.type + " failed: " + errStr(e)));
     });
 
-    port.onDisconnect.addListener(() => port = null);
+    port.onDisconnect.addListener(() => ports.delete(port));
   });
 
   // Start listening for new streams
@@ -357,6 +377,8 @@ export default defineBackground(() => {
     if (details.tabId < 0 && origin.startsWith(location.origin))
       return;
     // A new page in the tab: its list starts empty
+    if (details.type === "main_frame" && details.tabId >= 0)
+      mainNav.set(details.tabId, noHash(details.url));   // also after redirects (new onBeforeRequest per hop)
     if (details.type === "main_frame" && details.tabId >= 0 && !Requests.has(details.requestId)) {
       Tabs.delete(details.tabId);
       const tabId = details.tabId;
@@ -411,7 +433,23 @@ export default defineBackground(() => {
   browser.webRequest.onResponseStarted.addListener(onResponse, filters, ["responseHeaders"]);
   browser.webRequest.onErrorOccurred.addListener((details) => { Requests.delete(details.requestId); }, filters);
 
-  browser.tabs.onRemoved.addListener((tabId: number) => { Tabs.delete(tabId); });
+  browser.tabs.onRemoved.addListener((tabId: number) => { Tabs.delete(tabId); mainNav.delete(tabId); pageUrl.delete(tabId); });
+
+  // Single-page apps change the URL with history.pushState: no request, but a new "page" with new media. tabs.onUpdated
+  // reports the URL change (the "tabs" permission is there already; no webNavigation needed). A change that a
+  // main_frame request explains is an ordinary navigation (handled above); one in the fragment only is not a new page.
+  browser.tabs.onUpdated.addListener((tabId: number, info: any) => {
+    if (!info.url)
+      return;
+    const url = noHash(info.url);
+    const last = pageUrl.get(tabId);
+    pageUrl.set(tabId, url);
+    if (last === undefined || last === url || mainNav.get(tabId) === url)
+      return;
+    Log(LogType.TRACE, "#SW", "SPA navigation in tab " + tabId + ": " + last + " -> " + url);
+    mainNav.set(tabId, url);
+    forwardChain = forwardChain.then(() => engineCall({ op: "clearTab", tabId })).catch(e => Log(LogType.ERROR, "#SW", "clearTab failed: " + errStr(e)));
+  });
 
   // Control surface for tests and tooling (Playwright worker.evaluate, CDP Runtime.evaluate on the worker):
   //   await worker.evaluate(() => globalThis.__streamdl.list())
@@ -441,6 +479,10 @@ export default defineBackground(() => {
     start: (id: number) => engineCall({ op: "start", id }),
     pause: (id: number) => engineCall({ op: "pause", id }),
     stop: (id: number) => engineCall({ op: "stop", id }),
+    /** Abort a download and delete what it wrote (back to IDLE); resolves when the scratch files are gone. */
+    cancel: (id: number) => engineCall({ op: "cancel", id }),
+    /** Settings as the engine sees them (storage.local with defaults). */
+    settings: () => loadSettings(),
     remove: (id: number) => engineCall({ op: "remove", id }),
     rename: (id: number, fileName: string) => engineCall({ op: "rename", id, fileName }),
     /** `subtitle`: index into qualities.subtitles, -1 for none, omitted to keep the current choice. */

@@ -1,0 +1,230 @@
+{
+ "extName": {
+  "message": "StreamDL"
+ },
+ "extDescription": {
+  "message": "Download videos and streams (HLS, DASH, files) from web pages."
+ },
+ "viewsLabel": {
+  "message": "Which items to show"
+ },
+ "viewTab": {
+  "message": "This tab"
+ },
+ "viewAll": {
+  "message": "All"
+ },
+ "viewDownloads": {
+  "message": "Downloads"
+ },
+ "downloadAll": {
+  "message": "Download all shown items"
+ },
+ "clearList": {
+  "message": "Remove shown items that are not downloading"
+ },
+ "openOptions": {
+  "message": "Settings"
+ },
+ "fileName": {
+  "message": "File name"
+ },
+ "save": {
+  "message": "Save"
+ },
+ "cancel": {
+  "message": "Cancel"
+ },
+ "quality": {
+  "message": "Quality"
+ },
+ "audioTrack": {
+  "message": "Audio track"
+ },
+ "subtitles": {
+  "message": "Subtitles"
+ },
+ "download": {
+  "message": "Download"
+ },
+ "downloadAgain": {
+  "message": "Download again"
+ },
+ "resume": {
+  "message": "Resume"
+ },
+ "pause": {
+  "message": "Pause"
+ },
+ "stopSave": {
+  "message": "Stop and save"
+ },
+ "retry": {
+  "message": "Retry"
+ },
+ "showFile": {
+  "message": "Show file"
+ },
+ "rename": {
+  "message": "Rename"
+ },
+ "copyUrl": {
+  "message": "Copy address"
+ },
+ "openUrl": {
+  "message": "Open address in a new tab"
+ },
+ "remove": {
+  "message": "Remove from the list"
+ },
+ "kindVideo": {
+  "message": "Video file"
+ },
+ "kindAudio": {
+  "message": "Audio file"
+ },
+ "kindSubtitles": {
+  "message": "Subtitles"
+ },
+ "drmProtectedHint": {
+  "message": "This stream is DRM-protected. StreamDL does not download protected streams."
+ },
+ "drmPageHint": {
+  "message": "The page uses DRM (EME): this stream is probably protected and the download may fail or be unplayable."
+ },
+ "liveHint": {
+  "message": "Live stream: recorded until it ends or you stop it."
+ },
+ "protected": {
+  "message": "Protected"
+ },
+ "stateQueued": {
+  "message": "Queued"
+ },
+ "statePaused": {
+  "message": "Paused"
+ },
+ "stateCompleted": {
+  "message": "Completed"
+ },
+ "stateStopped": {
+  "message": "Stopped"
+ },
+ "stateFailed": {
+  "message": "Failed"
+ },
+ "stateFetching": {
+  "message": "Checking"
+ },
+ "noAudio": {
+  "message": "No separate audio"
+ },
+ "noSubtitles": {
+  "message": "No subtitles"
+ },
+ "subtitlesNamed": {
+  "message": "Subtitles: $1"
+ },
+ "ofSize": {
+  "message": "of $1"
+ },
+ "queuedHint": {
+  "message": "Waiting: starts when another download has finished"
+ },
+ "writingMp4": {
+  "message": "Writing the MP4 file…"
+ },
+ "savingFile": {
+  "message": "Saving the file…"
+ },
+ "recorded": {
+  "message": "$1 recorded"
+ },
+ "timeLeft": {
+  "message": "$1 left"
+ },
+ "emptyTab": {
+  "message": "Nothing found in this tab yet. Start the video on the page, then open StreamDL again."
+ },
+ "emptyAll": {
+  "message": "Nothing found yet."
+ },
+ "emptyDownloads": {
+  "message": "No downloads yet."
+ },
+ "urlCopied": {
+  "message": "Address copied"
+ },
+ "copyFailed": {
+  "message": "Could not copy the address"
+ },
+ "fileGone": {
+  "message": "The file is no longer there"
+ },
+ "optionsTitle": {
+  "message": "StreamDL settings"
+ },
+ "optSaving": {
+  "message": "Saving"
+ },
+ "optSubfolder": {
+  "message": "Folder inside the download folder"
+ },
+ "optSubfolderPlaceholder": {
+  "message": "e.g. StreamDL"
+ },
+ "optSubfolderHint": {
+  "message": "Empty: directly in the browser's download folder."
+ },
+ "optSaveAs": {
+  "message": "Ask where to save each file"
+ },
+ "optTemplate": {
+  "message": "File name"
+ },
+ "optTemplateHint": {
+  "message": "Fields: {title} page title, {name} name from the address, {host} website, {date} today's date. The extension is added."
+ },
+ "optExample": {
+  "message": "Example:"
+ },
+ "optDownloads": {
+  "message": "Downloads"
+ },
+ "optMaxDownloads": {
+  "message": "Downloads at the same time"
+ },
+ "optThreads": {
+  "message": "Parallel connections per download"
+ },
+ "optDetection": {
+  "message": "Detection"
+ },
+ "optMinSize": {
+  "message": "Ignore media files smaller than (KiB)"
+ },
+ "optLinks": {
+  "message": "List media files linked from the page"
+ },
+ "optAppearance": {
+  "message": "Appearance"
+ },
+ "optTheme": {
+  "message": "Theme"
+ },
+ "themeAuto": {
+  "message": "Like the system"
+ },
+ "themeLight": {
+  "message": "Light"
+ },
+ "themeDark": {
+  "message": "Dark"
+ },
+ "optReset": {
+  "message": "Restore defaults"
+ },
+ "optSaved": {
+  "message": "Saved"
+ }
+}

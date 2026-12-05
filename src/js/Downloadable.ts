@@ -27,7 +27,7 @@ import { Loader } from "./loaders/Loader";
 import { M3U8ELoader } from "./loaders/m3u8e";
 import { JSONDASH } from "./loaders/jsondash";
 import { MPDLoader } from "./loaders/mpd";
-import { Log, LogType } from "./common";
+import { Log, LogType, errorText } from "./common";
 
 function extOf(url: string, known: string[]): string | undefined {
   try {
@@ -48,6 +48,8 @@ export class Downloadable {
   via = "";
   /** The page uses EME: this stream is probably DRM-protected (marked only). */
   drmPage = false;
+  /** Shown in the list (a file whose size is still being checked is not, yet). */
+  announced = false;
 
   private _state: any;
   private _signalSender: (signalType: string, signalData: any) => void;
@@ -110,6 +112,7 @@ export class Downloadable {
     this.loader.emitter.on("size", this.onSize.bind(this));
     this.loader.emitter.on("paused", this.onPaused.bind(this));
     this.loader.emitter.on("stopped", this.onStopped.bind(this));
+    this.loader.emitter.on("cancelled", () => { this.state = DownloadStates.IDLE; });
   }
 
   /** Fetch download info (playlists, sizes). Never rejects: a failure puts the item into FAILED. */
@@ -118,6 +121,7 @@ export class Downloadable {
       await this.loader.fetch(tabTitle);
     } catch (e: any) {
       Log(LogType.ERROR, "#" + this.id, "fetch of " + this.source + " failed: " + (e?.message ?? e));
+      this.loader.error = "Could not read " + (this.loader.progressMode == 1 ? "the playlist" : "the file") + ": " + errorText(e);
       this.state = DownloadStates.FAILED;
     }
   }
@@ -131,42 +135,33 @@ export class Downloadable {
 
   set state(state) {
     this._state = state;
-    this._signalSender("stateChanged", {
+    this.update();
+  }
+
+  /** Everything about the item changed (or may have): the popup redraws it. */
+  update() {
+    if (!this.announced)
+      return;
+    this._signalSender("entryUpdated", {
       downloadId: this.id,
-      state: state,
+      entry: this.serialize()
     });
   }
 
   // Event handlers
   onFetched() {
-    this.state = DownloadStates.IDLE;
     this.loader.fetched = true;
-    this._signalSender("entryFetched", {
-      downloadId: this.id,
-      name: this.loader.fileName,
-      size: this.loader.progressMode == 0 ? this.loader.progress.totalBytes : this.loader.progress.segmentsStatus.length,
-      progressMode: this.loader.progressMode,
-      qualities: this.loader.getVideoStreamNames(),
-      audioQualities: this.loader.getAudioStreamNames(),
-      subtitles: this.loader.getSubtitleNames(),
-      selected: { video: this.loader.videoTrackSelected, audio: this.loader.audioTrackSelected, subtitle: this.loader.subtitleSelected }
-    });
+    this.state = DownloadStates.IDLE;
   }
   onStarted() {
-    this.state = DownloadStates.STARTED;
+    if (this.state != DownloadStates.STARTED)
+      this.state = DownloadStates.STARTED;
   }
   onCompleted() {
     this.state = DownloadStates.COMPLETED;
-    this._signalSender("downloadCompleted", {
-      downloadId: this.id,
-      filename: this.loader.fileName,
-    });
   }
   onError() {
     this.state = DownloadStates.FAILED;
-    this._signalSender("downloadFailed", {
-      downloadId: this.id,
-    });
   }
   onProgress(progress: any) {
     this._signalSender("progressChanged", {
@@ -174,12 +169,8 @@ export class Downloadable {
       progress: progress,
     });
   }
-  onSize(sizeMeta: any) {
-    this._signalSender("sizeChanged", {
-      downloadId: this.id,
-      size: sizeMeta.size,
-      progressMode: sizeMeta.progressMode
-    });
+  onSize() {
+    this.update();
   }
   onPaused() {
     this.state = DownloadStates.PAUSED;
@@ -205,7 +196,23 @@ export class Downloadable {
   }
 
   pauseDownload() {
-    this.loader.pause();
+    if (this.state == DownloadStates.STARTED || this.state == DownloadStates.INITIALIZING)
+      this.loader.pause();
+  }
+
+  /** Waits for a free slot (Engine queue). */
+  queue() {
+    this.loader.error = "";
+    this.state = DownloadStates.QUEUED;
+  }
+
+  /** Abort and delete what was downloaded; back to IDLE. */
+  async cancelDownload() {
+    if (this.state == DownloadStates.QUEUED) {
+      this.state = DownloadStates.IDLE;
+      return;
+    }
+    await this.loader.cancel();
   }
 
   stopDownload() {
@@ -213,22 +220,33 @@ export class Downloadable {
   }
 
   serialize() {
-    let serializedObject = {
+    const video = this.loader.getVideoStreamNames();
+    const p = this.loader.publicProgress();
+    return {
       id: this.id,
       type: this.type,
       url: this.source,
       fileName: this.loader.fileName,
-      progress: this.loader.progress,
+      progress: p,
       progressMode: this.loader.progressMode,
       state: this.state,
       tabId: this.tabId,
       via: this.via,
-      drm: this.drmPage || this.loader.getVideoStreamNames().some((n: string) => n.includes("[DRM]")),
+      drm: this.drmPage || video.some((n: string) => n.includes("[DRM]")),
+      /** The chosen tracks are protected: a start is refused. */
+      protected: [video[this.loader.videoTrackSelected], this.loader.getAudioStreamNames()[this.loader.audioTrackSelected]].some(n => n?.includes("[DRM]")),
+      live: video.some((n: string) => n.includes("[LIVE]")),
+      startable: this.type !== FileTypes.ENC1_SOURCE && this.type !== FileTypes.ENC1_REF,
       fetched: this.loader.fetched,
-      qualities: { video: this.loader.getVideoStreamNames(), audio: this.loader.getAudioStreamNames(), subtitles: this.loader.getSubtitleNames() },
+      error: this.loader.error,
+      downloadId: this.loader.downloadId,
+      /** Estimated (or exact) size in bytes and media duration in seconds; null when unknown. */
+      size: Number.isFinite(p.size) ? p.size : (this.loader.progress.totalBytes > 0 ? this.loader.progress.totalBytes : null),
+      sizeExact: p.sizeExact,
+      duration: Number.isFinite(p.totalSeconds) ? p.totalSeconds : null,
+      qualities: { video, audio: this.loader.getAudioStreamNames(), subtitles: this.loader.getSubtitleNames() },
       selected: { video: this.loader.videoTrackSelected, audio: this.loader.audioTrackSelected, subtitle: this.loader.subtitleSelected }
     };
-    return serializedObject;
   }
 
   destroy() {

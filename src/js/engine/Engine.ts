@@ -22,7 +22,7 @@
 import { Downloadable } from "../Downloadable";
 import { FileTypes } from "../FileTypes";
 import { DownloadStates } from "../DownloadStates";
-import { Log, LogType } from "../common";
+import { Log, LogType, safeFilename } from "../common";
 import { listScratch } from "../loaders/Scratch";
 import { EngineHost, hooks } from "./hooks";
 
@@ -40,6 +40,8 @@ export interface DetectedReq {
   size?: number;
 }
 
+/** States that take one of the `maxDownloads` slots. */
+const ACTIVE = new Set([DownloadStates.INITIALIZING, DownloadStates.STARTED]);
 const FILE_TYPES = new Set([FileTypes.VIDEO_FILE, FileTypes.AUDIO_FILE]);
 const STREAM_TYPES = new Set([FileTypes.VIDEO_M3U8_REMOTE, FileTypes.VIDEO_M3U8_INLINE, FileTypes.VIDEO_DASH_XML, FileTypes.VIDEO_DASH_JSON]);
 /** Media files below this size are tracking pixels, ad beacons, UI sounds or probes, not downloads (settings: minFileSize). */
@@ -112,7 +114,12 @@ export class Engine {
     const id = this.Downloadables.length;
     let d: Downloadable;
     try {
-      d = new Downloadable(id, req.source, req.tabId, req.fileType, req.referer, (type, data) => hooks.host.emit({ type, data }));
+      d = new Downloadable(id, req.source, req.tabId, req.fileType, req.referer, (type, data) => {
+        hooks.host.emit({ type, data });
+        // a download ended or paused: a queued one may start
+        if (type === "entryUpdated" && !ACTIVE.has(data.entry.state))
+          this.schedulePump();
+      });
     } catch (e) {
       Log(LogType.ERROR, req.id, "Downloadable constructor threw for " + req.source + ": " + errStr(e));
       return;
@@ -135,11 +142,13 @@ export class Engine {
         delete this.Downloadables[id];
         return;
       }
+      d.announced = true;
       hooks.host.emit({ type: "entryAdded", data: { downloadId: id, entry: d.serialize() } });
       Log(LogType.SUCCESS, req.id, "LISTING", { source: req.source, type: req.fileType, via: req.via, size });
       return;
     }
     this.Downloadables.push(d);
+    d.announced = true;
     hooks.host.emit({ type: "entryAdded", data: { downloadId: id, entry: d.serialize() } });
     Log(LogType.SUCCESS, req.id, "LISTING", req.fileType !== FileTypes.VIDEO_M3U8_INLINE && { source: req.source, type: req.fileType, via: req.via });
     await d.start0(req.tabTitle);
@@ -192,7 +201,7 @@ export class Engine {
     for (const d of this.Downloadables)
       if (d && d.tabId === tabId && STREAM_TYPES.has(d.type) && !d.drmPage) {
         d.drmPage = true;
-        hooks.host.emit({ type: "drmChanged", data: { downloadId: d.id, drm: true } });
+        d.update();
       }
   }
 
@@ -208,6 +217,55 @@ export class Engine {
     if (!d)
       throw new Error("no such item: " + id);
     return d;
+  }
+
+  private async maxDownloads(): Promise<number> {
+    try {
+      return Math.max(1, Number((await hooks.host.getSettings()).maxDownloads) || 3);
+    } catch {
+      return 3;
+    }
+  }
+
+  private activeCount(): number {
+    return this.Downloadables.filter(d => d && ACTIVE.has(d.state)).length;
+  }
+
+  /** Start, resume or (when `maxDownloads` are running) queue a download. */
+  private async start(d: Downloadable) {
+    if (ACTIVE.has(d.state) || d.state == DownloadStates.FETCHING || d.state == DownloadStates.QUEUED)
+      return;
+    if (d.state != DownloadStates.PAUSED && this.activeCount() >= await this.maxDownloads()) {
+      Log(LogType.TRACE, "#" + d.id, "QUEUED (maximum number of downloads running)");
+      d.queue();
+      return;
+    }
+    d.startDownload();
+  }
+
+  private pumpTimer?: ReturnType<typeof setTimeout>;
+  private schedulePump() {
+    this.pumpTimer ??= setTimeout(() => { this.pumpTimer = undefined; void this.pump(); }, 0);
+  }
+
+  /** Start queued downloads (oldest first) while slots are free. */
+  private async pump() {
+    const max = await this.maxDownloads();
+    for (const d of this.Downloadables)
+      if (d && d.state == DownloadStates.QUEUED && this.activeCount() < max)
+        d.startDownload();
+  }
+
+  private rename(d: Downloadable, fileName: string) {
+    const old = d.loader.fileName;
+    const ext = old.match(/\.[A-Za-z0-9]{1,5}$/)?.[0] ?? "";
+    let name = safeFilename(String(fileName ?? "").trim());
+    if (!name)
+      return;
+    if (ext && !name.toLowerCase().endsWith(ext.toLowerCase()))
+      name += ext;
+    d.loader.fileName = name;
+    d.update();
   }
 
   select(id: number, videoTrack: number, audioTrack: number, subtitle?: number) {
@@ -239,22 +297,23 @@ export class Engine {
     const id = cmd.id !== undefined ? Number(cmd.id) : undefined;
     switch (cmd.op) {
       case "detected": await this.detected(cmd.req); return;
-      case "start": this.item(id!).startDownload(); return;
+      case "start": return this.start(this.item(id!));
       case "pause": this.item(id!).pauseDownload(); return;
       case "stop": this.item(id!).stopDownload(); return;
+      case "cancel": return this.item(id!).cancelDownload();
       case "remove": this.remove(id!); return;
       case "clearTab": return this.queued(() => this.clearTab(Number(cmd.tabId)));
       case "mse": return this.queued(() => this.mse(Number(cmd.tabId)));
       case "drm": return this.queued(() => this.drm(Number(cmd.tabId)));
       case "tabs": return { mse: [...this.mseTabs], drm: [...this.drmTabs] };
-      case "rename": this.item(id!).loader.fileName = cmd.fileName; return;
+      case "rename": this.rename(this.item(id!), cmd.fileName); return;
       case "select": this.select(id!, cmd.video, cmd.audio, cmd.subtitle); return;
       case "dump":
         for (const d of this.Downloadables)
-          if (d)
+          if (d?.announced)
             hooks.host.emit({ type: "entryAdded", data: { downloadId: d.id, entry: d.serialize() } });
         return;
-      case "list": return this.Downloadables.filter(Boolean).map(d => d.serialize());
+      case "list": return this.Downloadables.filter(d => d?.announced).map(d => d.serialize());
       case "get": return this.Downloadables[id!]?.serialize() ?? null;
       case "waitFor": return this.waitFor(id!, cmd.state, cmd.timeoutMs);
       case "logs": return ((globalThis as any).__streamdlLogs ?? []).slice(-(cmd.n ?? 200));

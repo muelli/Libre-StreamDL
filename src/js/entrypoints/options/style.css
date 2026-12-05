@@ -1,0 +1,41 @@
+/*
+ * Copyright (C) 2026 Tobias Mueller
+ *
+ * This file is part of StreamDL.
+ *
+ * StreamDL is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * StreamDL is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with StreamDL.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+body { width: auto; max-height: none; overflow: visible; }
+main { max-width: 640px; margin: 0 auto; padding: 16px; }
+h1 { font-size: 18px; }
+fieldset { border: 1px solid var(--border); border-radius: 6px; background: var(--card); margin: 0 0 12px; padding: 8px 12px 10px; }
+legend { font-weight: 600; padding: 0 4px; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 8px 0 2px; }
+.row.check { justify-content: flex-start; gap: 6px; }
+.row input[type="text"] { flex: 1; max-width: 320px; }
+input[type="text"], input[type="number"], select {
+  font: inherit;
+  padding: 3px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text);
+}
+input[type="number"] { width: 90px; }
+.hint { color: var(--muted); font-size: 12px; margin: 2px 0 6px; }
+code { font-size: 12px; background: var(--bg); padding: 1px 4px; border-radius: 3px; }
+.buttons { display: flex; align-items: center; gap: 10px; }
+.buttons button { font: inherit; padding: 4px 10px; border: 1px solid var(--border); border-radius: 4px; background: var(--card); cursor: pointer; }
+#status { color: var(--ok); }

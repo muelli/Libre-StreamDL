@@ -1,0 +1,232 @@
+/*
+ * Copyright (C) 2026 Tobias Mueller
+ *
+ * This file is part of StreamDL.
+ *
+ * StreamDL is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * StreamDL is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with StreamDL.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+:root {
+  --bg: #f4f6f9;
+  --card: #ffffff;
+  --text: #1c2430;
+  --muted: #5b6574;
+  --border: #d9dee6;
+  --accent: #1d63d8;
+  --accent-text: #ffffff;
+  --accent-soft: #e3ecfb;
+  --ok: #17803d;
+  --warn: #9a5b00;
+  --warn-bg: #fff3d6;
+  --bad: #b42318;
+  --bad-bg: #fde8e6;
+  --focus: #1d63d8;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #111721;
+    --card: #1a2230;
+    --text: #e6eaf0;
+    --muted: #9aa5b5;
+    --border: #2d3748;
+    --accent: #5b9bff;
+    --accent-text: #0b1220;
+    --accent-soft: #1f3150;
+    --ok: #4ccb7a;
+    --warn: #f3b950;
+    --warn-bg: #3a2c10;
+    --bad: #ff8a80;
+    --bad-bg: #3d1a18;
+    --focus: #8ab8ff;
+    color-scheme: dark;
+  }
+}
+
+:root[data-theme="dark"] {
+  --bg: #111721;
+  --card: #1a2230;
+  --text: #e6eaf0;
+  --muted: #9aa5b5;
+  --border: #2d3748;
+  --accent: #5b9bff;
+  --accent-text: #0b1220;
+  --accent-soft: #1f3150;
+  --ok: #4ccb7a;
+  --warn: #f3b950;
+  --warn-bg: #3a2c10;
+  --bad: #ff8a80;
+  --bad-bg: #3d1a18;
+  --focus: #8ab8ff;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  width: 460px;
+  min-height: 160px;
+  max-height: 590px;
+  overflow-y: auto;
+  background: var(--bg);
+  color: var(--text);
+  font: 13px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, Cantarell, sans-serif;
+}
+
+[hidden] { display: none !important; }
+
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+
+.bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  background: var(--card);
+  border-bottom: 1px solid var(--border);
+}
+/* the logo says it; the name stays for screen readers */
+.bar h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.spacer { flex: 1; }
+
+.views { display: flex; gap: 2px; background: var(--bg); border-radius: 6px; padding: 2px; }
+.views [role="tab"] {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  padding: 4px 8px;
+  border-radius: 4px;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.views [role="tab"][aria-selected="true"] { background: var(--card); color: var(--text); font-weight: 600; box-shadow: 0 0 0 1px var(--border); }
+.views .count:not(:empty) {
+  display: inline-block;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: 11px;
+  text-align: center;
+}
+
+button { font: inherit; color: inherit; }
+
+.icon-btn {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  border-radius: 4px;
+  padding: 3px 6px;
+  cursor: pointer;
+}
+.icon-btn:hover { color: var(--text); background: var(--bg); border-color: var(--border); }
+
+.btn {
+  border: 1px solid var(--border);
+  background: var(--card);
+  border-radius: 4px;
+  padding: 3px 9px;
+  cursor: pointer;
+}
+.btn:hover { border-color: var(--accent); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
+#dl-entries { padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+
+.entry {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 9px 6px;
+}
+.entry[data-state="FAILED"] { border-color: var(--bad); }
+
+.head { display: flex; align-items: flex-start; gap: 7px; }
+.head .type { color: var(--muted); margin-top: 2px; width: 16px; text-align: center; }
+.title { flex: 1; min-width: 0; }
+.name { display: block; font-weight: 600; word-break: break-all; cursor: text; }
+.rename { display: flex; gap: 3px; }
+.rename input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  padding: 2px 5px;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text);
+}
+.tags { display: flex; gap: 3px; flex-shrink: 0; }
+.tag { font-size: 10.5px; font-weight: 700; padding: 1px 5px; border-radius: 3px; background: var(--accent-soft); white-space: nowrap; }
+.tag-drm { background: var(--warn-bg); color: var(--warn); }
+.tag-live { background: var(--bad-bg); color: var(--bad); }
+.tag-done { color: var(--ok); }
+.tag-failed { background: var(--bad-bg); color: var(--bad); }
+.tag-paused, .tag-queued { background: var(--warn-bg); color: var(--warn); }
+
+.meta { color: var(--muted); font-size: 12px; margin: 2px 0 0 23px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.pickers { display: flex; flex-wrap: wrap; gap: 4px; margin: 5px 0 0 23px; }
+.pickers select {
+  max-width: 100%;
+  font: inherit;
+  font-size: 12px;
+  padding: 2px 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--card);
+  color: var(--text);
+}
+
+.progress-area { margin: 6px 0 0 23px; }
+.progress-area progress { width: 100%; height: 8px; accent-color: var(--accent); }
+.progress-text { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+
+.error {
+  margin: 6px 0 0 23px;
+  padding: 4px 6px;
+  border-radius: 4px;
+  background: var(--bad-bg);
+  color: var(--bad);
+  font-size: 12px;
+  word-break: break-word;
+}
+
+.actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin: 6px 0 0 23px; }
+
+.empty { color: var(--muted); padding: 24px 18px; text-align: center; margin: 0; }
+
+#notify {
+  position: fixed;
+  left: 50%;
+  bottom: 10px;
+  transform: translateX(-50%);
+  padding: 4px 10px;
+  border-radius: 4px;
+  background: var(--text);
+  color: var(--bg);
+  opacity: 0;
+  transition: opacity 0.2s;
+  pointer-events: none;
+}
+#notify.show { opacity: 0.92; }

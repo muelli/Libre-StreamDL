@@ -308,9 +308,9 @@ export class M3U8Loader extends Loader {
       throw new Error("master playlist: none of the variant playlists could be loaded");
 
     // Audio tracks: renditions first, then audio-only layers, then "None"
-    const audioSources: { name: string, url: string, info: MediaInfo & { lastMap: string }, group?: string, isDefault?: boolean }[] = [
+    const audioSources: { name: string, url: string, info: MediaInfo & { lastMap: string }, group?: string, isDefault?: boolean, bandwidth?: number }[] = [
       ...renditions.filter(has).map(r => ({ name: r.name, url: r.url, info: r.info!, group: r.group, isDefault: r.isDefault })),
-      ...audioLayers.map(l => ({ name: "Audio " + l.name, url: l.url, info: l.info! }))
+      ...audioLayers.map(l => ({ name: "Audio " + l.name, url: l.url, info: l.info!, bandwidth: l.bandwidth || undefined }))
     ];
 
     // Video tracks; an audio-only master (no video layers) offers its audio as the "video" track
@@ -320,10 +320,12 @@ export class M3U8Loader extends Loader {
     videoSources.forEach(l => {
       const id = this.addVideoTrack(l.name + (l.info!.live ? " [LIVE]" : ""));
       this.attach(this.muxTracks.videoTracks[id], l.url, l.info!);
+      this.muxTracks.videoTracks[id].bandwidth = l.bandwidth || undefined;   // the variant's total, audio renditions included
     });
     for (const a of audioSources) {
       const id = this.addAudioTrack(a.name);
       this.attach(this.muxTracks.audioTracks[id], a.url, a.info);
+      this.muxTracks.audioTracks[id].bandwidth = a.bandwidth;
     }
     const noneId = this.addAudioTrack("None");
 
@@ -356,7 +358,7 @@ export class M3U8Loader extends Loader {
   async start() {
     if (this.protectedTracks.has(this.videoTrack) || (this.audioTrack && this.protectedTracks.has(this.audioTrack))) {
       Log(LogType.WARN, "#m3u8", "the chosen track is protected (SAMPLE-AES / DRM): not downloaded");
-      this.interruptDownload();
+      this.interruptDownload("The chosen track is DRM-protected (SAMPLE-AES or a DRM key format); StreamDL does not download protected streams.");
       return;
     }
     await super.start();
@@ -441,13 +443,18 @@ export class M3U8Loader extends Loader {
     super.stop();
   }
 
+  cancel() {
+    this.endLive();
+    return super.cancel();
+  }
+
   discard() {
     this.endLive();
     super.discard();
   }
 
-  interruptDownload() {
+  interruptDownload(reason?: string) {
     this.endLive();
-    super.interruptDownload();
+    super.interruptDownload(reason);
   }
 }

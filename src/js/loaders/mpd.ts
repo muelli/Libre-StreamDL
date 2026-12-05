@@ -200,7 +200,7 @@ export class MPDLoader extends Loader {
   async start() {
     if (this.protectedTracks.has(this.videoTrack) || (this.audioTrack && this.protectedTracks.has(this.audioTrack))) {
       Log(LogType.WARN, "#mpd", "the chosen track is protected (DRM, ContentProtection): not downloaded");
-      this.interruptDownload();
+      this.interruptDownload("The chosen track is DRM-protected (ContentProtection); StreamDL does not download protected streams.");
       return;
     }
     return super.start();
@@ -467,12 +467,14 @@ export class MPDLoader extends Loader {
     videoSources.forEach(t => {
       const id = this.addVideoTrack(t.name);
       this.muxTracks.videoTracks[id].segments = t.segments;
+      this.muxTracks.videoTracks[id].bandwidth = t.rep.bandwidth || undefined;
       if (t.isProtected)
         this.protectedTracks.add(this.muxTracks.videoTracks[id]);
     });
     audioSources.forEach(t => {
       const id = this.addAudioTrack(t.name);
       this.muxTracks.audioTracks[id].segments = t.segments;
+      this.muxTracks.audioTracks[id].bandwidth = t.rep.bandwidth || undefined;
       if (t.isProtected)
         this.protectedTracks.add(this.muxTracks.audioTracks[id]);
     });

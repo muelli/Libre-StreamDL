@@ -26,7 +26,9 @@
  *    network detection sees; script-fetched files of such a page are its segments);
  *  - that a media element has MediaKeys attached (EME, i.e. DRM): its streams are marked, nothing is worked around;
  *  - the top frame's title and og:title (file names);
- *  - an inline HLS playlist in the page source (VOD only, once).
+ *  - an inline HLS playlist in the page source (VOD only, once);
+ *  - links to media files (<a href="....mp4">, settings: links), at most MAX_LINKS per page;
+ *  - after a single-page-app navigation (URL changed without a reload) everything again, for the new "page".
  * Read-only: nothing in the page is changed, no page script is injected.
  */
 export default defineContentScript({
@@ -36,6 +38,11 @@ export default defineContentScript({
   main() {
     const reported = new Set<string>();
     let mse = false, drm = false, titleSent = false;
+    const MAX_LINKS = 30;
+    const MEDIA_LINK = /\.(mp4|m4v|webm|mkv|mov|ogv|mp3|m4a|aac|ogg|oga|opus|flac|wav|m3u8|mpd)$/i;
+    let linkCount = 0;
+    let linksWanted = false;
+    browser.storage.local.get("links").then(v => { linksWanted = v.links !== false; if (linksWanted) soon(); }).catch(() => { });
 
     const send = (m: any) => browser.runtime.sendMessage({ type: "content-media", ...m }).catch(() => { /* extension reloaded */ });
 
@@ -63,6 +70,18 @@ export default defineContentScript({
 
     function scan() {
       const media: { url: string, tag: string }[] = [];
+      if (linksWanted && window === window.top)
+        for (const a of document.querySelectorAll<HTMLAnchorElement>("a[href]")) {
+          if (linkCount >= MAX_LINKS)
+            break;
+          let path = "";
+          try { path = new URL(a.href).pathname; } catch { continue; }
+          if (/^https?:/i.test(a.href) && MEDIA_LINK.test(path) && !reported.has(a.href)) {
+            reported.add(a.href);
+            linkCount++;
+            media.push({ url: a.href, tag: "a" });
+          }
+        }
       let newMse = false, newDrm = false;
       for (const el of document.querySelectorAll<HTMLMediaElement>("video, audio")) {
         const tag = el.localName;
@@ -91,11 +110,12 @@ export default defineContentScript({
 
     new MutationObserver(records => {
       for (const r of records)
-        if (r.type === "attributes" || [...r.addedNodes].some(n => n.nodeType === 1 && ((n as Element).matches("video, audio, source") || (n as Element).querySelector?.("video, audio")))) {
+        if (r.type === "attributes" || [...r.addedNodes].some(n => n.nodeType === 1 && ((n as Element).matches("video, audio, source") || (n as Element).querySelector?.("video, audio")
+          || (linksWanted && ((n as Element).matches("a[href]") || (n as Element).querySelector?.("a[href]")))))) {
           soon();
           return;
         }
-    }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["src"] });
+    }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["src", "href"] });
 
     // media events do not bubble: listen in the capture phase. "encrypted" = EME init data in the stream.
     for (const ev of ["loadstart", "loadedmetadata", "play"])
@@ -114,6 +134,26 @@ export default defineContentScript({
     // the og:title may be set by script after load
     if (window === window.top)
       setTimeout(() => { send(pageInfo()); }, 1500);
+
+    // Single-page app: the URL changes without a new document. The background drops the old page's items when the
+    // tab reports the new URL; a moment later everything still in the page is reported again, with the new title.
+    if (window === window.top) {
+      let href = location.href.split("#")[0];
+      setInterval(() => {
+        const now = location.href.split("#")[0];
+        if (now === href)
+          return;
+        href = now;
+        setTimeout(() => {
+          reported.clear();
+          linkCount = 0;
+          mse = drm = false;
+          titleSent = false;
+          scan();
+          setTimeout(() => send(pageInfo()), 1500);
+        }, 1000);
+      }, 1000);
+    }
 
     // inline HLS playlist (VOD) in the page source
     const match = document.documentElement.innerHTML.match(/#EXTM3U[\s\S]*?#EXT-X-ENDLIST/);

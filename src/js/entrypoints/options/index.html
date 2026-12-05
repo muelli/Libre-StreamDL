@@ -1,0 +1,73 @@
+<!--
+ Copyright (C) 2026 Tobias Mueller
+
+ This file is part of StreamDL.
+
+ StreamDL is free software: you can redistribute it and/or modify
+ it under the terms of the GNU Affero General Public License as published by
+ the Free Software Foundation, either version 3 of the License, or
+ (at your option) any later version.
+
+ StreamDL is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU Affero General Public License for more details.
+
+ You should have received a copy of the GNU Affero General Public License
+ along with StreamDL.  If not, see <https://www.gnu.org/licenses/>.
+-->
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="manifest.open_in_tab" content="true" />
+    <title>StreamDL</title>
+  </head>
+  <body>
+    <main>
+      <h1 data-i18n="optionsTitle">StreamDL settings</h1>
+      <form id="settings">
+        <fieldset>
+          <legend data-i18n="optSaving">Saving</legend>
+          <label class="row" for="subfolder"><span data-i18n="optSubfolder">Folder inside the download folder</span>
+            <input id="subfolder" name="subfolder" type="text" data-i18n-placeholder="optSubfolderPlaceholder" /></label>
+          <p class="hint" data-i18n="optSubfolderHint">Empty: directly in the browser's download folder.</p>
+          <label class="row check" for="saveAs"><input id="saveAs" name="saveAs" type="checkbox" /> <span data-i18n="optSaveAs">Ask where to save each file</span></label>
+          <label class="row" for="filenameTemplate"><span data-i18n="optTemplate">File name</span>
+            <input id="filenameTemplate" name="filenameTemplate" type="text" /></label>
+          <p class="hint" data-i18n="optTemplateHint">Fields: {title} page title, {name} name from the address, {host} website, {date} today. The extension is added.</p>
+          <p class="hint"><span data-i18n="optExample">Example:</span> <code id="example"></code></p>
+        </fieldset>
+        <fieldset>
+          <legend data-i18n="optDownloads">Downloads</legend>
+          <label class="row" for="maxDownloads"><span data-i18n="optMaxDownloads">Downloads at the same time</span>
+            <input id="maxDownloads" name="maxDownloads" type="number" min="1" max="10" /></label>
+          <label class="row" for="threads"><span data-i18n="optThreads">Parallel connections per download</span>
+            <input id="threads" name="threads" type="number" min="1" max="16" /></label>
+        </fieldset>
+        <fieldset>
+          <legend data-i18n="optDetection">Detection</legend>
+          <label class="row" for="minFileSizeKiB"><span data-i18n="optMinSize">Ignore media files smaller than (KiB)</span>
+            <input id="minFileSizeKiB" name="minFileSizeKiB" type="number" min="0" max="1048576" /></label>
+          <label class="row check" for="links"><input id="links" name="links" type="checkbox" /> <span data-i18n="optLinks">List media files linked from the page</span></label>
+        </fieldset>
+        <fieldset>
+          <legend data-i18n="optAppearance">Appearance</legend>
+          <label class="row" for="theme"><span data-i18n="optTheme">Theme</span>
+            <select id="theme" name="theme">
+              <option value="auto" data-i18n="themeAuto">Like the system</option>
+              <option value="light" data-i18n="themeLight">Light</option>
+              <option value="dark" data-i18n="themeDark">Dark</option>
+            </select></label>
+        </fieldset>
+        <p class="buttons">
+          <button type="button" id="reset" data-i18n="optReset">Restore defaults</button>
+          <span id="status" role="status" aria-live="polite"></span>
+        </p>
+      </form>
+    </main>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

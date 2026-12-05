@@ -26,6 +26,23 @@ export function sizeToString(size: number, progressMode: number) {
   return size > 0 ? (progressMode == 0 ? prettyBytes(Number(size)) : `${size} Segments`) : (size < 0 ? "Unknown" : "Empty")
 }
 
+/** A response that is not 2xx; the message is what the popup shows ("HTTP 404 Not Found"). */
+export class HttpError extends Error {
+  constructor(public status: number, statusText: string) {
+    super(("HTTP " + status + " " + (statusText || "")).trim());
+    this.name = "HttpError";
+  }
+}
+
+/** Short text for an error, for the popup: the message without stack; network failures named as such. */
+export function errorText(e: unknown): string {
+  const any = e as any;
+  const msg = String(any?.message ?? any ?? "unknown error").split("\n")[0];
+  if (any?.name === "TypeError" && /fetch|NetworkError/i.test(msg))
+    return "network error (" + msg + ")";
+  return any?.name && any.name !== "Error" && any.name !== "HttpError" && !msg.startsWith(any.name) ? any.name + ": " + msg : msg;
+}
+
 export async function safeFetch(url: string, referer: string | undefined, options?: RequestInit) {
   try {
     const response = await fetch(url, {
@@ -39,9 +56,11 @@ export async function safeFetch(url: string, referer: string | undefined, option
     if (response.ok == true) {
       return response;
     } else {
-      throw Error("Error in fetch(" + response.status + "): " + response.statusText);
+      throw new HttpError(response.status, response.statusText);
     }
   } catch (err: any) {
+    if (err?.name === "AbortError")
+      throw err;
     console.error("Fetch hard fail:", {
       url: url,
       error: (err as Error).message,

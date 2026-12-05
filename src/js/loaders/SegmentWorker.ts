@@ -39,6 +39,9 @@ let inFlight = false;
 /** Bumped on every pause, clear and new segment: a download loop that sees another value stops. */
 let generation = 0;
 let stream: ReadableStreamDefaultReader<Uint8Array<ArrayBufferLike>> | undefined;
+/** Aborts the request in flight (pause, clear, a new segment): also one that has not answered yet, so no request
+ * of a paused or cancelled download keeps running. */
+let controller: AbortController | undefined;
 let access: any;   // FileSystemSyncAccessHandle of the segment file, open while the segment is in flight
 
 // Progress of the current segment
@@ -151,6 +154,7 @@ function set(index: number, urlSet: string, refererSet: string, rangeSet: { star
     paused = false;
     inFlight = true;
     generation++;
+    abortRequest();
     closeAccess();   // a segment left open by an earlier one is abandoned
     resetProgress(strip);
     begin(true);
@@ -183,7 +187,8 @@ async function begin(fresh: boolean) {
         else if (raw > 0)
             init = { headers: { Range: `bytes=${raw}-` } };
 
-        let res = await safeFetch(url, referer, init);
+        controller = new AbortController();
+        let res = await safeFetch(url, referer, { ...init, signal: controller.signal });
         if (gen !== generation)
             throw null;
         if (res.status === 200 && raw > 0) {
@@ -257,11 +262,13 @@ async function begin(fresh: boolean) {
         inFlight = false;
 
         sendMessage("complete", {
-            size: written
+            size: written,
+            raw
         });
     }
     catch (e: any) {
-        if (e !== null) {
+        // null: stopped on purpose; a request aborted by pause/clear rejects with an AbortError: also on purpose
+        if (e !== null && gen === generation && !paused) {
             console.error(e?.message);
             closeAccess();
             inFlight = false;
@@ -277,7 +284,7 @@ onmessage = (e) => {
     else if (e.data.message == "pause") {
         paused = true;
         generation++;
-        stream?.cancel().catch(() => { });
+        abortRequest();
     }
     else if (e.data.message == "resume") {
         paused = false;
@@ -293,11 +300,18 @@ onmessage = (e) => {
         keyInfo = undefined;
         paused = false;
         inFlight = false;
-        stream?.cancel().catch(() => { });
+        abortRequest();
         closeAccess();
         resetProgress(false);
         postMessage({ message: "cleared" });
     }
+}
+
+function abortRequest() {
+    stream?.cancel().catch(() => { });
+    stream = undefined;
+    controller?.abort();
+    controller = undefined;
 }
 
 function sendMessage(message: string, data: any = {}) {

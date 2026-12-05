@@ -1,0 +1,230 @@
+{
+ "extName": {
+  "message": "StreamDL"
+ },
+ "extDescription": {
+  "message": "Videos und Streams (HLS, DASH, Dateien) von Webseiten herunterladen."
+ },
+ "viewsLabel": {
+  "message": "Welche Einträge angezeigt werden"
+ },
+ "viewTab": {
+  "message": "Dieser Tab"
+ },
+ "viewAll": {
+  "message": "Alle"
+ },
+ "viewDownloads": {
+  "message": "Downloads"
+ },
+ "downloadAll": {
+  "message": "Alle angezeigten Einträge herunterladen"
+ },
+ "clearList": {
+  "message": "Angezeigte Einträge entfernen, die nicht gerade laden"
+ },
+ "openOptions": {
+  "message": "Einstellungen"
+ },
+ "fileName": {
+  "message": "Dateiname"
+ },
+ "save": {
+  "message": "Speichern"
+ },
+ "cancel": {
+  "message": "Abbrechen"
+ },
+ "quality": {
+  "message": "Qualität"
+ },
+ "audioTrack": {
+  "message": "Tonspur"
+ },
+ "subtitles": {
+  "message": "Untertitel"
+ },
+ "download": {
+  "message": "Herunterladen"
+ },
+ "downloadAgain": {
+  "message": "Erneut herunterladen"
+ },
+ "resume": {
+  "message": "Fortsetzen"
+ },
+ "pause": {
+  "message": "Pause"
+ },
+ "stopSave": {
+  "message": "Beenden und speichern"
+ },
+ "retry": {
+  "message": "Erneut versuchen"
+ },
+ "showFile": {
+  "message": "Datei zeigen"
+ },
+ "rename": {
+  "message": "Umbenennen"
+ },
+ "copyUrl": {
+  "message": "Adresse kopieren"
+ },
+ "openUrl": {
+  "message": "Adresse in neuem Tab öffnen"
+ },
+ "remove": {
+  "message": "Aus der Liste entfernen"
+ },
+ "kindVideo": {
+  "message": "Videodatei"
+ },
+ "kindAudio": {
+  "message": "Audiodatei"
+ },
+ "kindSubtitles": {
+  "message": "Untertitel"
+ },
+ "drmProtectedHint": {
+  "message": "Dieser Stream ist DRM-geschützt. StreamDL lädt keine geschützten Streams herunter."
+ },
+ "drmPageHint": {
+  "message": "Die Seite nutzt DRM (EME): Dieser Stream ist wahrscheinlich geschützt, der Download kann fehlschlagen oder unbrauchbar sein."
+ },
+ "liveHint": {
+  "message": "Live-Stream: wird aufgenommen, bis er endet oder Sie ihn beenden."
+ },
+ "protected": {
+  "message": "Geschützt"
+ },
+ "stateQueued": {
+  "message": "Wartet"
+ },
+ "statePaused": {
+  "message": "Pausiert"
+ },
+ "stateCompleted": {
+  "message": "Fertig"
+ },
+ "stateStopped": {
+  "message": "Beendet"
+ },
+ "stateFailed": {
+  "message": "Fehlgeschlagen"
+ },
+ "stateFetching": {
+  "message": "Wird geprüft"
+ },
+ "noAudio": {
+  "message": "Keine eigene Tonspur"
+ },
+ "noSubtitles": {
+  "message": "Keine Untertitel"
+ },
+ "subtitlesNamed": {
+  "message": "Untertitel: $1"
+ },
+ "ofSize": {
+  "message": "von $1"
+ },
+ "queuedHint": {
+  "message": "Wartet: startet, sobald ein anderer Download fertig ist"
+ },
+ "writingMp4": {
+  "message": "MP4-Datei wird geschrieben …"
+ },
+ "savingFile": {
+  "message": "Datei wird gespeichert …"
+ },
+ "recorded": {
+  "message": "$1 aufgenommen"
+ },
+ "timeLeft": {
+  "message": "noch $1"
+ },
+ "emptyTab": {
+  "message": "In diesem Tab wurde noch nichts gefunden. Starten Sie das Video auf der Seite und öffnen Sie StreamDL dann erneut."
+ },
+ "emptyAll": {
+  "message": "Noch nichts gefunden."
+ },
+ "emptyDownloads": {
+  "message": "Noch keine Downloads."
+ },
+ "urlCopied": {
+  "message": "Adresse kopiert"
+ },
+ "copyFailed": {
+  "message": "Adresse konnte nicht kopiert werden"
+ },
+ "fileGone": {
+  "message": "Die Datei ist nicht mehr vorhanden"
+ },
+ "optionsTitle": {
+  "message": "StreamDL-Einstellungen"
+ },
+ "optSaving": {
+  "message": "Speichern"
+ },
+ "optSubfolder": {
+  "message": "Ordner im Download-Ordner"
+ },
+ "optSubfolderPlaceholder": {
+  "message": "z. B. StreamDL"
+ },
+ "optSubfolderHint": {
+  "message": "Leer: direkt im Download-Ordner des Browsers."
+ },
+ "optSaveAs": {
+  "message": "Für jede Datei fragen, wo sie gespeichert wird"
+ },
+ "optTemplate": {
+  "message": "Dateiname"
+ },
+ "optTemplateHint": {
+  "message": "Felder: {title} Seitentitel, {name} Name aus der Adresse, {host} Website, {date} heutiges Datum. Die Endung wird angehängt."
+ },
+ "optExample": {
+  "message": "Beispiel:"
+ },
+ "optDownloads": {
+  "message": "Downloads"
+ },
+ "optMaxDownloads": {
+  "message": "Gleichzeitige Downloads"
+ },
+ "optThreads": {
+  "message": "Parallele Verbindungen pro Download"
+ },
+ "optDetection": {
+  "message": "Erkennung"
+ },
+ "optMinSize": {
+  "message": "Mediendateien ignorieren, die kleiner sind als (KiB)"
+ },
+ "optLinks": {
+  "message": "Auf der Seite verlinkte Mediendateien auflisten"
+ },
+ "optAppearance": {
+  "message": "Darstellung"
+ },
+ "optTheme": {
+  "message": "Farbschema"
+ },
+ "themeAuto": {
+  "message": "Wie das System"
+ },
+ "themeLight": {
+  "message": "Hell"
+ },
+ "themeDark": {
+  "message": "Dunkel"
+ },
+ "optReset": {
+  "message": "Standardwerte wiederherstellen"
+ },
+ "optSaved": {
+  "message": "Gespeichert"
+ }
+}

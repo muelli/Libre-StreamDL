@@ -45,6 +45,8 @@ export default defineConfig({
     manifest: ({ browser }) => ({
         description: "A full fledged downloader for videos and streams alike.",
         name: "StreamDL",
+        // popup and options strings: public/_locales (en, de)
+        default_locale: "en",
         version: pkg.version,
         author: "Antiquete",
         developer: {
