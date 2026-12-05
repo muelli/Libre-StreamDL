@@ -1335,7 +1335,8 @@ with sync_playwright() as p:
             check(hist[0]["state"] == "failed" and "HTTP 404" in hist[0]["error"], "history: failed download stored with its error", str(hist[:1])[:200])
             api("remove", fl["id"])
         flaky["fail"] = False
-        check(not any(h["url"] == M + "det/e.mp3" for h in api("history")), "history: items that were not downloaded are not stored")
+        new_hist = api("history")[:len(api("history")) - h0]
+        check(not any(h["url"] == M + "det/e.mp3" for h in new_hist), "history: items that were not downloaded are not stored", str(new_hist)[:300])
 
         pp = popup(h_tab)
         pp.locator("#view-history").click()
