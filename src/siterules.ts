@@ -38,6 +38,21 @@ export const rules: Rule[] = [
     comment: "Rule for detecting m3u8 from url"
   },
   {
+    loader: "VIDEO_DASH_XML",
+    match: {
+      content_type: /dash\+xml/
+    },
+    comment: "Rule for detecting dash+xml from content type"
+  },
+  {
+    loader: "VIDEO_DASH_XML",
+    match: {
+      content_type: /xml|octet-stream|text\/plain/,
+      sources: [/^[^?#]*\.mpd(\?|#|$)/]
+    },
+    comment: "Rule for detecting a DASH manifest from url (servers often send .mpd as generic XML)"
+  },
+  {
     loader: "VIDEO_FILE",
     match: {
       content_type: /^video\/(?!mp2t)/,
@@ -62,13 +77,6 @@ export const rules: Rule[] = [
       ]
     },
     comment: "Rule for detecting dash+json from url"
-  },
-  {
-    loader: "VIDEO_DASH_XML",
-    match: {
-      content_type: /dash\+xml/
-    },
-    comment: "Rule for detecting dash+xml from content type"
   },
   {
     loader: "SUB_VTT",

@@ -198,10 +198,10 @@ async function begin(fresh: boolean) {
     }
     catch (e: any) {
         if (e !== null) {
-            console.error(e.message);
+            console.error(e?.message);
             closeAccess();
             inFlight = false;
-            sendMessage("interrupt");
+            sendMessage("interrupt", { error: String(e?.message ?? e), url });
         }
     }
 }

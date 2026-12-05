@@ -26,6 +26,7 @@ import { DownloadStates } from "./DownloadStates";
 import { Loader } from "./loaders/Loader";
 import { M3U8ELoader } from "./loaders/m3u8e";
 import { JSONDASH } from "./loaders/jsondash";
+import { MPDLoader } from "./loaders/mpd";
 import { Log, LogType } from "./common";
 
 export class Downloadable {
@@ -73,6 +74,9 @@ export class Downloadable {
       case FileTypes.SUB_TTML:
         ext = "ttml";
         this.loader = new FileLoader(this.source, referer, ext);
+        break;
+      case FileTypes.VIDEO_DASH_XML:
+        this.loader = new MPDLoader(this.source, referer);
         break;
       case FileTypes.VIDEO_DASH_JSON:
         this.loader = new JSONDASH(this.source, referer);

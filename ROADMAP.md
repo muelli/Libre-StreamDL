@@ -10,9 +10,11 @@ that passes unattended; a step is not done before that.
   few hundred MB of synthetic segments.
 
 ## 2. DASH (`.mpd`)
-- `VIDEO_DASH_XML` loader: SegmentTemplate/SegmentTimeline/SegmentList/BaseURL, video and audio adaptation sets as tracks,
-  same quality/audio choice as HLS. Fixture: ffmpeg `-f dash`.
-- Check the existing Vimeo JSON-DASH loader with a fixture too (currently untested).
+- [x] `VIDEO_DASH_XML` loader (`loaders/mpd.ts`): SegmentTemplate/SegmentTimeline/SegmentList/SegmentBase/BaseURL, multiple
+  Periods, video and audio adaptation sets as tracks, same quality/audio choice as HLS; ContentProtection marked, not
+  downloaded. Fixtures (ffmpeg `-f dash`) in `../test_streamdl.py` (dash*), `../test_firefox.py --fmt dash|dashsb`. (2026-12-04)
+- [ ] Check the existing Vimeo JSON-DASH loader with a fixture too (currently untested).
+- [ ] DASH subtitles (text AdaptationSets are skipped), live (`type="dynamic"`, refused).
 
 ## 3. HLS completeness
 - Live and event playlists (poll until ENDLIST or stop), `EXT-X-DISCONTINUITY`.

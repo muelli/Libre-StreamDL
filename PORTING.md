@@ -72,7 +72,7 @@ Code from the former free (CC0) Video DownloadHelper repository may be reused wi
 
 ## Still missing compared to a full VDH replacement
 
-- DASH `.mpd` (rule exists, no loader: `VIDEO_DASH_XML` falls back to the base `Loader`), Vimeo JSON-DASH (loader exists, untested here).
+- Vimeo JSON-DASH (loader exists, untested here); DASH subtitles and live DASH (see below).
 - HLS: encryption (AES-128 `EXT-X-KEY` is not decrypted), live playlists (downloads what is listed), `EXT-X-MEDIA` subtitle renditions,
   discontinuities, a real progress/bytes estimate (progress is by segment count).
 - Subtitle handling beyond saving the file as is (no conversion, no embedding, no pairing with a video).
@@ -177,3 +177,43 @@ Fixtures: `test_streamdl.py` scenario `bigav` (master: video-only .ts layer 40 x
 All outputs: ffprobe 1 video + 1 AAC stream, A/V start 0/0, durations 400.0/400.03 s (av), 0 decode errors.
 Chromium stays at a flat ~200-230 MB renderer growth for either 40-segment case (with or without chunking);
 Firefox drops from ~5.5x the output to a level that does not grow with the output (20 vs 40 segments).
+
+## DASH (`.mpd`, ROADMAP step 2, 2026-12-04)
+
+`loaders/mpd.ts` (`MPDLoader`, `FileTypes.VIDEO_DASH_XML`; detected by `dash+xml` content type or a `.mpd` path served as
+generic XML/octet-stream/plain). Parsed with `DOMParser` (offscreen document / Firefox background page). One item per MPD;
+video representations are the qualities (best bandwidth first and preselected), audio representations of separate
+AdaptationSets the audio tracks (Role main first), plus "None". Output always remuxed to MP4 through the OPFS spool and
+`muxChunked` (more than 8 video segments, or any Period break), so memory is bounded as for HLS.
+
+| Feature | State |
+|---|---|
+| SegmentTemplate `$RepresentationID$` `$Number$` `$Time$` `$Bandwidth$`, `%0Nd`, `$$` | works (tested: `$Number%05d$`, `$Time$`, `$Bandwidth$`) |
+| SegmentTemplate `@duration` (count from Period duration, last segment shortened, `endNumber`) | works (tested) |
+| SegmentTimeline (`t`, `d`, `r`, `r=-1` up to next `t`/Period end) | works (tested `r`; `r=-1` not tested) |
+| SegmentList (Initialization sourceURL/range, SegmentURL media/mediaRange, `@duration` or SegmentTimeline) | works (tested media; mediaRange not tested) |
+| SegmentBase `indexRange` (sidx fetched at listing time, split into byte-range segments; Initialization range) | works (tested); hierarchical sidx refused |
+| BaseURL only (no segment info): one whole file per track | implemented, not tested |
+| BaseURL MPD > Period > AdaptationSet > Representation, relative, nested | works (tested MPD+AdaptationSet, Period) |
+| Inheritance of segment info from AdaptationSet/Period | implemented, not tested (ffmpeg puts it on the Representation) |
+| Multiple Periods (concatenated; tracks matched by id, else height/bandwidth/lang) | works (tested: 2 Periods, timestamps restart, continuous output) |
+| Init segments (fMP4), separate audio AdaptationSet, per-segment durations | works (tested) |
+| Audio-only MPD (audio offered as the "video" track) | implemented, not tested |
+| ContentProtection (DRM): track names get " [DRM]", start refuses (WARN, FAILED) | works (tested); nothing circumvented |
+| Subtitles (text AdaptationSets), trick-play/image sets | skipped (TRACE log) |
+| Live (`type="dynamic"`) | refused at listing (FAILED) |
+| xlink Periods, `Location`, multiple BaseURL (CDN failover), `$SubNumber$` | not supported (first BaseURL used) |
+
+Loader changes shared with HLS:
+- `Segment.discontinuity` (first media segment of a later Period): `muxChunked` starts a new piece there, puts the
+  audio of the same Period into it, and continues each track's timeline exactly where it ended (timestamps of the new
+  Period do not matter). `MUX` takes the chunked path whenever such a break exists.
+- A part with a duration is a media segment, never an init segment (a whole-file MP4 as one segment starts with ftyp).
+- Segment worker failures are now logged (`segment failed: <url>: <error>`), before they were silent.
+- `partsOf` no longer attaches a duration to the previous part when a segment is missing (only matters on stop).
+
+Fixture notes: ffmpeg 8 `-f dash` with `$Time$` names the first audio segment by its negative priming timestamp
+(`chunk-1--1024.m4s`) while the MPD says `t="0"`; the test renames it. ffmpeg does not write SegmentBase; the test
+writes a single-file `-global_sidx 1` output and rewrites its SegmentList into `SegmentBase indexRange`. ffmpeg's
+SegmentList/SegmentTemplate `@duration` is nominal (audio has one more, short segment than the MPD implies); the loader
+follows the MPD, so up to one audio frame block at the end may be missing for such MPDs (within the test tolerance).

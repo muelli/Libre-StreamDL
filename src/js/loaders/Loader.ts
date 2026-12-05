@@ -26,7 +26,7 @@ import { hooks } from "../engine/hooks";
 import { concatSource, newScratch, removeScratch, scratchDir } from "./Scratch";
 import { ALL_FORMATS, Conversion, Input, Mp4OutputFormat, Output, StreamTarget } from "mediabunny";
 
-interface Segment {
+export interface Segment {
   url: string,
   range?: {
     start: number,
@@ -40,11 +40,14 @@ interface Segment {
   /** Bytes known in advance (no download): e.g. an init segment. */
   inline?: Uint8Array<ArrayBufferLike>,
   persistent?: boolean,
-  /** Seconds (HLS EXTINF), when the playlist says: the chunked remux groups video and audio segments by time. */
-  duration?: number
+  /** Seconds (HLS EXTINF, DASH), when the playlist says: the chunked remux groups video and audio segments by time.
+   * Only media segments have one (an init segment never does). */
+  duration?: number,
+  /** The timeline may restart here (first media segment of a later DASH Period): the remux starts a new piece. */
+  discontinuity?: boolean
 };
 
-interface Track {
+export interface Track {
   name: string,
   segments: Segment[]
 }
@@ -155,6 +158,7 @@ export class Loader {
               this.updateProgress(e.data.data.deltaBytes, e.data.data.segmentDone);
               break;
             case "interrupt":
+              Log(LogType.ERROR, "#loader", "segment failed: " + e.data.data?.url + ": " + e.data.data?.error);
               this.interruptDownload();
               break;
             case "cleared":
@@ -360,19 +364,27 @@ export class Loader {
     const parts: Blob[] = [];
     const dir = this.scratch ? await scratchDir(this.scratch) : undefined;
     for (const s of track.segments) {
+      let part: Blob | undefined;
       if (s.inline !== undefined)
-        parts.push(new Blob([s.inline as BlobPart]));
+        part = new Blob([s.inline as BlobPart]);
       else if (s.done && s.id !== undefined && dir)
       {
-        const file = await (await dir.getFileHandle(s.id + ".seg")).getFile();
+        const file: Blob = await (await dir.getFileHandle(s.id + ".seg")).getFile();
         this.fileOf.set(file, s.id + ".seg");
-        parts.push(file);
+        part = file;
       }
-      if (s.duration !== undefined && parts.length > 0)
-        this.durationOf.set(parts[parts.length - 1], s.duration);
+      if (!part)
+        continue;
+      parts.push(part);
+      if (s.duration !== undefined)
+        this.durationOf.set(part, s.duration);
+      if (s.discontinuity)
+        this.breaks.add(part);
     }
     return parts;
   }
+  /** Segment Blobs where the timeline may restart (Segment.discontinuity). */
+  private breaks = new WeakSet<Blob>();
   /** Scratch file name of each segment Blob made by partsOf (the chunked remux deletes the files it is done with). */
   private fileOf = new WeakMap<Blob, string>();
   /** Playlist duration of each segment Blob made by partsOf, when known. */
@@ -389,24 +401,31 @@ export class Loader {
 
   /** An fMP4 init segment (ftyp/moov first) is needed in front of every piece of its track, not remuxed on its own. */
   private async isInit(part: Blob): Promise<boolean> {
-    if (part.size < 8)
+    if (part.size < 8 || this.durationOf.has(part))   // a media segment (it has a duration), even when it is a whole MP4 file
       return false;
     const b = new Uint8Array(await part.slice(4, 8).arrayBuffer());
     const type = String.fromCharCode(...b);
     return type === "ftyp" || type === "moov";
   }
 
-  /** A track's media segments, each with the init segment in force for it (if any) and its start in seconds (NaN: unknown). */
+  /**
+   * A track's media segments, each with the init segment in force for it (if any), its start in seconds (NaN:
+   * unknown), whether the timeline may restart at it, and its period (number of such restarts before it).
+   */
   private async unitsOf(parts: Blob[]) {
-    const units: { part: Blob, init?: Blob, start: number }[] = [];
+    const units: { part: Blob, init?: Blob, start: number, brk: boolean, period: number }[] = [];
     let init: Blob | undefined;
     let t = 0;
+    let period = 0;
     for (const part of parts) {
       if (await this.isInit(part)) {
         init = part;
         continue;
       }
-      units.push({ part, init, start: t });
+      const brk = units.length > 0 && this.breaks.has(part);
+      if (brk)
+        period++;
+      units.push({ part, init, start: t, brk, period });
       t += this.durationOf.get(part) ?? NaN;
     }
     return units;
@@ -438,6 +457,10 @@ export class Loader {
    * output). A piece that starts before where the track's last piece ended (a timestamp restart, or ADTS audio,
    * whose timestamps start at 0 in every piece) continues the timeline instead. As in the unchunked remux, video and
    * audio each start at 0.
+   *
+   * A segment marked as a discontinuity (a later DASH Period) always starts a new piece, and its audio goes with
+   * the video of the same period; each track's timeline continues exactly where it ended (whatever the timestamps
+   * of the new period are).
    */
   private async muxChunked(videoParts: Blob[], audioParts: Blob[] | null, writable: FileSystemWritableFileStream) {
     const dir = await scratchDir(this.scratch!);
@@ -449,14 +472,26 @@ export class Loader {
     const elapsed = [0, 0];
     let seq = 1;
     let a = 0;   // next audio unit
-    for (let i = 0, k = 0; i < video.length; i += CHUNK_SEGMENTS, k++) {
-      const v = video.slice(i, i + CHUNK_SEGMENTS);
-      const end = i + CHUNK_SEGMENTS;
+    for (let i = 0, k = 0; i < video.length; k++) {
+      let end = Math.min(i + CHUNK_SEGMENTS, video.length);
+      for (let j = i + 1; j < end; j++)
+        if (video[j].brk) {
+          end = j;
+          break;
+        }
+      const v = video.slice(i, end);
+      const period = video[i].period;
+      const brk = k > 0 && video[i].brk;
+      i = end;
       let aEnd = audio.length;
       if (end < video.length) {
-        if (timed) {
+        if (video[end].period !== period) {
           aEnd = a;
-          while (aEnd < audio.length && audio[aEnd].start < video[end].start)
+          while (aEnd < audio.length && audio[aEnd].period <= period)
+            aEnd++;
+        } else if (timed) {
+          aEnd = a;
+          while (aEnd < audio.length && audio[aEnd].period <= period && audio[aEnd].start < video[end].start)
             aEnd++;
         } else
           aEnd = Math.round(end * audio.length / video.length);
@@ -496,7 +531,7 @@ export class Loader {
             const first = await job.input.getFirstTimestamp(await tracksOf(job));
             if (k === 0)
               origin[t] = first;
-            else if (first - origin[t] < elapsed[t] - 1)
+            else if (brk || first - origin[t] < elapsed[t] - 1)
               origin[t] = first - elapsed[t];
             const conversion = await Conversion.init({
               input: job.input, output, trim: { start: origin[t] }, composable: jobs.length > 1, ...job.options
@@ -560,7 +595,7 @@ export class Loader {
 
   /** Remux one or two inputs (separate video and audio) into one MP4 written to `writable`. */
   async MUX(videoParts: Blob[], audioParts: Blob[] | null, writable: FileSystemWritableFileStream) {
-    if (videoParts.length > CHUNK_SEGMENTS)
+    if (videoParts.length > CHUNK_SEGMENTS || [...videoParts, ...(audioParts ?? [])].some(p => this.breaks.has(p)))
       return this.muxChunked(videoParts, audioParts, writable);
 
     const output = new Output({
