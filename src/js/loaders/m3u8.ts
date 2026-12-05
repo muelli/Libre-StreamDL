@@ -29,7 +29,9 @@ interface Segment {
   url: string,
   range?: { start: number, end: number },
   alotted: boolean,
-  persistent?: boolean
+  persistent?: boolean,
+  /** EXTINF seconds (media segments only; the chunked remux groups video and audio segments by time with it). */
+  duration?: number
 }
 
 const VIDEO_CODEC = /^(avc|hvc|hev|vp0?[89]|av01|mp4v|dvh|dvhe)/i;
@@ -100,7 +102,7 @@ export class M3U8Loader extends Loader {
         previousOffset = offset + length;
         range = { start: offset, end: offset + (length - 1) };
       }
-      out.push({ url: new URL(s.uri, playlistUrl).href, range, alotted: false });
+      out.push({ url: new URL(s.uri, playlistUrl).href, range, alotted: false, duration: s.duration });
     }
     return out;
   }

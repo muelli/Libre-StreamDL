@@ -39,7 +39,9 @@ interface Segment {
   done?: boolean,
   /** Bytes known in advance (no download): e.g. an init segment. */
   inline?: Uint8Array<ArrayBufferLike>,
-  persistent?: boolean
+  persistent?: boolean,
+  /** Seconds (HLS EXTINF), when the playlist says: the chunked remux groups video and audio segments by time. */
+  duration?: number
 };
 
 interface Track {
@@ -55,7 +57,7 @@ interface MUX {
 const PROGRESS_UPDATE_INTERVAL = 500;
 /** Chunk size for the output written to the scratch file (memory used while writing it). */
 const WRITE_CHUNK = 4 << 20;
-/** Segments remuxed per piece in a long single-input download (see muxChunked). */
+/** Video segments remuxed per piece in a long download (see muxChunked). */
 const CHUNK_SEGMENTS = 8;
 
 export enum ProgressMode {
@@ -366,11 +368,15 @@ export class Loader {
         this.fileOf.set(file, s.id + ".seg");
         parts.push(file);
       }
+      if (s.duration !== undefined && parts.length > 0)
+        this.durationOf.set(parts[parts.length - 1], s.duration);
     }
     return parts;
   }
   /** Scratch file name of each segment Blob made by partsOf (the chunked remux deletes the files it is done with). */
   private fileOf = new WeakMap<Blob, string>();
+  /** Playlist duration of each segment Blob made by partsOf, when known. */
+  private durationOf = new WeakMap<Blob, number>();
 
   private streamTarget(writable: FileSystemWritableFileStream): StreamTarget {
     // Writes are awaited one at a time (highWaterMark 1): no queue of unwritten chunks builds up in memory
@@ -381,48 +387,145 @@ export class Loader {
     }, { highWaterMark: 1 }), { chunked: true, chunkSize: WRITE_CHUNK });
   }
 
+  /** An fMP4 init segment (ftyp/moov first) is needed in front of every piece of its track, not remuxed on its own. */
+  private async isInit(part: Blob): Promise<boolean> {
+    if (part.size < 8)
+      return false;
+    const b = new Uint8Array(await part.slice(4, 8).arrayBuffer());
+    const type = String.fromCharCode(...b);
+    return type === "ftyp" || type === "moov";
+  }
+
+  /** A track's media segments, each with the init segment in force for it (if any) and its start in seconds (NaN: unknown). */
+  private async unitsOf(parts: Blob[]) {
+    const units: { part: Blob, init?: Blob, start: number }[] = [];
+    let init: Blob | undefined;
+    let t = 0;
+    for (const part of parts) {
+      if (await this.isInit(part)) {
+        init = part;
+        continue;
+      }
+      units.push({ part, init, start: t });
+      t += this.durationOf.get(part) ?? NaN;
+    }
+    return units;
+  }
+
+  /** One piece of a track: its segments, each run of them preceded by its init segment (fMP4). */
+  private pieceSource(units: { part: Blob, init?: Blob }[]) {
+    const blobs: Blob[] = [];
+    let init: Blob | undefined;
+    for (const u of units) {
+      if (u.init && u.init !== init)
+        blobs.push(u.init);
+      init = u.init;
+      blobs.push(u.part);
+    }
+    return concatSource(blobs);
+  }
+
   /**
-   * Remux a long single input piece by piece: every CHUNK_SEGMENTS segments get their own Input and Output (a
-   * fragmented MP4 in a temporary file), so what the remux holds in memory is freed after each piece. The pieces
-   * are then joined: the first one's header (ftyp+moov) and every piece's moof/mdat fragments, renumbered.
-   * Fragments carry absolute timestamps, so the pieces line up without further work.
+   * Remux a long download piece by piece, so that what the remux holds in memory is freed after each piece. Every
+   * CHUNK_SEGMENTS video segments make a piece; with separate audio, the audio segments of the same time span (by
+   * playlist durations; by share of the count when those are unknown) go into the same piece. Each piece gets its
+   * own Input(s) and one Output (a fragmented MP4 in a temporary file). The pieces are then joined: the first one's
+   * header (ftyp+moov, which has every track) and every piece's moof/mdat fragments, renumbered. fMP4 tracks get
+   * their init segment in front of every piece.
+   *
+   * Timeline: Conversion starts every output at the input's first timestamp. To keep one timeline across the pieces,
+   * each track of each piece is trimmed from that track's origin instead (the input timestamp that is 0 in the
+   * output). A piece that starts before where the track's last piece ended (a timestamp restart, or ADTS audio,
+   * whose timestamps start at 0 in every piece) continues the timeline instead. As in the unchunked remux, video and
+   * audio each start at 0.
    */
-  private async muxChunked(parts: Blob[], writable: FileSystemWritableFileStream) {
+  private async muxChunked(videoParts: Blob[], audioParts: Blob[] | null, writable: FileSystemWritableFileStream) {
     const dir = await scratchDir(this.scratch!);
+    const video = await this.unitsOf(videoParts);
+    const audio = audioParts ? await this.unitsOf(audioParts) : [];
+    const timed = video.every(u => !isNaN(u.start)) && audio.every(u => !isNaN(u.start));
+    // per track (video, audio): input timestamp that is 0 in the output, and the output length so far
+    const origin = [0, 0];
+    const elapsed = [0, 0];
     let seq = 1;
-    let origin = 0;    // input timestamp that is 0 in the output
-    let elapsed = 0;   // length of the output so far
-    for (let i = 0, k = 0; i < parts.length; i += CHUNK_SEGMENTS, k++) {
+    let a = 0;   // next audio unit
+    for (let i = 0, k = 0; i < video.length; i += CHUNK_SEGMENTS, k++) {
+      const v = video.slice(i, i + CHUNK_SEGMENTS);
+      const end = i + CHUNK_SEGMENTS;
+      let aEnd = audio.length;
+      if (end < video.length) {
+        if (timed) {
+          aEnd = a;
+          while (aEnd < audio.length && audio[aEnd].start < video[end].start)
+            aEnd++;
+        } else
+          aEnd = Math.round(end * audio.length / video.length);
+      }
+      const au = audio.slice(a, aEnd);
+      a = aEnd;
+
       const name = "chunk-" + k + ".mp4";
       const handle = await dir.getFileHandle(name, { create: true });
       {
         const w: FileSystemWritableFileStream = await handle.createWritable();
         const output = new Output({ format: new Mp4OutputFormat({ fastStart: "fragmented" }), target: this.streamTarget(w) });
-        const input = new Input({ formats: ALL_FORMATS, source: concatSource(parts.slice(i, i + CHUNK_SEGMENTS)) });
+        const inputs: Input[] = [];
         try {
-          // Conversion starts every output at the input's first timestamp. To keep one timeline across the pieces,
-          // each piece is trimmed from the stream's origin instead (a piece that starts before where the last one
-          // ended, a timestamp restart, continues the timeline instead).
-          const first = await input.getFirstTimestamp();
-          if (k === 0)
-            origin = first;
-          else if (first - origin < elapsed - 1)
-            origin = first - elapsed;
-          const conversion = await Conversion.init({ input, output, trim: { start: origin } });
-          if (!conversion.isValid)
-            throw new Error("remux: nothing to convert");
-          await conversion.execute();
-          elapsed = (await input.computeDuration()) - origin;
+          // video first (or the single input): track ids follow the order the tracks are added, and every piece must
+          // use the ids of the first piece's moov
+          const jobs: { input: Input, track: number, options: any }[] = [];
+          const vInput = new Input({ formats: ALL_FORMATS, source: this.pieceSource(v) });
+          inputs.push(vInput);
+          jobs.push({ input: vInput, track: 0, options: audioParts ? { audio: { discard: true } } : {} });
+          if (audioParts && au.length > 0) {
+            const aInput = new Input({ formats: ALL_FORMATS, source: this.pieceSource(au) });
+            inputs.push(aInput);
+            jobs.push({ input: aInput, track: 1, options: { video: { discard: true } } });
+          }
+          // With two inputs, the timing of each input is that of the track it contributes (the video input may carry
+          // audio that is discarded); a single input is timed as a whole, as Conversion does
+          const tracksOf = async (job: { input: Input, track: number }) => {
+            if (!audioParts)
+              return undefined;
+            const track = job.track === 0 ? await job.input.getPrimaryVideoTrack() : await job.input.getPrimaryAudioTrack();
+            return track ? [track] : undefined;
+          };
+          const conversions: Conversion[] = [];
+          for (const job of jobs) {
+            const t = job.track;
+            const first = await job.input.getFirstTimestamp(await tracksOf(job));
+            if (k === 0)
+              origin[t] = first;
+            else if (first - origin[t] < elapsed[t] - 1)
+              origin[t] = first - elapsed[t];
+            const conversion = await Conversion.init({
+              input: job.input, output, trim: { start: origin[t] }, composable: jobs.length > 1, ...job.options
+            });
+            if (!conversion.isValid)
+              throw new Error("remux: nothing to convert");
+            conversions.push(conversion);
+          }
+          if (conversions.length > 1) {
+            await output.start();
+            await Promise.all(conversions.map(c => c.execute()));
+            // Composable conversions leave finalizing to us; finalize() closes the writable
+            await output.finalize();
+          } else
+            await conversions[0].execute();
+          for (const job of jobs)
+            elapsed[job.track] = (await job.input.computeDuration(await tracksOf(job))) - origin[job.track];
         } finally {
-          input.dispose();   // frees the demuxer's caches; without it each piece's data stays in memory
+          for (const input of inputs)
+            input.dispose();   // frees the demuxer's caches; without it each piece's data stays in memory
         }
       }
       seq = await this.appendFragments(await handle.getFile(), writable, k === 0, seq);
       await dir.removeEntry(name);
-      // The piece is joined: its segment files are not needed any more. This keeps disk use (OPFS quota, notably
-      // Firefox's) to the segments still to do plus the output, instead of all segments plus the output.
-      for (const p of parts.slice(i, i + CHUNK_SEGMENTS)) {
-        const file = this.fileOf.get(p);
+      // The piece is joined: its segment files are not needed any more (init segments are, by the next pieces).
+      // This keeps disk use (OPFS quota, notably Firefox's) to the segments still to do plus the output, instead of
+      // all segments plus the output.
+      for (const u of [...v, ...au]) {
+        const file = this.fileOf.get(u.part);
         if (file)
           await dir.removeEntry(file).catch(() => { });
       }
@@ -457,8 +560,8 @@ export class Loader {
 
   /** Remux one or two inputs (separate video and audio) into one MP4 written to `writable`. */
   async MUX(videoParts: Blob[], audioParts: Blob[] | null, writable: FileSystemWritableFileStream) {
-    if (!audioParts && videoParts.length > CHUNK_SEGMENTS)
-      return this.muxChunked(videoParts, writable);
+    if (videoParts.length > CHUNK_SEGMENTS)
+      return this.muxChunked(videoParts, audioParts, writable);
 
     const output = new Output({
       format: new Mp4OutputFormat({ fastStart: false }),   // moov at the end: 'reserve' needs maximumPacketCount, which Conversion does not give

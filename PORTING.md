@@ -138,7 +138,7 @@ each output to its input's first timestamp, so each piece is converted with `tri
 one timeline (a piece starting before the previous end continues the timeline instead). Segment files are
 deleted as their piece is joined. The result is a fragmented MP4 (ffprobe/ffmpeg read it, duration and A/V
 start are right; players that need a classic moov at the start may not like it: not checked beyond ffmpeg).
-Audio+video (two inputs) still uses the single remux: not chunked yet.
+Audio+video (two inputs) is chunked the same way, see below.
 
 | | before | after |
 |---|---|---|
@@ -149,3 +149,31 @@ Audio+video (two inputs) still uses the single remux: not chunked yet.
 Firefox: without deleting segment files as they are consumed, 80 segments (600 MB) + output (560 MB) ended
 in `QuotaExceededError` at save time (OPFS quota, about 1.1 GB total on this machine). `unlimitedStorage` did not
 lift it in the Selenium temporary install (not kept). Deleting consumed segments fixed the 80-segment case.
+
+### Audio+video (two inputs) chunked
+
+`muxChunked` also takes separate audio. Pieces are 8 video segments; the audio segments of the same time span
+(EXTINF durations, now kept on each segment by `m3u8.ts`; share of the count when durations are unknown) go into
+the same piece, so differing segment counts are fine. Per piece: a fresh `Input` per track, one fragmented `Output`,
+two composable `Conversion`s (video first, so track ids match the first piece's moov, which has both tracks), both
+`Input`s disposed. Each track keeps its own timeline: `trim.start` = that track's origin, timed by the track it
+contributes (`getFirstTimestamp([track])`, `computeDuration([track])`), so discarded audio in a muxed video input
+does not shift it. ADTS audio (ID3 stripped by the worker) starts at 0 in every piece; the restart rule
+(piece starts before the track's end) continues the timeline. Video and audio each start at 0, as in the unchunked
+remux. fMP4 init segments (part starting with ftyp/moov) are put in front of every piece of their track and are not
+deleted until the end; this also applies to single-input fMP4.
+
+Fixtures: `test_streamdl.py` scenario `bigav` (master: video-only .ts layer 40 x 10 s, ADTS+ID3 audio layer
+20 x 20 s); `test_firefox.py --fmt av` (same layout, `--segments N`).
+
+| peak anon growth (MB) | before (unchunked A+V) | after (chunked A+V) |
+|---|---|---|
+| Chromium (Playwright), bigav 40 seg, ~283 MB output: renderer | +212 | +230 |
+| Firefox, `--fmt av --segments 40`, ~287 MB output: tab process | +1603 | +452 |
+| Firefox, `--fmt av --segments 20`, 145 MB output: tab process | - | +654 |
+| Firefox, `--fmt ts --segments 40` (single input, regression) | - | +633 |
+| Firefox, `--fmt fmp4 --segments 40` (single input, init per piece) | - | +597 |
+
+All outputs: ffprobe 1 video + 1 AAC stream, A/V start 0/0, durations 400.0/400.03 s (av), 0 decode errors.
+Chromium stays at a flat ~200-230 MB renderer growth for either 40-segment case (with or without chunking);
+Firefox drops from ~5.5x the output to a level that does not grow with the output (20 vs 40 segments).
