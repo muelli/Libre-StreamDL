@@ -6,7 +6,7 @@ Text to paste into the AMO developer hub when submitting. Fields marked TODO nee
 
 | Field | Value |
 |---|---|
-| Name | StreamDL (TODO: decide. The original StreamDL by Antiquete is listed on AMO as "StreamDL" (slug `streamdl`); a fork under the same name may be refused as confusing or clash with the slug. Suggestion: "StreamDL Plus" / "StreamDL (fork)" / a new name; then change `name` in `wxt.config.ts` and this file) |
+| Name | Libre StreamDL (slug `libre-streamdl`; distinct from the original "StreamDL" listing) |
 | Add-on URL (slug) | TODO, e.g. `streamdl-fork` (`streamdl` is taken by upstream) |
 | Add-on id | the `GECKO_ID` placeholder in `wxt.config.ts` (TODO: choose, permanent) |
 | Version | 0.1.0 |
@@ -33,7 +33,7 @@ Qualität, Tonspur und Untertitel wählbar, Live-Aufnahme. Kein Tracking, keine 
 
 ## Description (EN)
 
-StreamDL detects the media a web page loads – HLS playlists, DASH manifests, MP4/WebM/MP3 and other files, also
+Libre StreamDL detects the media a web page loads – HLS playlists, DASH manifests, MP4/WebM/MP3 and other files, also
 `<video>` and `<audio>` elements and links to media files – and lists them per tab in the toolbar popup. One click
 saves a video as a single MP4 file.
 
@@ -65,7 +65,7 @@ Based on StreamDL by Hari Saksena (Antiquete). Source code and bug reports: TODO
 
 ## Beschreibung (DE)
 
-StreamDL erkennt die Medien, die eine Webseite lädt – HLS-Playlists, DASH-Manifeste, MP4/WebM/MP3 und andere Dateien,
+Libre StreamDL erkennt die Medien, die eine Webseite lädt – HLS-Playlists, DASH-Manifeste, MP4/WebM/MP3 und andere Dateien,
 auch `<video>`- und `<audio>`-Elemente und Links auf Mediendateien – und listet sie pro Tab im Popup der
 Symbolleiste. Ein Klick speichert ein Video als eine MP4-Datei.
 

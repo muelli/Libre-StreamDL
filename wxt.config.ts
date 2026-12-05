@@ -42,10 +42,10 @@ import pkg from './package.json';
 const browser = process.env.WXT_BROWSER || "firefox";
 
 // ---------------------------------------------------------------------------------------------------------------
-// TODO(release): PLACEHOLDERS - choose these before the first upload to addons.mozilla.org (see BUILD.md, AMO.md).
+// TODO(release): HOMEPAGE is still a placeholder - choose it before the first upload to addons.mozilla.org (see BUILD.md, AMO.md).
 // The add-on id can never be changed once a version is uploaded to AMO. Use a domain or e-mail-like id you control,
 // e.g. "streamdl@your-domain.example". `pnpm release-check` fails while a placeholder is left.
-const GECKO_ID = "streamdl@PLACEHOLDER-CHOOSE-ID.invalid";
+const GECKO_ID = "{7f0781d3-3d38-4955-b752-6a28af24bb95}";   // permanent once uploaded to AMO; a UUID needs no domain
 const HOMEPAGE = "https://PLACEHOLDER-CHOOSE-HOMEPAGE.invalid/streamdl";
 const AUTHOR = "Tobias Mueller";
 // ---------------------------------------------------------------------------------------------------------------
@@ -73,7 +73,7 @@ export default defineConfig({
         keepProfileChanges: true
     },
     manifest: ({ browser }) => ({
-        name: "StreamDL",
+        name: "Libre StreamDL",
         description: "Download videos and streams (HLS, DASH, files) from web pages. No DRM circumvention, no tracking.",
         // popup and options strings: public/_locales (en, de)
         default_locale: "en",
@@ -95,7 +95,7 @@ export default defineConfig({
             // Firefox scales the SVG for the toolbar; Chromium needs raster icons
             default_icon: browser === "firefox" ? { "16": "icons/icon.svg", "32": "icons/icon.svg" }
                 : { "16": "icons/icon-16.png", "32": "icons/icon-32.png", "48": "icons/icon-48.png" },
-            default_title: "StreamDL"
+            default_title: "Libre StreamDL"
         },
         // Every permission is explained in PERMISSIONS.md.
         permissions: [
