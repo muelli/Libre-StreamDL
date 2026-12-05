@@ -19,7 +19,7 @@
  * along with StreamDL.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-// Merges segmented WebVTT (HLS subtitle renditions) into one file.
+// Merges segmented WebVTT (HLS renditions, DASH text sets) into one file. Converts simple TTML to WebVTT.
 
 const TIME = /(?:(\d+):)?(\d{2}):(\d{2})[.,](\d{3})/g;
 
@@ -120,4 +120,63 @@ export function mergeWebVtt(segments: string[], origin: number, shifts: number[]
     }
   });
   return ["WEBVTT", ...styles, ...out].join("\n\n") + "\n";
+}
+
+/** Seconds of a TTML time expression (clock time with fraction or frames, or an offset in h/m/s/ms/f/t). */
+function ttmlTime(s: string | null, frameRate: number, tickRate: number): number | undefined {
+  if (!s)
+    return undefined;
+  s = s.trim();
+  let m = /^(\d+):(\d{2}):(\d{2}(?:\.\d+)?)(?::(\d+(?:\.\d+)?))?$/.exec(s);
+  if (m)
+    return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) + (m[4] ? Number(m[4]) / frameRate : 0);
+  m = /^(\d+(?:\.\d+)?)(h|ms|m|s|f|t)$/.exec(s);
+  if (!m)
+    return undefined;
+  const v = Number(m[1]);
+  return ({ h: v * 3600, m: v * 60, s: v, ms: v / 1000, f: v / frameRate, t: v / tickRate } as Record<string, number>)[m[2]];
+}
+
+/**
+ * Converts a TTML document (DASH stpp or a .ttml/.dfxp file) to WebVTT.
+ * Only text and timing: each <p> becomes a cue, <br/> a line break, <span> its text. Styles and regions are ignored.
+ * A begin on body or div moves the times of its paragraphs (sequential timing is not supported).
+ */
+export function ttmlToVtt(xml: string): string {
+  const doc = new DOMParser().parseFromString(xml, "application/xml");
+  const tt = doc.documentElement;
+  if (!tt || tt.localName !== "tt" || doc.getElementsByTagName("parsererror").length > 0)
+    throw new Error("not a TTML document");
+  const param = (name: string) => Array.from(tt.attributes).find(a => a.localName === name)?.value;
+  const [num, den] = (param("frameRateMultiplier") ?? "1 1").trim().split(/\s+/).map(Number);
+  const frameRate = (Number(param("frameRate")) || 30) * ((num || 1) / (den || 1));
+  const tickRate = Number(param("tickRate")) || frameRate;
+  const time = (el: Element, name: string) => ttmlTime(el.getAttribute(name), frameRate, tickRate);
+
+  const text = (n: Node): string => {
+    if (n.nodeType === Node.TEXT_NODE)
+      return (n.nodeValue ?? "").replace(/\s+/g, " ");
+    if (n.nodeType !== Node.ELEMENT_NODE)
+      return "";
+    if ((n as Element).localName === "br")
+      return "\n";
+    return Array.from(n.childNodes).map(text).join("");
+  };
+  const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const cues: string[] = [];
+  const walk = (el: Element, base: number) => {
+    const begin = base + (time(el, "begin") ?? 0);
+    if (el.localName === "p") {
+      const end = time(el, "end"), dur = time(el, "dur");
+      const stop = end !== undefined ? base + end : dur !== undefined ? begin + dur : NaN;
+      const t = text(el).split("\n").map(l => l.trim()).filter(Boolean).join("\n");
+      if (t && stop > begin)
+        cues.push(`${stamp(begin)} --> ${stamp(stop)}\n${esc(t)}`);
+      return;
+    }
+    for (const c of Array.from(el.children))
+      walk(c, begin);
+  };
+  walk(tt, 0);
+  return ["WEBVTT", ...cues].join("\n\n") + "\n";
 }

@@ -498,6 +498,134 @@ def live_playlist() -> str:
     return "\n".join(lines) + "\n"
 
 
+DASH2_KEY = ".done-dash4"
+# Subtitle languages of dashsubs: AdaptationSet format, cue texts (times of SUBS_CUES).
+DSUBS = {"en": ("vtt file", ["One", "Span", "Two", "Three"]), "de": ("vtt segments", ["Eins", "Spanne", "Zwei", "Drei"]),
+         "fr": ("TTML file", ["Un", "Pont", "Deux", "Trois"]), "es": ("stpp segments", ["Uno", "Puente", "Dos", "Tres"])}
+DLIVE_SEGMENTS, DLIVE_STOP_SEGMENTS = 6, 10
+
+
+def mp4box(t: str, payload: bytes) -> bytes:
+    return (8 + len(payload)).to_bytes(4, "big") + t.encode() + payload
+
+
+def make_dash2_fixtures(d: str) -> None:
+    """DASH subtitles (dashsubs) and live DASH (dashlive) fixtures."""
+    if os.path.exists(os.path.join(d, DASH2_KEY)):
+        return
+    for sub in ("dashsubs", "dashlive"):
+        shutil.rmtree(os.path.join(d, sub), ignore_errors=True)
+        os.makedirs(os.path.join(d, sub))
+    tmp = os.path.join(d, "dash2-src")
+    os.makedirs(tmp, exist_ok=True)
+
+    def src(name, seconds, gop):
+        out = os.path.join(tmp, name)
+        ffrun("-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100",
+              "-c:v", "libx264", "-preset", "veryfast", "-g", str(gop), "-keyint_min", str(gop), "-sc_threshold", "0",
+              "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "64k", "-ar", "44100", "-t", str(seconds), out)
+        return out
+    s10 = src("s10.mp4", 10, 25)
+    dash = ["-c", "copy", "-f", "dash", "-adaptation_sets", "id=0,streams=v id=1,streams=a", "-use_template", "1"]
+
+    # dashsubs: ffmpeg writes video and audio (10 x 1 s: chunked remux). The text AdaptationSets are added: one per format.
+    sd = os.path.join(d, "dashsubs")
+    ffrun("-i", s10, "-map", "0:v", "-map", "0:a", *dash, "-seg_duration", "1", "-use_timeline", "0", os.path.join(sd, "manifest.mpd"))
+
+    def ts(t):
+        return f"00:00:{int(t):02d}.{round((t % 1) * 1000):03d}"
+    cues = {lang: [(a, b, txt) for (a, b, _), txt in zip(SUBS_CUES, texts)] for lang, (_, texts) in DSUBS.items()}
+    open(os.path.join(sd, "subs_en.vtt"), "w").write("WEBVTT\n\n" + "\n\n".join(f"{ts(a)} --> {ts(b)}\n{t}" for a, b, t in cues["en"]) + "\n")
+    for k in range(5):   # 2 s segments; "Spanne" is in two of them
+        part = [c for c in cues["de"] if c[0] < 2 * (k + 1) and c[1] > 2 * k]
+        open(os.path.join(sd, f"sub_de_{k + 1}.vtt"), "w").write("WEBVTT\n\n" + "\n\n".join(f"{ts(a)} --> {ts(b)}\n{t}" for a, b, t in part) + "\n")
+    fr = cues["fr"]
+    open(os.path.join(sd, "subs_fr.ttml"), "w").write(
+        '<?xml version="1.0" encoding="utf-8"?>\n<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttp="http://www.w3.org/ns/ttml#parameter" '
+        'ttp:tickRate="10000000" xml:lang="fr"><body><div>\n'
+        f'<p begin="{ts(fr[0][0])}" end="{ts(fr[0][1])}">{fr[0][2]}</p>\n'
+        f'<p begin="{round(fr[1][0] * 1e7)}t" end="{round(fr[1][1] * 1e7)}t">{fr[1][2]}</p>\n'
+        f'<p begin="{fr[2][0]}s" dur="{fr[2][1] - fr[2][0]:.1f}s">{fr[2][2]}</p>\n'
+        f'<p begin="{ts(fr[3][0])}" end="{ts(fr[3][1])}">{fr[3][2][:2]}<span>{fr[3][2][2:]}</span></p>\n</div></body></tt>\n')
+    open(os.path.join(sd, "stpp_init.mp4"), "wb").write(mp4box("ftyp", b"iso6\0\0\0\0") + mp4box("moov", b""))
+    for k in range(4):   # 3 s segments, TTML in mdat (media time)
+        part = [c for c in cues["es"] if c[0] < 3 * (k + 1) and c[1] > 3 * k]
+        doc = ('<?xml version="1.0" encoding="UTF-8"?><tt xmlns="http://www.w3.org/ns/ttml" xml:lang="es"><body><div>' +
+               "".join(f'<p begin="{ts(a)}" end="{ts(b)}">{t}</p>' for a, b, t in part) + "</div></body></tt>")
+        open(os.path.join(sd, f"stpp_{k + 1}.m4s"), "wb").write(mp4box("moof", b"\0" * 8) + mp4box("mdat", doc.encode()))
+    text_sets = (
+        '<AdaptationSet id="2" contentType="text" mimeType="text/vtt" lang="en"><Representation id="sub_en" bandwidth="256">'
+        '<BaseURL>subs_en.vtt</BaseURL></Representation></AdaptationSet>\n'
+        '<AdaptationSet id="3" contentType="text" mimeType="text/vtt" lang="de"><Representation id="sub_de" bandwidth="256">'
+        '<SegmentTemplate timescale="1" duration="2" startNumber="1" media="sub_de_$Number$.vtt"/></Representation></AdaptationSet>\n'
+        '<AdaptationSet id="4" contentType="text" mimeType="application/ttml+xml" lang="fr"><Representation id="sub_fr" bandwidth="256">'
+        '<BaseURL>subs_fr.ttml</BaseURL></Representation></AdaptationSet>\n'
+        '<AdaptationSet id="5" contentType="text" mimeType="application/mp4" codecs="stpp" lang="es"><Representation id="sub_es" bandwidth="256">'
+        '<SegmentTemplate timescale="1000" duration="3000" startNumber="1" initialization="stpp_init.mp4" media="stpp_$Number$.m4s"/>'
+        '</Representation></AdaptationSet>\n'
+        '<AdaptationSet id="6" contentType="text" mimeType="application/mp4" codecs="wvtt" lang="it"><Representation id="sub_it" bandwidth="256">'
+        '<SegmentTemplate timescale="1" duration="6" media="wvtt_$Number$.m4s"/></Representation></AdaptationSet>\n')
+    x = open(os.path.join(sd, "manifest.mpd")).read()
+    open(os.path.join(sd, "manifest.mpd"), "w").write(x.replace("</Period>", text_sets + "</Period>"))
+
+    # dashlive: 1 s segments. The media server makes the MPD from the template (see dash_live_mpd).
+    dl = os.path.join(d, "dashlive")
+    ffrun("-i", s10, "-map", "0:v", "-map", "0:a", *dash, "-seg_duration", "1", "-use_timeline", "1", os.path.join(dl, "manifest.mpd"))
+    x = open(os.path.join(dl, "manifest.mpd")).read()
+    timeline = {}
+    for rep, body in re.findall(r'<Representation id="(\d+)".*?<SegmentTimeline>(.*?)</SegmentTimeline>', x, re.S):
+        segs, t = [], 0
+        for s in re.finditer(r"<S\s([^>]*)/>", body):
+            a = dict(re.findall(r'(\w+)="(-?\d+)"', s.group(1)))
+            t = int(a.get("t", t))
+            for _ in range(int(a.get("r", 0)) + 1):
+                segs.append((t, int(a["d"])))
+                t += int(a["d"])
+        timeline[rep] = segs
+    assert len(timeline) == 2 and all(len(v) >= DLIVE_STOP_SEGMENTS for v in timeline.values()), timeline
+    json.dump(timeline, open(os.path.join(dl, "timeline.json"), "w"))
+    os.rename(os.path.join(dl, "manifest.mpd"), os.path.join(dl, "template.xml"))
+    shutil.rmtree(tmp)
+    open(os.path.join(d, DASH2_KEY), "w").write("ok")
+
+
+# Clock start of each live MPD variant (None: not started, two segments are available).
+dlive_state: dict = {"live": None, "num": None, "stop": None}
+
+
+def dash_live_mpd(variant: str) -> str:
+    """Live MPD from the dashlive template. One segment more each second after the clock starts.
+    live: SegmentTimeline with $Number$, sliding window of 3, static after DLIVE_SEGMENTS.
+    num: SegmentTemplate@duration from availabilityStartTime (no timeline), static after DLIVE_SEGMENTS.
+    stop: as live, but never static (the test stops it)."""
+    d = os.path.join(args.fixtures, "dashlive")
+    timeline = json.load(open(os.path.join(d, "timeline.json")))
+    x = open(os.path.join(d, "template.xml")).read()
+    t0 = dlive_state[variant]
+    total = DLIVE_STOP_SEGMENTS if variant == "stop" else DLIVE_SEGMENTS
+    n = 2 if t0 is None else min(total, 2 + int(time.time() - t0))
+    static = variant != "stop" and n == DLIVE_SEGMENTS
+    iso = lambda t: time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(t)) + f".{int((t % 1) * 1000):03d}Z"
+    ast = (t0 if t0 is not None else time.time()) - 2.5
+    if static:
+        root = f'type="static" mediaPresentationDuration="PT{DLIVE_SEGMENTS}.0S"'
+    else:
+        root = (f'type="dynamic" availabilityStartTime="{iso(ast)}" publishTime="{iso(time.time())}" '
+                'minimumUpdatePeriod="PT1S" timeShiftBufferDepth="PT3S"')
+    x = re.sub(r'type="static"\s+mediaPresentationDuration="[^"]*"', root, x)
+
+    def template(m):
+        rep, ts_ = m.group(1), int(re.search(r'timescale="(\d+)"', m.group(2)).group(1))
+        names = 'initialization="init-stream$RepresentationID$.m4s" media="chunk-stream$RepresentationID$-$Number%05d$.m4s"'
+        if variant == "num":
+            return f'{m.group(0)[:m.start(2) - m.start(0)]}<SegmentTemplate timescale="{ts_}" duration="{ts_}" {names} startNumber="1"/>'
+        first = max(0, n - 3)
+        ss = "".join(f'<S t="{t}" d="{dd}"/>' for t, dd in timeline[rep][first:n])
+        return (f'{m.group(0)[:m.start(2) - m.start(0)]}<SegmentTemplate timescale="{ts_}" {names} startNumber="{first + 1}">'
+                f"<SegmentTimeline>{ss}</SegmentTimeline></SegmentTemplate>")
+    return re.sub(r'<Representation id="(\d+)".*?(<SegmentTemplate.*?</SegmentTemplate>)', template, x, flags=re.S)
+
+
 DET_KEY = ".done-det1"
 
 
@@ -785,10 +913,11 @@ def media_extra(h, method):
                 return True
             serve_slow(h, method, rel)
             return True
-    if urlparse(h.path).path == "/live/index.m3u8":
-        body = live_playlist().encode()
+    lm = re.fullmatch(r"/dashlive/(live|num|stop)\.mpd", path)
+    if urlparse(h.path).path == "/live/index.m3u8" or lm:
+        body = (dash_live_mpd(lm.group(1)) if lm else live_playlist()).encode()
         h.send_response(200)
-        h.send_header("Content-Type", "application/x-mpegURL")
+        h.send_header("Content-Type", "application/dash+xml" if lm else "application/x-mpegURL")
         h.send_header("Content-Length", str(len(body)))
         h.end_headers()
         if method == "GET":
@@ -1579,6 +1708,82 @@ with sync_playwright() as p:
     errors = [l for l in logs5 if " - ERROR - " in l and "segment failed: " not in l]
     check(not errors, "usability: no ERROR lines in the trace log (besides the provoked segment failures)", "\n    " + "\n    ".join(e[:300] for e in errors[:8]))
     check(media_log["denied"] == denied0, "usability: no request refused by the media origin", str(media_log["denied_urls"][-3:]))
+
+    print("\n=== DASH subtitles (embedded as tx3g) and live DASH")
+    api("clearLogs")
+    denied2 = media_log["denied"]
+
+    def open_item(name: str, url: str):
+        """Loads the player page for `url`. Returns its item once it is fetched (IDLE)."""
+        pg = ctx.new_page()
+        pg.goto(f"http://127.0.0.1:{page_port}/page.html?title={name}&u={url}")
+        try:
+            pg.wait_for_function("document.title.includes('[')", timeout=20_000)
+        except Exception:
+            pass
+        it = wait_for(lambda: next((i for i in listing() if i["url"] == M + url and i["state"] == 1), None), 15)
+        pg.close()
+        check(bool(it), f"{name}: listed and fetched")
+        return it
+
+    def run_download(it, label: str, select=None, state: str = "COMPLETED", during=None):
+        """Starts `it` and waits for `state`. Returns the files saved by it."""
+        before = {d["id"] for d in api("downloads")}
+        if select is not None:
+            api("select", it["id"], *select)
+        api("start", it["id"])
+        if during:
+            during()
+        ok = wait_state(it["id"], state, 60_000)
+        check(ok, f"{label}: {state}", "" if ok else str(next((i.get("error") for i in listing() if i["id"] == it["id"]), "")))
+        new = wait_for(lambda: [d for d in api("downloads") if d["id"] not in before and d["state"] == "complete"], 10) or []
+        return [d["filename"] for d in new]
+
+    ds = open_item("dashsubs", "dashsubs/manifest.mpd")
+    if ds:
+        check(ds["qualities"].get("subtitles") == ["en", "de", "fr", "es", "it [not supported]"] and ds["selected"].get("subtitle") == -1,
+              "dashsubs: text AdaptationSets offered as subtitles (wvtt marked not supported), none preselected", f"{ds['qualities']} {ds['selected']}")
+        v, a = ds["selected"]["video"], ds["selected"]["audio"]
+        for i, (lang, (fmt, texts)) in enumerate(DSUBS.items()):
+            label = f"dashsubs {lang} ({fmt})"
+            files = run_download(ds, label, (v, a, i))
+            check(len(files) == 1, f"{label}: one file saved (no side .vtt)", str([os.path.basename(f) for f in files]))
+            if files:
+                if i == 0:
+                    verify_media(files[0], "dashsubs (10 x 1 s: chunked remux, subtitle in the fragmented MP4)", 180, True, 9.5, 10.5)
+                check_embedded_subs(files[0], label, {"en": "eng", "de": "deu", "fr": "fra", "es": "spa"}[lang],
+                                    [(s, e, t) for (s, e, _), t in zip(SUBS_CUES, texts)])
+        run_download(ds, "dashsubs it (wvtt): start refused", (v, a, 4), "FAILED")
+        err = next((i.get("error") for i in listing() if i["id"] == ds["id"]), "")
+        check("wvtt" in err and "not supported" in err, "dashsubs it (wvtt): the error names the unsupported format", err)
+
+    for variant, label in (("live", "dashlive (SegmentTimeline, $Number$, window of 3)"),
+                           ("num", "dashlive num (SegmentTemplate@duration from availabilityStartTime)")):
+        it = open_item("dashlive_" + variant, f"dashlive/{variant}.mpd")
+        if not it:
+            continue
+        check(it["type"] == "VIDEO_DASH_XML" and it.get("live") and all("[LIVE]" in q for q in it["qualities"]["video"]),
+              f"{label}: MPD type=dynamic listed as live ([LIVE])", f"{it['type']} {it['qualities']}")
+        dlive_state[variant] = time.time()
+        files = run_download(it, f"{label}: recorded until the MPD became static")
+        if files:
+            verify_media(files[0], label, 180, True, DLIVE_SEGMENTS - 0.6, DLIVE_SEGMENTS + 0.6)
+            verify_continuous(files[0], label, DLIVE_SEGMENTS * 25)
+
+    it = open_item("dashlive_stop", "dashlive/stop.mpd")
+    if it:
+        dlive_state["stop"] = time.time()
+        files = run_download(it, "dashlive stop (user stop of a live MPD)", state="STOPPED",
+                             during=lambda: (time.sleep(4.5), api("stop", it["id"])))
+        check(len(files) == 1, "dashlive stop: the recorded part is saved", str(files))
+        if files:
+            verify_media(files[0], "dashlive stop", 180, True, 3.5, DLIVE_STOP_SEGMENTS + 0.6)
+        check(scratch_empty() == [], "dashlive stop: scratch removed")
+
+    logs6 = api("logs", 5000)
+    errors = [l for l in logs6 if " - ERROR - " in l]
+    check(not errors, "dash subtitles/live: no ERROR lines in the trace log", "\n    " + "\n    ".join(e[:300] for e in errors[:8]))
+    check(media_log["denied"] == denied2, "dash subtitles/live: no request refused by the media origin", str(media_log["denied_urls"][-3:]))
     ctx.close()
 
 if not args.keep:

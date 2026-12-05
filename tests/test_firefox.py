@@ -21,7 +21,7 @@ ap.add_argument("--fmt", default="ts", choices=["ts", "aes", "fmp4", "av", "dash
                 help="ts/fmp4: one media playlist with muxed audio; aes: ts with every segment AES-128 encrypted (IV from the media "
                      "sequence number, starting at 3); av: master with a video-only .ts layer and an audio-only "
                      "ADTS layer (ID3-tagged, 20 s segments), remuxed from two inputs; dash: MPD with SegmentTemplate + "
-                     "SegmentTimeline, separate video and audio AdaptationSets (320x180); dashsb: the same as one file per "
+                     "SegmentTimeline, separate video and audio AdaptationSets (320x180), a WebVTT text set (embedded as tx3g); dashsb: the same as one file per "
                      "representation with SegmentBase@indexRange (byte-range requests); detect: page-side detection pages (media "
                      "elements, iframe, MediaSource, tracking pixels, EME) opened one after another in one tab, list asserted per page; "
                      "control: the ts fixture served throttled (/slow/), pause/resume/cancel/remove mid-download with scratch "
@@ -31,6 +31,7 @@ ap.add_argument("--spike", default="", help="value of the temporary storage key 
 ap.add_argument("--headed", action="store_true")
 args = ap.parse_args()
 SEG_S = 10
+DASH_VTT = "WEBVTT\n\n00:00:01.000 --> 00:00:02.500\nHello\n\n00:00:03.000 --> 00:00:04.000\nFirefox\n"
 UUID = "5b1a1e4e-0000-4000-8000-00000000d1d1"
 
 
@@ -67,6 +68,12 @@ if args.fmt in ("dash", "dashsb"):
             "-adaptation_sets", "id=0,streams=v id=1,streams=a"]
     if args.fmt == "dash":
         ff(*dash, "-use_template", "1", "-use_timeline", "1", os.path.join(fx, "manifest.mpd"))
+        # A WebVTT file as a text AdaptationSet. The test selects it: it must be in the MP4 (tx3g).
+        open(os.path.join(fx, "subs.vtt"), "w").write(DASH_VTT)
+        x = open(os.path.join(fx, "manifest.mpd")).read()
+        open(os.path.join(fx, "manifest.mpd"), "w").write(x.replace("</Period>",
+            '<AdaptationSet id="2" contentType="text" mimeType="text/vtt" lang="en"><Representation id="sub" bandwidth="256">'
+            '<BaseURL>subs.vtt</BaseURL></Representation></AdaptationSet>\n</Period>'))
     else:
         ff(*dash, "-single_file", "1", "-global_sidx", "1", "-use_template", "0", "-use_timeline", "0", os.path.join(fx, "manifest.mpd"))
         x = open(os.path.join(fx, "manifest.mpd")).read()
@@ -620,6 +627,8 @@ try:
                 peak[p] = max(peak.get(p, 0), v)
             stop.wait(0.3)
     th = threading.Thread(target=sample, daemon=True); th.start()
+    if args.fmt == "dash":
+        print("select subtitle:", api("select", iid, 0, 0, 0))
     print("start:", api("start", iid))
     w = None
     while time.time() - t0 < 280:
@@ -652,7 +661,12 @@ try:
         exp = args.segments * SEG_S
         ok &= abs(float(info.get("format", {}).get("duration", 0)) - exp) < 6 and not dec.stderr.strip()
         kinds = sorted(st.get("codec_type") for st in info.get("streams", []))
-        ok &= kinds == ["audio", "video"]
+        ok &= kinds == (["audio", "subtitle", "video"] if args.fmt == "dash" else ["audio", "video"])
+        if args.fmt == "dash":
+            sub = subprocess.run(["ffmpeg", "-v", "error", "-i", p, "-map", "0:s:0", "-f", "webvtt", "-"], capture_output=True, text=True).stdout
+            subs_ok = "mov_text" in str(info) and "00:01.000 --> 00:02.500\nHello" in sub and "00:03.000 --> 00:04.000\nFirefox" in sub
+            print(f"  subtitle (tx3g) embedded with both cues: {'ok' if subs_ok else 'MISSING'}")
+            ok &= subs_ok
         if args.fmt in ("av", "dash", "dashsb"):
             sp = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,start_time,duration", "-of", "json", p],
                                            capture_output=True, text=True).stdout or "{}").get("streams", [])
