@@ -1,145 +1,103 @@
-<!--
- Copyright (C) 2026 cognizance
-
- This file is part of StreamDL.
-
- StreamDL is free software: you can redistribute it and/or modify
- it under the terms of the GNU General Public License as published by
- the Free Software Foundation, either version 3 of the License, or
- (at your option) any later version.
-
- StreamDL is distributed in the hope that it will be useful,
- but WITHOUT ANY WARRANTY; without even the implied warranty of
- MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- GNU General Public License for more details.
-
- You should have received a copy of the GNU General Public License
- along with StreamDL.  If not, see <https://www.gnu.org/licenses/>.
--->
-
 <p align="center">
-  <img src="./public/icons/icon.svg" alt="StreamDL" width="128">
+  <img src="./public/icons/icon.svg" alt="" width="96">
 </p>
 
-<h3 align="center">
-  <strong>StreamDL</strong>
-</h3>
+# StreamDL
 
-<p align="center">
-  A full fledged downloader for videos and streams alike.
-</p>
+A browser extension that finds the videos and streams a web page plays and saves them as files: HLS (`.m3u8`), DASH
+(`.mpd`) and plain video/audio files, remuxed to MP4. Free software (AGPL-3.0-or-later), no tracking, no remote
+code, and nothing that touches DRM.
 
-<p align="center">
-  <img src="https://img.shields.io/badge/Firefox-WebExtension-orange?logo=firefox-browser">
-  <img src="https://img.shields.io/badge/version-1.0--stable-purple">
-  <img src="https://img.shields.io/badge/license-GPLv3-blue">
-</p>
+This is a fork of [StreamDL by Hari Saksena (Antiquete)](https://gitlab.com/Antiquete/streamdl) (GPL-3.0-or-later),
+extended into a free alternative to Video DownloadHelper. Firefox (MV2) is the release target on addons.mozilla.org;
+a Chromium (MV3) build exists and is tested the same way.
 
-<p align="center">
-  <a href="https://addons.mozilla.org/en-US/firefox/addon/streamdl/">
-    <img src="./get-the-addon-fx-apr-2020.svg" alt="Get StreamDL" height="60">
-  </a>
-</p>
+TODO(release): homepage / repository / issue tracker of this fork.
 
-# Features
+## Features
 
-<p align="center">
-  <img src="./docs/images/StreamDL.webp" alt="%%%EXTENSION_NAME%%% Animated Demo" width="400">
-</p>
+| Area | What works |
+|---|---|
+| HLS | master playlists as one item with qualities and audio tracks; MPEG-TS and fMP4 (`EXT-X-MAP`); separate audio renditions; `EXT-X-BYTERANGE`; `EXT-X-DISCONTINUITY`; ID3-tagged AAC/MP3 segments |
+| HLS AES-128 | `METHOD=AES-128` where the key is an ordinary URL in the playlist (explicit IV or from the sequence number), decrypted while downloading |
+| HLS live | live/event playlists recorded until the stream ends, you press Stop, or 4 h |
+| Subtitles | HLS WebVTT renditions merged into one `.vtt` next to the video (timestamps aligned) |
+| DASH | SegmentTemplate (`$Number$`/`$Time$`/`$Bandwidth$`), SegmentTimeline, SegmentList, SegmentBase (`sidx`), BaseURL, multiple Periods, separate audio |
+| Files | MP4/WebM/MKV/MOV, MP3/M4A/AAC/OGG/Opus/FLAC/WAV; size from the server; tiny files (< 64 KiB) ignored |
+| Detection | network requests plus `<video>`/`<audio>`/`<source>` in all frames (also added later), media links, single-page-app navigation; per-tab list with badge; names from `og:title` / page title |
+| Output | always MP4 (remux, no re-encoding) in bounded memory: temporary files in the extension's private storage, remuxed in pieces |
+| Popup | this tab / all / downloads; quality, audio and subtitle choice; progress in bytes and time with speed and time left; pause, resume, cancel, remove, retry with the error cause; rename; copy/open URL; download all; clear; light/dark; English, German |
+| Options | folder inside the download folder, ask where to save, file name template (`{title}` `{name}` `{host}` `{date}`), parallel downloads, connections per download, minimum size, media links on/off, theme |
+| DRM | **never circumvented.** DASH ContentProtection, HLS SAMPLE-AES / FairPlay / Widevine / PlayReady key formats and pages using EME are marked "DRM"; such tracks are refused |
+| Privacy | no data collection, no telemetry, no requests except to the media servers of the page (see [PRIVACY.md](PRIVACY.md)) |
 
-- Full fledged stream, video or subtitle download manager.
-- Stream/Video Detection.
-- In-Extension Stream/Video Download.
-- Multi threaded Stream Downloading.
-- Modern UI with Light Mode / Dark Mode support.
-- Play/Pause/Stop Downloads at convenience.
-- Copy Stream/Video urls for Off-Extension download with yt-dlp, ffmpeg or any other utility.
-- Copy detection logs to find hidden streams
-- Category or download state based filters
-- FLOSS GPL-3.0
+## Limitations
 
-# Images
+- Peak memory is bounded but not small (Firefox: about +450-650 MB for a 300 MB download, independent of length).
+- No download history across browser restarts. In Chromium a restart of the service worker during a download is not
+  recovered yet.
+- DASH subtitles and live DASH are not supported; HLS low-latency parts are not used; live A+V streams are not aligned
+  by program date time.
+- Subtitles are saved as a separate `.vtt`, not embedded.
+- Sites that build their streams in script (JSON player configs, `data:` URLs) are only found when the player
+  requests a playlist or file over the network.
+- Firefox for Android is not tested.
 
-<p align="center">
-  <img src="./docs/images/1.png" alt="StreamDL" width="220" style="margin: 1rem">
-  <img src="./docs/images/4.png" alt="StreamDL" width="220" style="margin: 1rem">
-  <img src="./docs/images/2.png" alt="StreamDL" width="220" style="margin: 1rem">
-  <img src="./docs/images/3.png" alt="StreamDL" width="220" style="margin: 1rem">
-</p>
+## Install
 
-# Development
+- Firefox: from addons.mozilla.org once published (TODO(release): link), or load `.output/firefox-mv2/manifest.json`
+  as a temporary add-on in `about:debugging`.
+- Chromium: load `.output/chrome-mv3` as an unpacked extension (`chrome://extensions`, developer mode).
 
-### Requirements
+## Build
 
-- **PNPM**
-- **Waterfox** (Used for testing: Can be set with `FIREFOX_BIN` enviroment variable)
-- **Vscode** (Optional)
+```bash
+corepack enable
+pnpm install --frozen-lockfile
+pnpm zip            # Firefox: .output/firefox-mv2, streamdl-<version>-firefox.zip, streamdl-<version>-sources.zip
+pnpm build:chrome   # Chromium: .output/chrome-mv3
+```
 
-#### Setting testing browser
+Node.js 22 and pnpm 10 (pinned in `package.json`). Details, reproducibility check and the AMO source upload:
+[BUILD.md](BUILD.md). `pnpm dev` starts a Firefox with the extension and live reload (`.wxt/wxt.log` gets the logs).
 
-Defaults to firefox. Set `FIREFOX_BIN` enviroment variable to set browser to a specific browser.
+## Tests
 
-#### Strarting Live Server
+The tests live in the parent directory of the development checkout (`uv` scripts; need ffmpeg/ffprobe). They generate
+HLS/DASH fixtures, serve them from local servers (media on a different origin that checks the Referer), drive the
+extension and check every output with `ffprobe` and a full decode:
 
-    pnpm dev
+```bash
+./build-chrome.sh && cd .. && ./test_streamdl.py          # Chromium (Playwright), all scenarios
+cd streamdl && pnpm build && cd .. && ./test_firefox.py --fmt ts --segments 6   # Firefox (geckodriver)
+./test_firefox.py --fmt control --segments 20             # Firefox: pause/resume/cancel/remove, popup, options
+```
 
-Logs are stored in .wxt/wxt.log
+`test_firefox.py --fmt` also takes `fmp4`, `av`, `dash`, `dashsb`, `aes`, `detect`. What each scenario covers is in
+[PORTING.md](PORTING.md); open work in [ROADMAP.md](ROADMAP.md).
 
-#### Building
+## Permissions
 
-    pnpm build
+`webRequest`, `<all_urls>`, `downloads`, `storage`; why each one is needed: [PERMISSIONS.md](PERMISSIONS.md).
 
-#### Creating Zip
+## License
 
-    pnpm zip
+StreamDL as a whole is distributed under the **GNU Affero General Public License, version 3 or later**
+([COPYING](COPYING)). Files from the original StreamDL keep Hari Saksena's copyright and their GNU GPL v3-or-later
+notice (text in [LICENSES/GPL-3.0-or-later.txt](LICENSES/GPL-3.0-or-later.txt)); our modifications to them and our
+own files are AGPL-3.0-or-later. Combining GPLv3 and AGPLv3 code is permitted by section 13 of both licences. Each
+file states its licence with an `SPDX-License-Identifier` line.
 
-### Finding streams or videos on unsupported urls
+Third-party packages in the build (mediabunny under MPL-2.0, m3u8-parser under Apache-2.0, Font Awesome Free fonts
+under OFL-1.1, others MIT/BSD): [LICENSES/THIRD-PARTY.md](LICENSES/THIRD-PARTY.md); the full texts are shipped in the
+extension as `THIRD-PARTY-NOTICES.txt`.
 
-- Open video in browser
-- Use **Copy Logs Button** near **Clear Button** on top right to copy web request logs to clipboard
-- Paste logs in a text editor and look for video/stream request url
+## Credits
 
-### Adding new detection methods for found requests
-
-- Add detection condition to `detectFiletype()` in `background.ts`.
-- If detected stream/video/subtitle or any other format requires different downloading logic it will need a new `FileTypes`.
-
-### Adding new download type for found requests
-
-- To add support for a new format (something that requires different download logic), add a new filetype in `FileTypes.ts` and add a loader for it that `extends` `Loader` from `Loader.ts`
-- Loader should be able to start, pause, stop, process and complete download.
-
-# Permissions
-
-    "webRequest": For detecting streams, videos or subtitles
-    "tabs": For detecting name and categorizing by active tab
-    "storage": For saving settings or downloads
-    "downloads": For saving downloads
-    "notifications": For showing notifications
-
-# License
-
-Licensed under the **GNU General Public License v3.0**.
-
-`COPYING` file associated.
-
-# Support
-
-Suggestion for new features are always welcome, and bug reports are really helpful.
-
-If requesting support for any new website please include video url in issue description too.
-
-- Issue Boards: <a href="https://gitlab.com/Antiquete/streamdl/-/issues">https://gitlab.com/Antiquete/streamdl/-/issues</a>
-- Contact Me: <a href="mailto:antiquete@proton.me">antiquete@proton.me</a>
-
-If you find my extension useful, consider supporting me
-
-<a
-    href="https://ko-fi.com/M4M8CX3K9"
-    target="_blank" style="width:100%; display:flex; align-items:center; justify-content:center;"><img
-    height="36"
-    style="border: 0px; height: 36px;"
-    src="https://storage.ko-fi.com/cdn/kofi6.png?v=6"
-    border="0"
-    alt="Buy Me a Coffee at ko-fi.com"
-/></a>
+- **Hari Saksena (Antiquete)** wrote StreamDL, on which this is based: detection, loaders, the download/segment
+  worker design and the original UI and icon. Upstream: <https://gitlab.com/Antiquete/streamdl>.
+- Video DownloadHelper served as the model for the feature set and user experience. No Video DownloadHelper code is
+  included; code from the former CC0-licensed Video DownloadHelper repository may be reused in the future, with a
+  provenance note in the file.
+- [mediabunny](https://mediabunny.dev) (MPL-2.0) does the demuxing and MP4 muxing; [m3u8-parser](https://github.com/videojs/m3u8-parser)
+  (Apache-2.0) parses HLS playlists; icons in the popup from [Font Awesome Free](https://fontawesome.com).

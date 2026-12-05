@@ -1,0 +1,55 @@
+# Changelog
+
+This fork restarts versioning at 0.1.0 (new add-on id; upstream StreamDL by Hari Saksena was at 1.3.1 when it was
+forked). Dates are release-preparation dates.
+
+## 0.1.0 (unreleased, prepared 2026-12-05)
+
+First release of the fork. Licence: AGPL-3.0-or-later for the whole (upstream parts stay GPL-3.0-or-later).
+
+### Release notes (for AMO "Release notes")
+
+First release of this StreamDL fork. Downloads HLS (.m3u8) and DASH (.mpd) streams and plain video/audio files from
+web pages and saves them as MP4 – also long videos, without holding them in memory. Picks quality, audio track and
+subtitles; AES-128 encrypted HLS (key in the playlist) and live recording supported. DRM-protected streams are only
+marked, never downloaded. No data collection, no remote requests besides the media you download.
+
+### Added
+- DASH (`.mpd`): SegmentTemplate (`$Number$`, `$Time$`, `$Bandwidth$`), SegmentTimeline, SegmentList, SegmentBase
+  (`sidx`), BaseURL, multiple Periods; separate audio; ContentProtection marked "DRM" and refused.
+- HLS: master playlists grouped into one item with qualities and audio renditions; fMP4 (`EXT-X-MAP`); AES-128 with
+  the key URL from the playlist (explicit IV or from the sequence number); `EXT-X-BYTERANGE`; `EXT-X-DISCONTINUITY`;
+  subtitle renditions saved as `.vtt`; live/event playlists recorded until ENDLIST, Stop or 4 h. SAMPLE-AES and
+  FairPlay/Widevine/PlayReady key formats are marked "DRM" and refused.
+- Always remuxed to MP4 (mediabunny), in pieces of 8 segments with temporary files in OPFS, so memory stays bounded
+  for long videos (tested 40 x 10 s 720p and more, Chromium and Firefox).
+- Detection in the page: `<video>`/`<audio>`/`<source>` (also in iframes and inserted later), media links, SPA
+  navigation, per-tab list with badge count, file names from `og:title`; MSE/blob players: segments hidden;
+  EME pages marked "DRM"; files under 64 KiB ignored.
+- Popup rewritten: views "This tab" / "All" / "Downloads", progress in bytes and time (size estimate, speed, time
+  left), pause/resume/cancel/remove, errors with cause and Retry, rename, copy/open URL, download all, clear,
+  quality/audio/subtitle pickers, light/dark, English and German.
+- Options page: folder inside the download folder, ask where to save, file name template, parallel downloads,
+  connections per download, minimum size, media links on/off, theme.
+- Download queue (default 3 at a time); failed segments retried twice.
+- Chromium (MV3) build with an offscreen document (not published on AMO).
+
+### Fixed (compared with upstream 1.3.1)
+- Background crashed on every request in Chromium (missing import); `.m3u8` URL rule never matched.
+- HLS audio with ID3 tags stopped after the first segment; a lone `.ts` stream was saved as `.ts` named `.mp4`.
+- Page titles were inserted into the popup as HTML; now always text.
+- Playlists served from the HTTP cache / 304 were not detected in Firefox.
+- Pause/resume duplicated a segment or hung; a request waiting for headers kept running after pause.
+
+### Changed
+- Licence AGPL-3.0-or-later (upstream files keep their GPL-3.0-or-later notices, see COPYING and LICENSES/).
+- Permissions: `tabs` removed (see PERMISSIONS.md). Requests: `webRequest`, `downloads`, `storage`, `<all_urls>`.
+- Manifest: own add-on id (placeholder until chosen), `strict_min_version` 140, PNG icons 16-128.
+- No remote content: the ko-fi image the old popup loaded on every open is gone.
+- Code shipped unminified; third-party licence texts shipped in `THIRD-PARTY-NOTICES.txt`.
+
+### Known limitations
+- Memory: bounded but not small (Firefox: about +450-650 MB peak for a 300 MB download).
+- No history across browser restarts; no recovery if Chromium's service worker is restarted mid-download.
+- DASH subtitles and live DASH not supported; subtitles are not embedded into the MP4.
+- Firefox for Android not tested.

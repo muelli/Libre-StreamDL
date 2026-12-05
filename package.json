@@ -1,19 +1,28 @@
 {
   "name": "streamdl",
-  "description": "A full fledged downloader for videos and streams alike.",
+  "description": "Download videos and streams (HLS, DASH, files) from web pages. Fork of StreamDL by Hari Saksena.",
   "private": true,
-  "version": "1.3.1",
+  "version": "0.1.0",
   "type": "module",
+  "packageManager": "pnpm@10.34.9",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "dev": "wxt -b firefox",
     "build": "wxt build -b firefox",
+    "build:chrome": "wxt build -b chrome",
     "zip": "wxt zip -b firefox",
+    "zip:chrome": "wxt zip -b chrome",
+    "lint:amo": "web-ext lint -s .output/firefox-mv2",
+    "release-check": "node scripts/release-check.mjs",
+    "notices": "node scripts/third-party-notices.mjs",
     "compile": "tsc --noEmit",
     "postinstall": "wxt prepare"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://gitlab.com/Antiquete/streamdl.git"
+    "url": "TODO(release): our repository URL"
   },
   "keywords": [
     "stream",
@@ -25,30 +34,30 @@
     "m3u8",
     "ts"
   ],
-  "author": "Antiquete",
-  "license": "GPL-3.0-or-later",
+  "author": "Tobias Mueller",
+  "contributors": [
+    "Hari Saksena <antiquete@proton.me> (original StreamDL, https://gitlab.com/Antiquete/streamdl)"
+  ],
+  "license": "AGPL-3.0-or-later",
   "bugs": {
-    "url": "https://gitlab.com/Antiquete/streamdl/issues"
+    "url": "TODO(release): our issue tracker URL"
   },
-  "homepage": "https://gitlab.com/Antiquete/streamdl#readme",
+  "homepage": "TODO(release): our homepage URL",
   "devDependencies": {
     "@types/m3u8-parser": "^7.2.6",
     "@typescript-eslint/eslint-plugin": "^8.69.0",
     "@typescript-eslint/parser": "^8.69.0",
     "eslint": "^10.9.1",
     "m3u8-parser": "^7.2.0",
-    "sass": "^1.104.0",
     "typescript": "^5.9.3",
     "vite-plugin-node-polyfills": "^0.25.0",
-    "wxt": "^0.20.27"
+    "wxt": "^0.20.27",
+    "wxt-module-console-forward": "^1.3.6"
   },
   "dependencies": {
     "@fortawesome/fontawesome-free": "^7.3.1",
-    "bulma-switch": "^2.0.4",
     "eventemitter3": "^5.0.4",
     "mediabunny": "^1.55.7",
-    "pretty-bytes": "^7.1.3",
-    "pretty-ms": "^9.3.1",
-    "wxt-module-console-forward": "^1.3.6"
+    "pretty-bytes": "^7.1.3"
   }
 }

@@ -3,6 +3,8 @@
  *
  * This file is part of StreamDL.
  *
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ *
  * StreamDL is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Affero General Public License as published by
  * the Free Software Foundation, either version 3 of the License, or
@@ -14,7 +16,7 @@
  * GNU Affero General Public License for more details.
  *
  * You should have received a copy of the GNU Affero General Public License
- * along with StreamDL.  If not, see <http://www.gnu.org/licenses/>.
+ * along with StreamDL.  If not, see <https://www.gnu.org/licenses/>.
  *
  * @format
  */

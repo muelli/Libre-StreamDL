@@ -1,0 +1,141 @@
+# AMO listing (addons.mozilla.org)
+
+Text to paste into the AMO developer hub when submitting. Fields marked TODO need the maintainer's decision.
+
+## Basics
+
+| Field | Value |
+|---|---|
+| Name | StreamDL (TODO: decide. The original StreamDL by Antiquete is listed on AMO as "StreamDL" (slug `streamdl`); a fork under the same name may be refused as confusing or clash with the slug. Suggestion: "StreamDL Plus" / "StreamDL (fork)" / a new name; then change `name` in `wxt.config.ts` and this file) |
+| Add-on URL (slug) | TODO, e.g. `streamdl-fork` (`streamdl` is taken by upstream) |
+| Add-on id | the `GECKO_ID` placeholder in `wxt.config.ts` (TODO: choose, permanent) |
+| Version | 0.1.0 |
+| Categories (Firefox) | Download Management; Photos, Music & Videos |
+| Tags | download, video, stream, hls, m3u8, dash, mpd, downloader, media, mp4 |
+| Licence | GNU Affero General Public License v3.0 (AGPL-3.0-or-later) |
+| Privacy policy | paste PRIVACY.md (AMO wants a policy text when an add-on makes network requests; it collects nothing) |
+| Homepage | TODO (repository of this fork) |
+| Support site | TODO (issue tracker) |
+| Support e-mail | TODO (optional) |
+| Firefox for Android | do NOT tick for 0.1.0 (not tested) |
+| Requires payment / experimental | no / no |
+| Source code upload | yes: `.output/streamdl-0.1.0-sources.zip` (Vite/WXT bundling; see BUILD.md) |
+
+## Summary (EN, max. 250 characters)
+
+Find the videos and streams a page plays and save them as MP4: HLS (.m3u8), DASH (.mpd) and plain files. Choose
+quality, audio and subtitles, record live streams. No tracking, no DRM circumvention. Free software (AGPL).
+
+## Zusammenfassung (DE, max. 250 Zeichen)
+
+Findet die Videos und Streams einer Seite und speichert sie als MP4: HLS (.m3u8), DASH (.mpd) und normale Dateien.
+Qualität, Tonspur und Untertitel wählbar, Live-Aufnahme. Kein Tracking, keine DRM-Umgehung. Freie Software (AGPL).
+
+## Description (EN)
+
+StreamDL detects the media a web page loads – HLS playlists, DASH manifests, MP4/WebM/MP3 and other files, also
+`<video>` and `<audio>` elements and links to media files – and lists them per tab in the toolbar popup. One click
+saves a video as a single MP4 file.
+
+**What it does**
+- HLS (.m3u8): all qualities and audio tracks of a master playlist as one entry; MPEG-TS and fMP4; AES-128
+  encrypted streams whose key is an ordinary URL in the playlist; byte ranges; discontinuities.
+- DASH (.mpd): SegmentTemplate, SegmentTimeline, SegmentList, SegmentBase; several periods; separate audio.
+- Live streams: recorded until the stream ends or you press Stop.
+- Subtitles (HLS WebVTT) saved as a .vtt file next to the video.
+- Long videos: segments are stored temporarily and remuxed in pieces, so memory use does not grow with the length.
+- Progress in bytes and time with speed and time left; pause, resume, cancel, retry with the error cause.
+- Rename, copy or open the media URL (e.g. for yt-dlp or ffmpeg), download all, parallel downloads queue.
+- Options: sub-folder, ask where to save, file name template, number of parallel downloads, minimum file size.
+- Light and dark theme; English and German.
+
+**What it does not do**
+- No DRM: streams protected with Widevine, PlayReady, FairPlay or SAMPLE-AES are marked "DRM" and not downloaded.
+  Nothing is circumvented.
+- No data collection, no telemetry, no ads. The extension only talks to the media servers of the pages you visit
+  (to read playlists and download what you choose).
+
+**Permissions**
+- Access your data for all websites: to see which media files pages load and to download them from their servers.
+- Downloads: to save the finished file and show it.
+
+Please respect copyright and the terms of the sites you use; download only what you are allowed to.
+
+Based on StreamDL by Hari Saksena (Antiquete). Source code and bug reports: TODO(link).
+
+## Beschreibung (DE)
+
+StreamDL erkennt die Medien, die eine Webseite lädt – HLS-Playlists, DASH-Manifeste, MP4/WebM/MP3 und andere Dateien,
+auch `<video>`- und `<audio>`-Elemente und Links auf Mediendateien – und listet sie pro Tab im Popup der
+Symbolleiste. Ein Klick speichert ein Video als eine MP4-Datei.
+
+**Was es kann**
+- HLS (.m3u8): alle Qualitäten und Tonspuren einer Master-Playlist als ein Eintrag; MPEG-TS und fMP4; mit AES-128
+  verschlüsselte Streams, deren Schlüssel eine normale URL in der Playlist ist; Byte-Ranges; Diskontinuitäten.
+- DASH (.mpd): SegmentTemplate, SegmentTimeline, SegmentList, SegmentBase; mehrere Perioden; getrennter Ton.
+- Live-Streams: Aufnahme bis zum Ende des Streams oder bis „Stopp“.
+- Untertitel (HLS WebVTT) als .vtt-Datei neben dem Video.
+- Lange Videos: Segmente werden zwischengespeichert und stückweise zu MP4 zusammengesetzt; der Speicherbedarf wächst
+  nicht mit der Länge.
+- Fortschritt in Bytes und Zeit mit Geschwindigkeit und Restzeit; Pause, Fortsetzen, Abbrechen, Wiederholen mit
+  Fehlerursache.
+- Umbenennen, Medien-URL kopieren oder öffnen (z. B. für yt-dlp oder ffmpeg), alle herunterladen, Warteschlange.
+- Einstellungen: Unterordner, Speicherort erfragen, Dateinamen-Vorlage, parallele Downloads, Mindestgröße.
+- Helles und dunkles Design; Deutsch und Englisch.
+
+**Was es nicht tut**
+- Kein DRM: mit Widevine, PlayReady, FairPlay oder SAMPLE-AES geschützte Streams werden als „DRM“ markiert und nicht
+  heruntergeladen. Es wird nichts umgangen.
+- Keine Datensammlung, keine Telemetrie, keine Werbung. Die Erweiterung spricht nur mit den Medienservern der
+  besuchten Seiten (Playlists lesen, Ausgewähltes herunterladen).
+
+**Berechtigungen**
+- Auf Ihre Daten für alle Websites zugreifen: um zu sehen, welche Mediendateien Seiten laden, und sie von deren
+  Servern herunterzuladen.
+- Downloads: um die fertige Datei zu speichern und anzuzeigen.
+
+Bitte beachten Sie Urheberrecht und Nutzungsbedingungen der Seiten; laden Sie nur herunter, was Sie dürfen.
+
+Basiert auf StreamDL von Hari Saksena (Antiquete). Quellcode und Fehlermeldungen: TODO(Link).
+
+## Release notes 0.1.0
+
+See CHANGELOG.md, section "Release notes (for AMO)".
+
+## Notes to reviewer (AMO "Notes to Reviewer" field)
+
+```
+Build: Node.js 22, pnpm 10.34.9 via corepack. In the unpacked sources zip:
+  corepack enable && pnpm install --frozen-lockfile && pnpm zip
+Output: .output/firefox-mv2 (identical to the uploaded zip's files). Details in BUILD.md.
+The code is bundled with Vite (WXT) but not minified. Third-party code: npm packages from
+pnpm-lock.yaml only (mediabunny MPL-2.0 for MP4 muxing, m3u8-parser Apache-2.0, ...),
+listed in LICENSES/THIRD-PARTY.md.
+Permissions are explained in PERMISSIONS.md. No remote code, no data collection;
+network requests only to media URLs referenced by the visited page (PRIVACY.md).
+DRM-protected streams (EME, Widevine/PlayReady/FairPlay, SAMPLE-AES, DASH ContentProtection)
+are detected and refused; nothing is circumvented.
+globalThis.__streamdl in the background page is a control API used by the automated tests
+(reachable only from extension code).
+To test: open a page with an HLS stream, e.g. a test stream from https://test-streams.mux.dev/
+(public HLS test streams by Mux), click the toolbar icon, press Download.
+```
+
+TODO: check that the test-stream page above is still online before pasting, or name another public HLS test page.
+
+## Screenshots
+
+In `store/screenshots/` (PNG, 1280x800). Made from the Chromium test run against local fixtures (hence the test file
+names) and composed by `scripts/store-screenshots.py`:
+`STREAMDL_SHOTS=$HOME/.cache/streamdl-shots ../test_streamdl.py && scripts/store-screenshots.py`. The popup is the
+same HTML/CSS in Firefox.
+
+| File | Caption (EN) | Caption (DE) |
+|---|---|---|
+| `1-popup-streams.png` | Found streams with quality and audio choice; DRM is only marked | Gefundene Streams mit Qualitäts- und Tonauswahl; DRM wird nur markiert |
+| `2-popup-progress.png` | Progress in bytes and time, pause and cancel | Fortschritt in Bytes und Zeit, Pause und Abbrechen |
+| `3-popup-dark.png` | Follows the system's dark mode | Folgt dem dunklen Design des Systems |
+| `4-popup-error.png` | Errors with the cause and a Retry button | Fehler mit Ursache und „Wiederholen“ |
+| `5-options.png` | Options: folder, file name template, parallel downloads | Einstellungen: Ordner, Dateinamen-Vorlage, parallele Downloads |
+
+Optional improvement before submitting: screenshots on a real (freely licensed) video page with realistic names.

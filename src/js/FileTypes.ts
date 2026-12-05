@@ -4,6 +4,10 @@ import { FileTypes } from './FileTypes';
  *
  * This file is part of StreamDL.
  *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * (unmodified upstream file; StreamDL as a whole is distributed under
+ * AGPL-3.0-or-later, see COPYING)
+ *
  * StreamDL is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
  * the Free Software Foundation, either version 3 of the License, or

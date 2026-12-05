@@ -1,0 +1,52 @@
+# Privacy policy
+
+StreamDL (this fork, version 0.1.0 and later) collects no data, has no telemetry, no analytics, no crash reporting,
+no accounts, no ads and no server of its own. Nothing about you, your browsing or your downloads leaves your computer
+through the extension except the requests to the websites' own media servers listed below.
+
+The manifest declares `data_collection_permissions: { required: ["none"] }`.
+
+## What stays on your computer
+
+- **Settings** (options page) in the extension's `storage.local`.
+- **The list of found media** per tab, download state and a short trace log: in memory only, gone when the browser
+  (or the extension) restarts.
+- **Temporary download files** (segments, MP4 pieces) in the extension's private origin storage (OPFS); deleted when a
+  download completes, is cancelled, fails or is removed, and at start-up.
+- **Downloaded files** in your download folder, through the browser's download manager (they appear in the browser's
+  download history like any other download).
+
+## Network requests the extension makes
+
+The extension contacts no host of its own choosing: no update server, no "phone home", no remote code, no fonts or
+images from the web (the old upstream popup loaded a ko-fi image on every open; that is gone). Every request goes to a
+URL that the page you visit has itself referenced or loaded:
+
+| Request | When | To whom |
+|---|---|---|
+| Re-reading a playlist/manifest the page loaded (`.m3u8` master and its variant playlists, `.mpd`, DASH `sidx` index range) to list qualities, audio tracks and subtitles | automatically, when the page loads such a playlist | the same media server the page used |
+| `HEAD` request for the size of a media file found in the page (`<video>`, `<source>`, `<a href="...mp4">`) when the size is not yet known (small files are not listed) | automatically, for media referenced by the page | the server of that media URL |
+| Segments, keys (`EXT-X-KEY` AES-128 key URLs from the playlist), subtitles, whole files | only when you start a download (Download / Download all / Retry / Resume) | the media server(s) named in the playlist/manifest |
+| Live playlists re-read every few seconds | only while you record a live stream | the media server |
+
+These requests carry the page as `Referer` (as the page's own player would) and the browser's cookies for that media
+host (`credentials: "include"`), so that downloads work where the page requires a login. The extension does not read,
+store or send cookies itself.
+
+The content script runs in every page and frame but only reads: media elements, media links (at most 30 per page),
+the page title and `og:title`/`twitter:title`. It injects nothing and changes nothing. It reports these to the
+extension's own background page, nowhere else.
+
+"Copy URL" writes a media URL to the clipboard only when you click it; "Open URL" opens it in a new tab when you click it.
+
+## How this was checked
+
+- `grep -rn "fetch(\|XMLHttpRequest\|sendBeacon\|WebSocket\|EventSource" src`: every `fetch` goes through `safeFetch`
+  (`src/js/common.ts`) with a URL taken from a playlist/manifest/page, called from the loaders and the size check.
+- The built extension (`.output/firefox-mv2`) contains no URL that is fetched: the `http(s)://` strings in it are licence
+  texts, comments, XML namespaces and an example in the options page.
+- The test harness (`../test_streamdl.py`, `../test_firefox.py`) serves all fixtures from `127.0.0.1`.
+
+## Contact
+
+TODO(release): contact address / issue tracker of this fork.

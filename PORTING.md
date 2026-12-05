@@ -67,7 +67,12 @@ the API; each output is checked with `ffprobe` (streams, height, duration, A/V s
 
 ## Licensing
 
-Target licence is AGPL-3.0-or-later; StreamDL is GPL-3.0-or-later (compatible). Headers are not changed yet; relicense in one pass.
+Relicensed to AGPL-3.0-or-later on 2026-12-05 (StreamDL is GPL-3.0-or-later; GPLv3/AGPLv3 section 13 allows the
+combination). `COPYING` is the AGPLv3 text, `LICENSES/` holds GPL-3.0, AGPL-3.0, MPL-2.0 and THIRD-PARTY.md. Files we
+wrote: AGPL header + `SPDX-License-Identifier: AGPL-3.0-or-later`. Upstream files we modified: Hari Saksena's (or
+"cognizance") copyright and GPL notice kept verbatim, our copyright line added, `GPL-3.0-or-later AND AGPL-3.0-or-later`
+and a note that our modifications are AGPL and the whole is conveyed under the AGPL. Unmodified upstream
+(`FileTypes.ts`): `GPL-3.0-or-later`.
 Code from the former free (CC0) Video DownloadHelper repository may be reused with a provenance comment; nothing has been taken so far.
 
 ## Still missing compared to a full VDH replacement

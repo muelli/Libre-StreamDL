@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright (C) 2026 Tobias Mueller
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # Build the Chromium (MV3) extension and copy it to ../streamdl-build (what the probe and the harness load).
 set -euo pipefail
 cd "$(dirname "$0")"

@@ -1,6 +1,6 @@
 # Roadmap
 
-Goal: a free (GPL) stand-in for Video DownloadHelper, Chromium first. Each step ends with a case in `../test_streamdl.py`
+Goal: a free (AGPL) stand-in for Video DownloadHelper, Chromium first. Each step ends with a case in `../test_streamdl.py`
 that passes unattended; a step is not done before that.
 
 ## 1. Big downloads (do first: it can make a download fail today)
@@ -49,8 +49,17 @@ that passes unattended; a step is not done before that.
 - [ ] Recovery after a service-worker restart (state lives in the offscreen document; add a test that kills the worker).
 
 ## 6. Other browsers and release
-- Firefox build tested with the same harness (needs a Firefox driver); the code path already exists but never ran.
-- Reproducible build, README, licence headers check, packaging (Chrome zip, AMO).
+- [x] Firefox build tested with the same harness (`../test_firefox.py`, geckodriver; fmts ts/fmp4/av/dash/dashsb/aes/detect/control). (2026-12-04)
+- [x] AMO readiness (2026-12-05): relicensed AGPL-3.0-or-later (upstream files keep their GPL-3.0-or-later notice, SPDX
+  line in every file, `LICENSES/`, `public/THIRD-PARTY-NOTICES.txt` shipped), manifest (gecko id placeholder,
+  `strict_min_version` 140 / Android 142, PNG icons, `tabs` permission dropped, unminified build), PERMISSIONS.md,
+  PRIVACY.md, BUILD.md with a verified reproducible build (`scripts/verify-reproducible.sh`), CHANGELOG.md (0.1.0),
+  README, `store/AMO.md` + screenshots, `web-ext lint` 0/0/0, `pnpm release-check`.
+- [ ] Maintainer: choose add-on id, name/slug, homepage/support links (placeholders in `wxt.config.ts`, `package.json`,
+  `store/AMO.md`, PRIVACY.md); then upload to AMO (steps in `store/AMO.md`).
+- [ ] Chrome Web Store packaging (`pnpm zip:chrome`): listing, privacy form; Chromium manifest still carries Firefox keys
+  (harmless warnings).
+- [ ] Firefox MV3 (event page) only after state recovery exists (see PERMISSIONS.md, "why MV2").
 
 ## Out of scope
 - Anything that works around DRM or content protection.
