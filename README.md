@@ -81,6 +81,12 @@ the end. `test_firefox.py` takes geckodriver from `$GECKODRIVER`, else from `PAT
 GitHub Actions runs the build checks and these tests on every push and pull request (see "CI" in
 [BUILD.md](BUILD.md)).
 
+`tests/test_realsites.py` checks the Chromium test build on about 12 real public sites and test streams (Wikimedia
+Commons, archive.org, media.ccc.de, PeerTube, Vimeo, hls.js, video.js, dash.js, Shaka, Plyr, live HLS and DASH). It
+needs the network, so CI does not run it. One page and one short download (lowest quality, at most 60 MB, live 20 s)
+for each site: `tests/isolated.sh tests/test_realsites.py [--site NAME[,NAME]]`, `--list` shows the names. The last
+results and the gaps to Video DownloadHelper are in [docs/REALSITES.md](docs/REALSITES.md).
+
 `test_firefox.py --fmt` also takes `fmp4`, `av`, `dash`, `dashsb`, `aes`, `detect`. What each scenario covers is in
 [PORTING.md](PORTING.md); open work in [ROADMAP.md](ROADMAP.md).
 

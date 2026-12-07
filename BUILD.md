@@ -107,3 +107,7 @@ GitHub Actions (`.github/`), Node.js 22 and pnpm from `packageManager` through c
 Not needed for the build; they live in tests/ (`tests/test_streamdl.py` for Chromium,
 `tests/test_firefox.py` for Firefox; both are `uv` scripts that need ffmpeg/ffprobe, Playwright Chromium resp.
 geckodriver + Firefox). See README.md.
+
+`tests/test_realsites.py` (Chromium test build, `./build-chrome.sh` first) uses real public sites and test streams.
+It needs the network and the sites change, so CI does not run it; run it by hand before a release
+(`tests/isolated.sh tests/test_realsites.py`, one site: `--site peertube`). Results: docs/REALSITES.md.
