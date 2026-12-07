@@ -37,7 +37,9 @@ ap.add_argument("--strict-memory", action="store_true", help="fail when memory g
 ap.add_argument("--keep", action="store_true", help="keep the profile and downloads directory and print where they are")
 ap.add_argument("--quick", action="store_true", help="skip the main detection/download/memory part (iteration on the later sections)")
 ap.add_argument("--only-new", action="store_true", help="with --quick: only the history and restart-recovery sections")
+ap.add_argument("--only-output", action="store_true", help="only the output format section (MKV, audio only); implies --quick")
 args = ap.parse_args()
+args.quick = args.quick or args.only_output
 
 FAILURES: list[str] = []
 
@@ -630,6 +632,41 @@ def dash_live_mpd(variant: str) -> str:
 DET_KEY = ".done-det1"
 
 
+OUT_KEY = ".done-out1"
+
+
+def make_output_fixtures(d: str) -> None:
+    """Fixtures for the output formats: mp3hls (video .ts layer + ID3-tagged MP3 audio layer), vp9opus (VP9 + Opus in fMP4)."""
+    if os.path.exists(os.path.join(d, OUT_KEY)):
+        return
+    for sub in ("mp3hls", "vp9opus"):
+        shutil.rmtree(os.path.join(d, sub), ignore_errors=True)
+        os.makedirs(os.path.join(d, sub))
+    m = os.path.join(d, "mp3hls")
+    src = os.path.join(d, "src_hi.mp4")
+    ffrun("-i", src, "-an", "-c:v", "copy", "-f", "segment", "-segment_time", "2", "-segment_format", "mpegts",
+          "-segment_list", os.path.join(m, "video.m3u8"), "-segment_list_type", "m3u8", os.path.join(m, "v_%03d.ts"))
+    ffrun("-i", src, "-vn", "-c:a", "libmp3lame", "-b:a", "96k", "-f", "segment", "-segment_time", "2", "-segment_format", "mp3",
+          "-segment_format_options", "write_xing=0:id3v2_version=0",
+          "-segment_list", os.path.join(m, "audio.m3u8"), "-segment_list_type", "m3u8", os.path.join(m, "a_%03d.mp3"))
+    priv = b"PRIV" + (53).to_bytes(4, "big") + b"\0\0" + b"com.apple.streaming.transportStreamTimestamp\0" + (0).to_bytes(8, "big")
+    tag = b"ID3\x04\0\0" + bytes([0, 0, (len(priv) >> 7) & 0x7f, len(priv) & 0x7f]) + priv
+    for f in sorted(os.listdir(m)):
+        if f.endswith(".mp3"):
+            data = open(os.path.join(m, f), "rb").read()
+            open(os.path.join(m, f), "wb").write(tag + data)
+    open(os.path.join(m, "master.m3u8"), "w").write(
+        '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=400000,RESOLUTION=320x180,CODECS="avc1.64000d"\nvideo.m3u8\n'
+        '#EXT-X-STREAM-INF:BANDWIDTH=96000,CODECS="mp4a.40.34"\naudio.m3u8\n')
+    v = os.path.join(d, "vp9opus")
+    ffrun("-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+          "-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-b:v", "300k", "-g", "50", "-keyint_min", "50",
+          "-pix_fmt", "yuv420p", "-c:a", "libopus", "-b:a", "64k", "-t", "6", "-f", "hls", "-hls_time", "2", "-hls_playlist_type", "vod",
+          "-hls_segment_type", "fmp4", "-hls_fmp4_init_filename", "init.mp4",
+          "-hls_segment_filename", os.path.join(v, "s%03d.m4s"), os.path.join(v, "index.m3u8"))
+    open(os.path.join(d, OUT_KEY), "w").write("ok")
+
+
 def make_det_fixtures(d: str) -> None:
     """Media for the page-side detection pages: copies of plain.mp4, an mp3, two tiny 'tracking' mp4s."""
     det = os.path.join(d, "det")
@@ -761,7 +798,18 @@ def probe(path: str) -> dict:
     r = run(["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", path])
     return json.loads(r.stdout or "{}") if r.returncode == 0 else {}
 
-def verify_media(path: str, label: str, height: int, audio: bool, dur_min: float = 5.0, dur_max: float = 7.0):
+def decode_errors(path: str, ignore: str = "") -> str:
+    """ffmpeg decode errors. `ignore`: a regex of lines that are not errors of the file."""
+    r = run(["ffmpeg", "-v", "error", "-i", path, "-f", "null", "-"])
+    lines = [l for l in r.stderr.strip().splitlines() if not (ignore and re.search(ignore, l))]
+    return "\n".join(lines) if lines or r.returncode == 0 else f"exit status {r.returncode}"
+
+
+# ffmpeg 8 prints this for every Opus track in Matroska or Ogg, also for files that it writes itself.
+OPUS_NOISE = r"\[opus @ [0-9a-fx]+\] Error parsing Opus packet header\."
+
+
+def verify_media(path: str, label: str, height: int, audio: bool, dur_min: float = 5.0, dur_max: float = 7.0, ignore: str = ""):
     info = probe(path)
     v = [s for s in info.get("streams", []) if s["codec_type"] == "video"]
     a = [s for s in info.get("streams", []) if s["codec_type"] == "audio"]
@@ -777,8 +825,8 @@ def verify_media(path: str, label: str, height: int, audio: bool, dur_min: float
               f"v={v[0].get('start_time')} a={a[0].get('start_time')}")
         ad = float(a[0].get("duration", dur))
         check(abs(ad - dur) < 0.5, f"{label}: audio length matches", f"{ad:.2f} vs {dur:.2f}")
-    r = run(["ffmpeg", "-v", "error", "-i", path, "-f", "null", "-"])
-    check(r.returncode == 0 and not r.stderr.strip(), f"{label}: decodes without errors", r.stderr.strip()[:300])
+    err = decode_errors(path, ignore)
+    check(not err, f"{label}: decodes without errors", err[:300])
 
 
 def verify_continuous(path: str, label: str, frames: int):
@@ -793,6 +841,29 @@ def verify_continuous(path: str, label: str, frames: int):
             check(abs(len(pts) - frames) <= 2, f"{label}: {frames} video frames", str(len(pts)))
 
 
+def verify_mkv(path: str, label: str, height: int, codecs: list[str], dur_min: float = 5.0, dur_max: float = 7.0, ignore: str = ""):
+    """A Matroska file with one video stream and the codecs `codecs` (video, audio), checked as verify_media does."""
+    verify_media(path, label, height, len(codecs) > 1, dur_min, dur_max, ignore)
+    info = probe(path)
+    check("matroska" in info.get("format", {}).get("format_name", ""), f"{label}: Matroska container", info.get("format", {}).get("format_name", ""))
+    got = [s["codec_name"] for s in info.get("streams", []) if s["codec_type"] in ("video", "audio")]
+    check(got == codecs, f"{label}: codecs {codecs}", str(got))
+    seek = run(["ffmpeg", "-v", "error", "-ss", str(max(0.0, dur_min - 2)), "-i", path, "-t", "1", "-f", "null", "-"])
+    err = "\n".join(l for l in seek.stderr.strip().splitlines() if not (ignore and re.search(ignore, l)))
+    check(seek.returncode == 0 and not err, f"{label}: seeking near the end works (Cues)", err[:200])
+
+
+def verify_audio_only(path: str, label: str, codec: str, dur_min: float, dur_max: float, ignore: str = ""):
+    """One audio stream of `codec`, nothing else, duration in range, decodes without errors."""
+    info = probe(path)
+    kinds = [(s["codec_type"], s["codec_name"]) for s in info.get("streams", [])]
+    check(kinds == [("audio", codec)], f"{label}: only one {codec} audio stream, no video", str(kinds))
+    dur = float(info.get("format", {}).get("duration", 0))
+    check(dur_min <= dur <= dur_max, f"{label}: duration in [{dur_min}, {dur_max}] s", f"{dur:.2f}")
+    err = decode_errors(path, ignore)
+    check(not err, f"{label}: decodes without errors", err[:300])
+
+
 def vtt_cues(text: str) -> list[tuple[float, float, str]]:
     """(start, end, text) of each cue. Hours are optional (ffmpeg's WebVTT writer omits them)."""
     t = lambda h, mi, se, ms: int(h or 0) * 3600 + int(mi) * 60 + int(se) + int(ms) / 1000
@@ -803,11 +874,11 @@ def vtt_cues(text: str) -> list[tuple[float, float, str]]:
     return out
 
 
-def check_embedded_subs(path: str, label: str, lang: str, want: list[tuple[float, float, str]]):
-    """The MP4 has one tx3g (mov_text) subtitle stream in `lang` with the cues of `want` (times within 0.1 s)."""
+def check_embedded_subs(path: str, label: str, lang: str, want: list[tuple[float, float, str]], codec: str = "mov_text"):
+    """The file has one subtitle stream (MP4: tx3g = mov_text, MKV: subrip) in `lang` with the cues of `want` (times within 0.1 s)."""
     subs = [s for s in probe(path).get("streams", []) if s["codec_type"] == "subtitle"]
-    check(len(subs) == 1 and subs[0]["codec_name"] == "mov_text" and subs[0].get("tags", {}).get("language") == lang,
-          f"{label}: one embedded subtitle stream (tx3g, {lang})", str([(s["codec_name"], s.get("tags")) for s in subs]))
+    check(len(subs) == 1 and subs[0]["codec_name"] == codec and subs[0].get("tags", {}).get("language") == lang,
+          f"{label}: one embedded subtitle stream ({codec}, {lang})", str([(s["codec_name"], s.get("tags")) for s in subs]))
     r = run(["ffmpeg", "-v", "error", "-i", path, "-map", "0:s:0", "-f", "webvtt", "-"])
     got = vtt_cues(r.stdout)
     check([c[2] for c in got] == [c[2] for c in want], f"{label}: the cues once each, in order", str(got))
@@ -822,6 +893,7 @@ make_dash_fixtures(args.fixtures)
 make_hls3_fixtures(args.fixtures)
 make_dash2_fixtures(args.fixtures)
 make_det_fixtures(args.fixtures)
+make_output_fixtures(args.fixtures)
 print("fixtures:", args.fixtures, f"({sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(args.fixtures) for f in fs) // 1024} kB)")
 BIG_URL = "big/index.m3u8"
 big_dir = os.path.join(args.fixtures, "big")
@@ -831,14 +903,14 @@ atexit.register(shutil.rmtree, big_dir, True)
 print(f"big fixture: {sum(os.path.getsize(os.path.join(big_dir, f)) for f in os.listdir(big_dir)) // 2**20} MB")
 BIGAV_URL = "bigav/master.m3u8"
 bigav_dir = os.path.join(args.fixtures, "bigav")
-if not args.quick:
+if not args.quick or args.only_output:
     print("generating the bigav fixture (separate video and audio layers, about 300 MB, deleted at exit) ...", flush=True)
     make_bigav_fixture(bigav_dir)
     atexit.register(shutil.rmtree, bigav_dir, True)
     print(f"bigav fixture: {sum(os.path.getsize(os.path.join(bigav_dir, f)) for f in os.listdir(bigav_dir)) // 2**20} MB")
 BIGS = (BIG_URL, BIGAV_URL)
 
-media_log = {"ok": 0, "denied": 0, "denied_urls": []}
+media_log = {"ok": 0, "denied": 0, "denied_urls": [], "paths": []}
 # /slow/ counts sent bytes. Thus a test sees transfers after pause, cancel or remove.
 SLOW_RATE = 3_000_000
 # fast: no throttling (set by a test once the throttled part is checked)
@@ -899,6 +971,7 @@ def media_extra(h, method):
         h.end_headers()
         return True
     media_log["ok"] += 1
+    media_log["paths"].append(urlparse(h.path).path)
     path = urlparse(h.path).path
     if path.startswith("/slow/"):
         serve_slow(h, method, path[len("/slow/"):])
@@ -1635,6 +1708,214 @@ with sync_playwright() as p:
         errors = [l for l in logs if " - ERROR - " in l and "segment failed: " not in l]
         check(not errors, "recovery: no ERROR lines in the trace log after the restart", "\n    " + "\n    ".join(e[:300] for e in errors[:8]))
 
+    def output_sections():
+        """Output formats: MKV (remux, subtitles as text) and audio only (no video fetched when the audio is separate)."""
+        print("\n=== output formats (MKV, audio only)")
+        api("clearLogs")
+        denied_o = media_log["denied"]
+        ref = f"http://127.0.0.1:{page_port}/page.html?title=out"
+
+        def oitem(url: str, ctype: str):
+            """The item of `url` in tab -1 (API detection with the page as Referer), fetched."""
+            it = next((i for i in listing() if i["url"] == M + url and i["tabId"] == -1), None)
+            if not it:
+                api("detect", M + url, ctype, -1, ref)
+                it = wait_for(lambda: next((i for i in listing() if i["url"] == M + url and i["tabId"] == -1 and i["state"] == 1), None), 15)
+            check(bool(it), f"{url}: listed and fetched")
+            return it
+
+        def odl(it, label: str, fmt=None, audio_only=None, select=None, ext=None, timeout_ms=120_000):
+            """Sets the output, checks the shown name (extension `ext`), downloads. Returns (file, final item)."""
+            if select is not None:
+                api("select", it["id"], *select)
+            api("output", it["id"], fmt, audio_only)
+            shown = api("get", it["id"])["fileName"]
+            if ext:
+                check(shown.endswith("." + ext), f"{label}: the name shows .{ext} before the download", shown)
+            before = {d["id"] for d in api("downloads")}
+            api("start", it["id"])
+            ok = wait_state(it["id"], "COMPLETED", timeout_ms)
+            final = api("get", it["id"])
+            check(ok, f"{label}: COMPLETED", "" if ok else str(final.get("error")))
+            new = wait_for(lambda: [d for d in api("downloads") if d["id"] not in before and d["state"] == "complete"], 10) or []
+            check(len(new) == 1, f"{label}: one file saved", str([os.path.basename(d["filename"]) for d in new]))
+            if ext:
+                check(final["fileName"].endswith("." + ext), f"{label}: saved as .{ext}", final["fileName"])
+            return (new[0]["filename"] if new else None), final
+
+        def requested(since: int, pattern: str) -> list:
+            return [x for x in media_log["paths"][since:] if re.search(pattern, x)]
+
+        # Popup: format picker and audio only, the shown name follows them.
+        ak = oitem("akamai/master.m3u8", "application/x-mpegURL")
+        if ak:
+            check(ak["output"] == {"format": "mp4", "audioOnly": False, "formats": True, "audioOnlyOffered": True, "audioSeparate": True},
+                  "akamai: output info (MP4 default, audio only offered, separate audio)", str(ak.get("output")))
+            pp = popup(-1)
+            pp.locator("#view-all").click()
+            e = entry(pp, ak["id"])
+            fmt, box = e.locator(".q-format"), e.locator(".q-audio-only input")
+            check(fmt.is_visible() and box.is_visible(), "popup: format picker and 'Audio only' shown for a stream")
+            check(e.locator(".q-format").get_attribute("aria-label") == "Output format", "popup: format picker has a label",
+                  str(e.locator(".q-format").get_attribute("aria-label")))
+            fmt.select_option("mkv")
+            check(wait_for(lambda: api("get", ak["id"])["fileName"].endswith(".mkv"), 5), "popup: MKV chosen -> name ends .mkv", api("get", ak["id"])["fileName"])
+            check(wait_for(lambda: e.locator(".name").text_content().endswith(".mkv"), 5), "popup: the shown name ends .mkv", e.locator(".name").text_content())
+            box.check()
+            check(wait_for(lambda: api("get", ak["id"])["fileName"].endswith(".m4a"), 5), "popup: audio only -> name ends .m4a", api("get", ak["id"])["fileName"])
+            check(wait_for(lambda: not fmt.is_visible(), 5), "popup: format picker hidden for audio only")
+            check("not downloaded" in (e.locator(".q-audio-only").get_attribute("title") or ""), "popup: tooltip says the video is not downloaded",
+                  str(e.locator(".q-audio-only").get_attribute("title")))
+            box.uncheck()
+            time.sleep(0.5)
+            fmt.select_option("mp4")
+            check(wait_for(lambda: api("get", ak["id"])["fileName"].endswith(".mp4"), 5), "popup: back to MP4 -> name ends .mp4", api("get", ak["id"])["fileName"])
+            pp.close()
+
+            # MKV from HLS (TS video layer + ADTS audio layer).
+            f, _ = odl(ak, "akamai MKV", "mkv", False, ext="mkv")
+            if f:
+                verify_mkv(f, "akamai MKV (HLS .ts + .aac)", 180, ["h264", "aac"])
+            # Audio only from the separate audio layer: no video segment is requested.
+            n0 = len(media_log["paths"])
+            f, final = odl(ak, "akamai audio only", None, True, ext="m4a")
+            check(requested(n0, r"^/akamai/v_") == [] and requested(n0, r"^/akamai/a_"), "akamai audio only: no video segment requested",
+                  str(requested(n0, r"^/akamai/v_")[:3]))
+            if f:
+                verify_audio_only(f, "akamai audio only (.m4a from the ADTS layer)", "aac", 5.0, 7.0)
+            h = api("history")
+            check(bool(h) and h[0]["fileName"].endswith(".m4a"), "history shows the final name (.m4a)", h[0]["fileName"] if h else "")
+            api("output", ak["id"], "mp4", False)
+
+        # MKV with an embedded text subtitle: HLS (muxed TS, unchunked) and DASH (chunked).
+        hs = oitem("subs/master.m3u8", "application/x-mpegURL")
+        if hs:
+            f, _ = odl(hs, "hlssubs MKV + English", "mkv", False, select=(0, 0, 0), ext="mkv")
+            if f:
+                verify_mkv(f, "hlssubs MKV", 180, ["h264", "aac"])
+                check_embedded_subs(f, "hlssubs MKV (English as text track)", "eng", SUBS_CUES, "subrip")
+            # Audio only from a stream with sound in the video: the video is fetched and dropped.
+            f, _ = odl(hs, "hlssubs audio only (muxed TS)", None, True, ext="m4a")
+            if f:
+                verify_audio_only(f, "hlssubs audio only (video dropped)", "aac", 5.0, 7.0)
+            api("output", hs["id"], "mp4", False)
+        ds = oitem("dashsubs/manifest.mpd", "application/dash+xml")
+        if ds:
+            f, _ = odl(ds, "dashsubs MKV + en", "mkv", False, select=(ds["selected"]["video"], ds["selected"]["audio"], 0), ext="mkv")
+            if f:
+                verify_mkv(f, "dashsubs MKV (10 x 1 s: pieces joined)", 180, ["h264", "aac"], 9.5, 10.5)
+                verify_continuous(f, "dashsubs MKV", 250)
+                check_embedded_subs(f, "dashsubs MKV (en as text track)", "eng", [(a, b, t) for (a, b, _), t in zip(SUBS_CUES, DSUBS["en"][1])], "subrip")
+            n0 = len(media_log["paths"])
+            f, _ = odl(ds, "dashsubs audio only", None, True, select=(ds["selected"]["video"], ds["selected"]["audio"], -1), ext="m4a")
+            check(not requested(n0, r"^/dashsubs/.*stream0"), "dashsubs audio only: no video segment requested",
+                  str(requested(n0, r"^/dashsubs/")[:6]))
+            if f:
+                verify_audio_only(f, "dashsubs audio only (DASH audio AdaptationSet)", "aac", 9.5, 10.5)
+            api("output", ds["id"], "mp4", False)
+
+        # Codecs beyond H.264/AAC: VP9 + Opus in fMP4 segments.
+        vo = oitem("vp9opus/index.m3u8", "application/x-mpegURL")
+        if vo:
+            f, _ = odl(vo, "vp9opus MKV", "mkv", False, ext="mkv")
+            if f:
+                verify_mkv(f, "vp9opus MKV (VP9 + Opus)", 180, ["vp9", "opus"], ignore=OPUS_NOISE)
+            f, _ = odl(vo, "vp9opus audio only", None, True)
+            if f:
+                check(api("get", vo["id"])["fileName"].endswith(".mka"), "vp9opus audio only: Opus saved as .mka", api("get", vo["id"])["fileName"])
+                verify_audio_only(f, "vp9opus audio only (.mka)", "opus", 5.0, 7.0, OPUS_NOISE)
+            api("output", vo["id"], "mp4", False)
+
+        # MP3 audio layer: audio only gives an .mp3.
+        m3 = oitem("mp3hls/master.m3u8", "application/x-mpegURL")
+        if m3:
+            n0 = len(media_log["paths"])
+            f, _ = odl(m3, "mp3hls audio only", None, True, ext="mp3")
+            check(requested(n0, r"^/mp3hls/v_") == [], "mp3hls audio only: no video segment requested", str(requested(n0, r"^/mp3hls/v_")[:3]))
+            if f:
+                verify_audio_only(f, "mp3hls audio only (.mp3 from ID3-tagged MP3 segments)", "mp3", 5.0, 7.0)
+
+        # Plain files: an MP4 file gives .m4a; an MP3 file stays as it is.
+        pm = oitem("plain.mp4", "video/mp4")
+        if pm:
+            check(pm["output"]["formats"] is False and pm["output"]["audioOnlyOffered"] is True, "plain.mp4: no container choice, audio only offered", str(pm["output"]))
+            api("output", pm["id"], "mkv", None)
+            check(api("get", pm["id"])["fileName"].endswith(".mp4"), "plain.mp4: MKV does not apply to a plain file", api("get", pm["id"])["fileName"])
+            f, _ = odl(pm, "plain.mp4 audio only", None, True, ext="m4a")
+            if f:
+                verify_audio_only(f, "plain.mp4 audio only (file remuxed, video dropped)", "aac", 5.0, 7.0)
+            api("output", pm["id"], "mp4", False)
+        mp = oitem("det/e.mp3", "audio/mpeg")
+        if mp:
+            check(mp["output"]["audioOnlyOffered"] is False, "plain mp3: audio only not offered (it is audio)", str(mp["output"]))
+            f, _ = odl(mp, "plain mp3 with audio only requested", None, True, ext="mp3")
+            if f:
+                check(open(f, "rb").read() == open(os.path.join(args.fixtures, "det", "e.mp3"), "rb").read(), "plain mp3: saved unchanged (ID3 tag kept)")
+
+        # Options: default output format MKV applies to new items.
+        op = ctx.new_page()
+        op.goto(f"chrome-extension://{ext_id}/options.html")
+        op.wait_for_selector("#outputFormat")
+        op.select_option("#outputFormat", "mkv")
+        check(wait_for(lambda: api("settings")["outputFormat"] == "mkv", 5), "options: default output format MKV stored", str(api("settings").get("outputFormat")))
+        check(op.locator("#example").text_content().endswith(".mkv"), "options: the example name ends .mkv", op.locator("#example").text_content())
+        st = oitem("std/master2.m3u8", "application/x-mpegURL")
+        if st:
+            check(st["fileName"].endswith(".mkv") and st["output"]["format"] == "mkv", "options: a new stream item gets .mkv", st["fileName"])
+            f, _ = odl(st, "std2 MKV (default from the options, fMP4 + audio rendition)", ext="mkv")
+            if f:
+                verify_mkv(f, "std2 MKV (fMP4)", 180, ["h264", "aac"])
+            api("remove", st["id"])
+        op.select_option("#outputFormat", "mp4")
+        check(wait_for(lambda: api("settings")["outputFormat"] == "mp4", 5), "options: back to MP4")
+        op.close()
+
+        # Big separate layers into MKV, pieces joined: memory as for the MP4 path.
+        if os.path.isdir(bigav_dir):
+            bv = oitem(BIGAV_URL, "application/x-mpegURL")
+            if bv:
+                mem = MemSampler(os.getpid())
+                with mem:
+                    t0 = time.time()
+                    f, _ = odl(bv, "bigav MKV", "mkv", False, ext="mkv", timeout_ms=300_000)
+                print(f"  bigav MKV in {time.time() - t0:.1f}s")
+                if f:
+                    verify_mkv(f, "bigav MKV (720p, 40 + 20 segments, pieces joined)", 720, ["h264", "aac"], 385.0, 405.0)
+                    size = os.path.getsize(f)
+                    g = mem.growth()
+                    print("  bigav MKV by process type (peak growth MB): " + ", ".join(f"{k} {v:.0f}" for k, v in sorted(mem.by_kind().items(), key=lambda kv: -kv[1]) if v >= 5))
+                    print(f"  memory during the bigav MKV download: peak growth {g:.1f} MB, output {size / 2**20:.1f} MB ({g / (size / 2**20):.0%} of the output)")
+                    ok = g < MEM_RATIO * size / 2**20
+                    if ok or args.strict_memory:
+                        check(ok, f"bigav MKV: peak memory growth below {MEM_RATIO:.0%} of the output size", f"{g:.1f} MB for {size / 2**20:.1f} MB")
+                    else:
+                        print(f"  KNOWN  bigav MKV: peak memory growth above {MEM_RATIO:.0%} of the output size (use --strict-memory to fail on it)")
+                    os.remove(f)
+        bg = oitem(BIG_URL, "application/x-mpegURL")
+        if bg:
+            mem = MemSampler(os.getpid())
+            with mem:
+                f, _ = odl(bg, "big audio only (muxed TS, 40 segments: pieces, video dropped)", None, True, ext="m4a", timeout_ms=300_000)
+            if f:
+                verify_audio_only(f, "big audio only", "aac", 385.0, 405.0)
+                print(f"  memory during the big audio-only download: peak growth {mem.growth():.1f} MB (input about 280 MB, output {os.path.getsize(f) / 2**20:.1f} MB)")
+                os.remove(f)
+            api("output", bg["id"], "mp4", False)
+
+        check(scratch_empty() == [], "output formats: scratch removed")
+        logs = api("logs", 5000)
+        errors = [l for l in logs if " - ERROR - " in l]
+        check(not errors, "output formats: no ERROR lines in the trace log", "\n    " + "\n    ".join(e[:300] for e in errors[:8]))
+        check(media_log["denied"] == denied_o, "output formats: no request refused by the media origin", str(media_log["denied_urls"][-3:]))
+
+    if args.only_output:
+        output_sections()
+        ctx.close()
+        shutil.rmtree(profile, ignore_errors=True)
+        shutil.rmtree(dl_dir, ignore_errors=True)
+        print("\n" + ("ALL PASSED" if not FAILURES else f"{len(FAILURES)} FAILED:\n  - " + "\n  - ".join(FAILURES)))
+        sys.exit(1 if FAILURES else 0)
+
     if args.only_new:
         new_sections()
         ctx.close()
@@ -2044,6 +2325,7 @@ with sync_playwright() as p:
     check(not errors, "dash subtitles/live: no ERROR lines in the trace log", "\n    " + "\n    ".join(e[:300] for e in errors[:8]))
     check(media_log["denied"] == denied2, "dash subtitles/live: no request refused by the media origin", str(media_log["denied_urls"][-3:]))
 
+    output_sections()
     new_sections()
     ctx.close()
 
