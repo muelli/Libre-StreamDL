@@ -66,6 +66,8 @@ const FILE_TYPES = new Set([FileTypes.VIDEO_FILE, FileTypes.AUDIO_FILE]);
 const STREAM_TYPES = new Set([FileTypes.VIDEO_M3U8_REMOTE, FileTypes.VIDEO_M3U8_INLINE, FileTypes.VIDEO_DASH_XML, FileTypes.VIDEO_DASH_JSON]);
 /** Smaller media files are tracking pixels, ad beacons, UI sounds or probes (settings: minFileSize). */
 export const MIN_FILE_SIZE = 64 * 1024;
+/** Players change the query with history.replaceState while they load. Items this new stay after such a change. */
+export const SPA_GRACE_MS = 2000;
 
 /** Removes query and fragment. Players sign URLs again, but the path identifies the resource. */
 function norm(url: string): string {
@@ -343,12 +345,19 @@ export class Engine {
     return [DownloadStates.FETCHING, DownloadStates.IDLE, DownloadStates.FAILED].includes(d.state);
   }
 
-  /** The tab loaded a new page. Forgets its page state and removes its items that were not downloaded. */
-  private clearTab(tabId: number) {
+  /**
+   * The tab loaded a new page. Forgets its page state and removes its items that were not downloaded.
+   * `spa`: only the URL changed (pushState/replaceState). Then items of the last SPA_GRACE_MS stay.
+   */
+  private clearTab(tabId: number, spa = false) {
     this.mseTabs.delete(tabId);
     this.drmTabs.delete(tabId);
     for (const d of this.Downloadables)
       if (d && d.tabId === tabId && this.inactive(d) && !d.interrupted) {
+        if (spa && Date.now() - d.foundAt < SPA_GRACE_MS) {
+          Log(LogType.TRACE, "#" + d.id, "KEEP (found just before the URL change) " + d.source);
+          continue;
+        }
         Log(LogType.TRACE, "#" + d.id, "REMOVE (tab navigated) " + d.source);
         this.remove(d.id);
       }
@@ -479,7 +488,7 @@ export class Engine {
       case "cancel": return this.cancel(this.item(id!));
       case "redownload": return this.redownload(cmd.entry);
       case "remove": this.remove(id!); return;
-      case "clearTab": return this.queued(() => this.clearTab(Number(cmd.tabId)));
+      case "clearTab": return this.queued(() => this.clearTab(Number(cmd.tabId), !!cmd.spa));
       case "mse": return this.queued(() => this.mse(Number(cmd.tabId)));
       case "drm": return this.queued(() => this.drm(Number(cmd.tabId)));
       case "tabs": return { mse: [...this.mseTabs], drm: [...this.drmTabs] };

@@ -675,6 +675,8 @@ DET_PAGES: dict = {
            ' await (await fetch("%M%disc/index.m3u8")).text(); document.title += " [done]"; } catch (e) { document.title += " [error " + e + "]"; } })()</script>',
     # The link scan must list media links only.
     "links": '<title>det links</title><a href="%M%det/f.mp4">video</a> <a href="%M%det/e.mp3">episode</a> <a href="/det.html?k=plain">a page</a>'
+             # A wiki page about a file has the file name in its URL. It is HTML, not media.
+             ' <a href="/wiki/File:Clip.webm">file page</a>'
              '<script>document.title += " [done]"</script>',
     # go() changes the URL with pushState. There is no new document.
     "spa": '<title>det spa</title><video id=v src="%M%det/a.mp4" preload="none"></video><script>window.go = () => {'
@@ -682,6 +684,9 @@ DET_PAGES: dict = {
            ' const w = document.createElement("video"); w.preload = "none"; w.src = "%M%det/c.mp4"; document.body.appendChild(w); };'
            ' document.title += " [done]"</script>',
 }
+# The player fetches its playlist, then changes the query with replaceState. This is not a new page.
+DET_PAGES["replace"] = ('<title>det replace</title><script>fetch("%M%disc/index.m3u8").then(r => r.text()).then(() => setTimeout(() => {'
+                        ' history.replaceState({}, "", "/det.html?k=replace&player=1"); document.title += " [done]"; }, 300))</script>')
 DET_FRAME = '<title>frame</title><video src="%M%det/d.mp4" preload="none"></video>'
 
 TYPES = {".mpd": "application/dash+xml", ".m3u8": "application/x-mpegURL", ".ts": "video/MP2T", ".aac": "audio/aac", ".m4s": "video/iso.segment",
@@ -822,6 +827,18 @@ make_dash_fixtures(args.fixtures)
 make_hls3_fixtures(args.fixtures)
 make_dash2_fixtures(args.fixtures)
 make_det_fixtures(args.fixtures)
+# As Apple's examples: one video playlist in three audio groups, a backup of a variant, one audio name in each group.
+open(os.path.join(args.fixtures, "std", "master3.m3u8"), "w").write("\n".join([
+    "#EXTM3U",
+    '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac",NAME="English",LANGUAGE="en",DEFAULT=YES,URI="en.m3u8"',
+    '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="ac3",NAME="English",LANGUAGE="en",DEFAULT=YES,URI="en.m3u8?g=ac3"',
+    '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="ec3",NAME="English",LANGUAGE="en",DEFAULT=YES,URI="en.m3u8?g=ec3"',
+    '#EXT-X-STREAM-INF:BANDWIDTH=500000,RESOLUTION=320x180,CODECS="avc1.64000d,ac-3",AUDIO="ac3"', "hi.m3u8",
+    '#EXT-X-STREAM-INF:BANDWIDTH=400000,RESOLUTION=320x180,CODECS="avc1.64000d,mp4a.40.2",AUDIO="aac"', "hi.m3u8",
+    '#EXT-X-STREAM-INF:BANDWIDTH=400000,RESOLUTION=320x180,CODECS="avc1.64000d,mp4a.40.2",AUDIO="aac"', "hi.m3u8?backup=1",
+    '#EXT-X-STREAM-INF:BANDWIDTH=550000,RESOLUTION=320x180,CODECS="avc1.64000d,ec-3",AUDIO="ec3"', "hi.m3u8",
+    '#EXT-X-STREAM-INF:BANDWIDTH=200000,RESOLUTION=160x90,CODECS="avc1.64000d,ec-3",AUDIO="ec3"', "lo.m3u8",
+    '#EXT-X-STREAM-INF:BANDWIDTH=150000,RESOLUTION=160x90,CODECS="avc1.64000d,mp4a.40.2",AUDIO="aac"', "lo.m3u8", ""]))
 print("fixtures:", args.fixtures, f"({sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(args.fixtures) for f in fs) // 1024} kB)")
 BIG_URL = "big/index.m3u8"
 big_dir = os.path.join(args.fixtures, "big")
@@ -934,6 +951,15 @@ def page_extra(h, method):
     if u.path in ("/det.html", "/detframe.html"):
         html = DET_FRAME if u.path == "/detframe.html" else DET_PAGES[parse_qs(u.query)["k"][0]]
         body = ("<!doctype html><meta charset=utf-8>" + html.replace("%M%", f"http://127.0.0.1:{media_port}/")).encode()
+        h.send_response(200)
+        h.send_header("Content-Type", "text/html; charset=utf-8")
+        h.send_header("Content-Length", str(len(body)))
+        h.end_headers()
+        if method == "GET":
+            h.wfile.write(body)
+        return True
+    if u.path == "/wiki/File:Clip.webm":
+        body = b"<!doctype html><title>File:Clip.webm</title>" + b"<p>about the file</p>" * 5000
         h.send_response(200)
         h.send_header("Content-Type", "text/html; charset=utf-8")
         h.send_header("Content-Length", str(len(body)))
@@ -1308,7 +1334,8 @@ with sync_playwright() as p:
     pg.close()
     det = {}
     for key, expect in (("dynamic", {"det/c.mp4"}), ("iframe", {"det/d.mp4"}), ("audio", {"det/e.mp3"}),
-                        ("mse", {"std/master.m3u8"}), ("tracking", set()), ("drm", {"disc/index.m3u8"})):
+                        ("mse", {"std/master.m3u8"}), ("tracking", set()), ("drm", {"disc/index.m3u8"}),
+                        ("replace", {"disc/index.m3u8"})):
         pg = ctx.new_page()
         det[key] = det_page(pg, key, expect)
         pg.close()
@@ -1340,6 +1367,25 @@ with sync_playwright() as p:
     errors = [l for l in logs2 if " - ERROR - " in l]
     check(not errors, "detection: no ERROR lines in the trace log", "\n    " + "\n    ".join(e[:300] for e in errors[:8]))
     check(media_log["denied"] == denied0, "detection: no request refused by the media origin", str(media_log["denied_urls"][-3:]))
+
+    print("\n=== HLS master with a video playlist in many audio groups (real sites: Apple examples, Akamai live)")
+    m3_page = f"http://127.0.0.1:{page_port}/det.html?k=tracking&m=3"
+    m3pg = ctx.new_page()
+    m3pg.goto(m3_page)
+    m3_tab = sw.evaluate("(p) => globalThis.__streamdl.tabIdOf(p)", "k=tracking&m=3")
+    sw.evaluate("([u, t, r]) => globalThis.__streamdl.detect(u, 'application/x-mpegURL', t, r)", [M + "std/master3.m3u8", m3_tab, m3_page])
+    m3 = None
+    for _ in range(75):
+        m3 = next((i for i in listing() if i["url"] == M + "std/master3.m3u8" and i["state"] == 1), None)
+        if m3:
+            break
+        time.sleep(0.2)
+    if check(m3 is not None, "master3: listed"):
+        q = m3["qualities"]
+        check(q["video"] == ["180p 400k", "90p 150k"], "master3: one quality for each video playlist (no copy for each audio group, no backup)", str(q["video"]))
+        check(q["audio"] == ["English (AAC)", "English (AC-3)", "English (E-AC-3)", "None"], "master3: one audio name in three groups, named by codec", str(q["audio"]))
+        check(m3["selected"]["audio"] == 0, "master3: the AAC audio preselected", str(m3["selected"]))
+    m3pg.close()
 
     # ------------------------------------------------------------------------------------------ step 5: usability
     def api(fn: str, *a):
