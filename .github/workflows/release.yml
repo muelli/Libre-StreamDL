@@ -45,6 +45,7 @@ jobs:
         with:
           name: firefox-mv2
           path: .output/firefox-mv2/
+          include-hidden-files: true
           if-no-files-found: error
 
   github-release:

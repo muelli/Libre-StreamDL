@@ -46,16 +46,19 @@ jobs:
         with:
           name: firefox
           path: .output/*-firefox.zip
+          include-hidden-files: true
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sources
           path: .output/*-sources.zip
+          include-hidden-files: true
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: chrome
           path: .output/*-chrome.zip
+          include-hidden-files: true
           if-no-files-found: error
 
   e2e-chromium:
