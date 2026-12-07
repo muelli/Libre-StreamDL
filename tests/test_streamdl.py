@@ -1614,6 +1614,8 @@ with sync_playwright() as p:
         sw = next((w for w in ctx.service_workers if w.url.startswith("chrome-extension://")), None) \
             or ctx.wait_for_event("serviceworker", timeout=15_000)
         rec3 = wait_for(lambda: next((i for i in listing() if i["url"] == M + "slow/" + BIG_URL), None), 15)
+        # The history entry is written after the item turns FAILED, so wait for it.
+        wait_for(lambda: len(api("history")) > len(hist_before), 15)
         hist = api("history")
         check(len(hist_before) > 0 and hist[1:] == hist_before, "browser restart: the history is still there", f"{len(hist)} vs {len(hist_before)}")
         if it3:
