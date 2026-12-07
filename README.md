@@ -5,7 +5,7 @@
 # StreamDL
 
 A browser extension that finds the videos and streams a web page plays and saves them as files: HLS (`.m3u8`), DASH
-(`.mpd`) and plain video/audio files, remuxed to MP4. Free software (AGPL-3.0-or-later), no tracking, no remote
+(`.mpd`) and plain video/audio files, remuxed to MP4 or MKV, or saved as audio only. Free software (AGPL-3.0-or-later), no tracking, no remote
 code, and nothing that touches DRM.
 
 This is a fork of [StreamDL by Hari Saksena (Antiquete)](https://gitlab.com/Antiquete/streamdl) (GPL-3.0-or-later),
@@ -21,14 +21,14 @@ Homepage, repository and issue tracker: https://github.com/muelli/Libre-StreamDL
 | HLS | master playlists as one item with qualities and audio tracks; MPEG-TS and fMP4 (`EXT-X-MAP`); separate audio renditions; `EXT-X-BYTERANGE`; `EXT-X-DISCONTINUITY`; ID3-tagged AAC/MP3 segments |
 | HLS AES-128 | `METHOD=AES-128` where the key is an ordinary URL in the playlist (explicit IV or from the sequence number), decrypted while downloading |
 | HLS live | live/event playlists recorded until the stream ends, you press Stop, or 4 h |
-| Subtitles | embedded in the MP4 as a text track (tx3g: VLC, mpv, ffmpeg, QuickTime): HLS WebVTT renditions (timestamps aligned), DASH WebVTT (file or segments), TTML (file or segments) and TTML in MP4 (`stpp`); a `.vtt` next to the video only when embedding fails |
+| Subtitles | embedded as a text track: in the MP4 as tx3g (VLC, mpv, ffmpeg, QuickTime), in the MKV as S_TEXT/UTF8; from HLS WebVTT renditions (timestamps aligned), DASH WebVTT (file or segments), TTML (file or segments) and TTML in MP4 (`stpp`); a `.vtt` next to the video only when embedding fails |
 | DASH | SegmentTemplate (`$Number$`/`$Time$`/`$Bandwidth$`), SegmentTimeline, SegmentList, SegmentBase (`sidx`), BaseURL, multiple Periods, separate audio |
 | DASH live | `type="dynamic"` MPDs (SegmentTimeline or SegmentTemplate `@duration`) recorded until the MPD becomes static, you press Stop, no segment comes for 60 s, or 4 h |
 | Files | MP4/WebM/MKV/MOV, MP3/M4A/AAC/OGG/Opus/FLAC/WAV; size from the server; tiny files (< 64 KiB) ignored |
 | Detection | network requests plus `<video>`/`<audio>`/`<source>` in all frames (also added later), media links, single-page-app navigation; per-tab list with badge; names from `og:title` / page title |
-| Output | always MP4 (remux, no re-encoding) in bounded memory: temporary files in the extension's private storage, remuxed in pieces |
-| Popup | this tab / all / downloads; quality, audio and subtitle choice; progress in bytes and time with speed and time left; pause, resume, cancel, remove, retry with the error cause; rename; copy/open URL; download all; clear; light/dark; English, German |
-| Options | folder inside the download folder, ask where to save, file name template (`{title}` `{name}` `{host}` `{date}`), parallel downloads, connections per download, minimum size, media links on/off, theme |
+| Output | streams as MP4 (default) or MKV (Matroska: any codec, for example VP9/AV1/Opus/Vorbis), set in the options and for each item; audio only: AAC as `.m4a`, MP3 as `.mp3`, other codecs as `.mka` (a separate audio track is downloaded alone, without the video); always a remux (no re-encoding) in bounded memory: temporary files in the extension's private storage, remuxed in pieces; plain files keep their format |
+| Popup | this tab / all / downloads; quality, audio and subtitle choice; output format and audio only (the name shows the final extension); progress in bytes and time with speed and time left; pause, resume, cancel, remove, retry with the error cause; rename; copy/open URL; download all; clear; light/dark; English, German |
+| Options | folder inside the download folder, ask where to save, file name template (`{title}` `{name}` `{host}` `{date}`), output format (MP4/MKV), parallel downloads, connections per download, minimum size, media links on/off, theme |
 | DRM | **never circumvented.** DASH ContentProtection, HLS SAMPLE-AES / FairPlay / Widevine / PlayReady key formats and pages using EME are marked "DRM"; such tracks are refused |
 | Privacy | no data collection, no telemetry, no requests except to the media servers of the page (see [PRIVACY.md](PRIVACY.md)) |
 
@@ -40,6 +40,8 @@ Homepage, repository and issue tracker: https://github.com/muelli/Libre-StreamDL
 - DASH WebVTT in MP4 segments (`wvtt`) is listed as not supported; subtitles of live streams are not recorded; HLS
   low-latency parts are not used; live A+V streams are not aligned by program date time.
 - Embedded subtitles keep text and timing only (no styles or positions). Browsers do not show MP4 text tracks.
+- Audio only from a stream that has sound and picture in the same segments (muxed HLS, plain MP4) downloads all
+  of it and removes the video while remuxing. Plain files are saved in their own format (MKV applies to streams).
 - Sites that build their streams in script (JSON player configs, `data:` URLs) are only found when the player
   requests a playlist or file over the network.
 - Firefox for Android is not tested.
@@ -73,6 +75,8 @@ servers (media on a different origin that checks the Referer), drive the extensi
 ./build-chrome.sh && tests/test_streamdl.py                    # Chromium (Playwright), all scenarios
 tests/test_firefox.py --fmt ts --segments 6                    # Firefox (geckodriver); makes the Firefox test build first
 tests/test_firefox.py --fmt control --segments 20              # Firefox: pause/resume/cancel/remove, popup, options
+tests/test_streamdl.py --only-output                           # Chromium: only the output formats (MKV, audio only)
+tests/test_firefox.py --fmt av --output mkv                    # Firefox: MKV (also --output audio: audio only)
 ```
 
 `tests/isolated.sh <command>` runs a test in a transient systemd unit that stops all browser and driver processes at

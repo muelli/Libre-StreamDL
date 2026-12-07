@@ -11,7 +11,7 @@ Text to paste into the AMO developer hub when submitting. Fields marked TODO nee
 | Add-on id | `libre-streamdl@muelli.github.io` (permanent) |
 | Version | 0.1.0 |
 | Categories (Firefox) | Download Management; Photos, Music & Videos |
-| Tags | download, video, stream, hls, m3u8, dash, mpd, downloader, media, mp4 |
+| Tags | download, video, stream, hls, m3u8, dash, mpd, downloader, media, mp4, mkv |
 | Licence | GNU Affero General Public License v3.0 (AGPL-3.0-or-later) |
 | Privacy policy | paste PRIVACY.md (AMO wants a policy text when an add-on makes network requests; it collects nothing) |
 | Homepage | TODO (repository of this fork) |
@@ -23,30 +23,33 @@ Text to paste into the AMO developer hub when submitting. Fields marked TODO nee
 
 ## Summary (EN, max. 250 characters)
 
-Find the videos and streams a page plays and save them as MP4: HLS (.m3u8), DASH (.mpd) and plain files. Choose
-quality, audio and subtitles, record live streams. No tracking, no DRM circumvention. Free software (AGPL).
+Find the videos and streams a page plays and save them as MP4, MKV or audio only: HLS (.m3u8), DASH (.mpd) and plain
+files. Choose quality, audio and subtitles, record live streams. No tracking, no DRM circumvention. Free software (AGPL).
 
 ## Zusammenfassung (DE, max. 250 Zeichen)
 
-Findet die Videos und Streams einer Seite und speichert sie als MP4: HLS (.m3u8), DASH (.mpd) und normale Dateien.
-Qualität, Tonspur und Untertitel wählbar, Live-Aufnahme. Kein Tracking, keine DRM-Umgehung. Freie Software (AGPL).
+Findet Videos und Streams einer Seite und speichert sie als MP4, MKV oder nur den Ton: HLS (.m3u8), DASH (.mpd) und
+Dateien. Qualität, Tonspur und Untertitel wählbar, Live-Aufnahme. Kein Tracking, keine DRM-Umgehung. Freie Software (AGPL).
 
 ## Description (EN)
 
 Libre StreamDL detects the media a web page loads (HLS playlists, DASH manifests, MP4/WebM/MP3 and other files, also
 `<video>` and `<audio>` elements and links to media files) and lists them per tab in the toolbar popup. One click
-saves a video as a single MP4 file.
+saves a video as a single MP4 or MKV file, or only its sound.
 
 **What it does**
 - HLS (.m3u8): all qualities and audio tracks of a master playlist as one entry; MPEG-TS and fMP4; AES-128
   encrypted streams whose key is an ordinary URL in the playlist; byte ranges; discontinuities.
 - DASH (.mpd): SegmentTemplate, SegmentTimeline, SegmentList, SegmentBase; several periods; separate audio.
 - Live streams (HLS and DASH): recorded until the stream ends or you press Stop.
-- Subtitles (HLS WebVTT; DASH WebVTT and TTML) embedded in the MP4 as a text track (VLC, mpv, QuickTime).
+- Subtitles (HLS WebVTT; DASH WebVTT and TTML) embedded as a text track (VLC, mpv, QuickTime).
+- Output as MP4 or MKV (MKV holds all codecs, e.g. VP9 and Opus), or audio only (.m4a, .mp3, .mka): a separate audio
+  track is downloaded without the video. Nothing is re-encoded.
 - Long videos: segments are stored temporarily and remuxed in pieces, so memory use does not grow with the length.
 - Progress in bytes and time with speed and time left; pause, resume, cancel, retry with the error cause.
 - Rename, copy or open the media URL (e.g. for yt-dlp or ffmpeg), download all, parallel downloads queue.
-- Options: sub-folder, ask where to save, file name template, number of parallel downloads, minimum file size.
+- Options: sub-folder, ask where to save, file name template, output format, number of parallel downloads, minimum
+  file size.
 - Light and dark theme; English and German.
 
 **What it does not do**
@@ -67,20 +70,23 @@ Based on StreamDL by Hari Saksena (Antiquete). Source code and bug reports: http
 
 Libre StreamDL erkennt die Medien, die eine Webseite lädt (HLS-Playlists, DASH-Manifeste, MP4/WebM/MP3 und andere Dateien,
 auch `<video>`- und `<audio>`-Elemente und Links auf Mediendateien) und listet sie pro Tab im Popup der
-Symbolleiste. Ein Klick speichert ein Video als eine MP4-Datei.
+Symbolleiste. Ein Klick speichert ein Video als eine MP4- oder MKV-Datei oder nur seinen Ton.
 
 **Was es kann**
 - HLS (.m3u8): alle Qualitäten und Tonspuren einer Master-Playlist als ein Eintrag; MPEG-TS und fMP4; mit AES-128
   verschlüsselte Streams, deren Schlüssel eine normale URL in der Playlist ist; Byte-Ranges; Diskontinuitäten.
 - DASH (.mpd): SegmentTemplate, SegmentTimeline, SegmentList, SegmentBase; mehrere Perioden; getrennter Ton.
 - Live-Streams (HLS und DASH): Aufnahme bis zum Ende des Streams oder bis „Stopp“.
-- Untertitel (HLS WebVTT; DASH WebVTT und TTML) als Textspur in der MP4-Datei (VLC, mpv, QuickTime).
-- Lange Videos: Segmente werden zwischengespeichert und stückweise zu MP4 zusammengesetzt; der Speicherbedarf wächst
+- Untertitel (HLS WebVTT; DASH WebVTT und TTML) als Textspur in der Datei (VLC, mpv, QuickTime).
+- Ausgabe als MP4 oder MKV (MKV nimmt alle Codecs auf, z. B. VP9 und Opus) oder nur Ton (.m4a, .mp3, .mka): eine
+  getrennte Tonspur wird ohne das Video heruntergeladen. Nichts wird neu kodiert.
+- Lange Videos: Segmente werden zwischengespeichert und stückweise zu einer Datei zusammengesetzt; der Speicherbedarf wächst
   nicht mit der Länge.
 - Fortschritt in Bytes und Zeit mit Geschwindigkeit und Restzeit; Pause, Fortsetzen, Abbrechen, Wiederholen mit
   Fehlerursache.
 - Umbenennen, Medien-URL kopieren oder öffnen (z. B. für yt-dlp oder ffmpeg), alle herunterladen, Warteschlange.
-- Einstellungen: Unterordner, Speicherort erfragen, Dateinamen-Vorlage, parallele Downloads, Mindestgröße.
+- Einstellungen: Unterordner, Speicherort erfragen, Dateinamen-Vorlage, Ausgabeformat, parallele Downloads,
+  Mindestgröße.
 - Helles und dunkles Design; Deutsch und Englisch.
 
 **Was es nicht tut**

@@ -57,6 +57,9 @@ that passes unattended; a step is not done before that.
   DNR rule ids, host calls sent again); an engine restart lists running downloads as FAILED "Interrupted" with Retry,
   stale scratch removed. Tests: `tests/test_streamdl.py` (recovery: worker killed with CDP, offscreen document
   closed, browser restarted). Resuming from the old data is not done (the scratch of a dead engine is deleted). (2026-12-05)
+- [x] Output formats: MKV (option and per item; any codec, subtitles as S_TEXT/UTF8) and "audio only" per item (.m4a,
+  .mp3, .mka; a separate audio track is fetched without the video), remux only, same bounded memory. Tests:
+  `tests/test_streamdl.py --only-output`, `tests/test_firefox.py --output mkv|audio`. (2026-12-07)
 
 ## 6. Other browsers and release
 - [x] Firefox build tested with the same harness (`tests/test_firefox.py`, geckodriver; fmts ts/fmp4/av/dash/dashsb/aes/detect/control). (2026-12-04)

@@ -10,8 +10,8 @@ First release of the fork. Licence: AGPL-3.0-or-later for the whole (upstream pa
 ### Release notes (for AMO "Release notes")
 
 First release of this StreamDL fork. Downloads HLS (.m3u8) and DASH (.mpd) streams and plain video/audio files from
-web pages and saves them as MP4, also long videos, without holding them in memory. Picks quality, audio track and
-subtitles (embedded in the MP4); AES-128 encrypted HLS (key in the playlist) and live recording (HLS and DASH)
+web pages and saves them as MP4 or MKV, or as audio only (.m4a, .mp3, .mka), also long videos, without holding them
+in memory. Picks quality, audio track and subtitles (embedded in the file); AES-128 encrypted HLS (key in the playlist) and live recording (HLS and DASH)
 supported. Download history is kept on your device, and downloads interrupted by a restart can be retried. DRM-protected streams are only marked, never downloaded. No data collection, no remote requests besides
 the media you download.
 
@@ -26,7 +26,12 @@ the media you download.
   FairPlay/Widevine/PlayReady key formats are marked "DRM" and refused.
 - Subtitles embedded in the MP4 as a tx3g text track (plays in VLC, mpv, ffmpeg, QuickTime); a `.vtt` next to the
   video only when embedding fails.
-- Always remuxed to MP4 (mediabunny), in pieces of 8 segments with temporary files in OPFS, so memory stays bounded
+- Output format MP4 or MKV (option "Output format of streams", and for each item in the popup). MKV holds codecs that
+  MP4 cannot (for example VP9 with Opus) and subtitles as S_TEXT/UTF8. "Audio only" for each item: AAC as `.m4a`,
+  MP3 as `.mp3`, other codecs as `.mka`; a separate audio track is downloaded without the video, a muxed stream is
+  downloaded whole and the video is removed. Popup and history show the final file name. Plain files keep their
+  format. No re-encoding in any case.
+- Always remuxed (mediabunny), in pieces of 8 segments with temporary files in OPFS, so memory stays bounded
   for long videos (tested 40 x 10 s 720p and more, Chromium and Firefox).
 - Detection in the page: `<video>`/`<audio>`/`<source>` (also in iframes and inserted later), media links, SPA
   navigation, per-tab list with badge count, file names from `og:title`; MSE/blob players: segments hidden;
