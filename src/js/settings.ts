@@ -40,6 +40,8 @@ export interface Settings {
   theme: "auto" | "light" | "dark";
   /** Keep a list of finished, failed and cancelled downloads (history.ts). */
   keepHistory: boolean;
+  /** Container of remuxed streams. The popup can change it for each item (output.ts). */
+  outputFormat: "mp4" | "mkv";
 }
 
 export const DEFAULTS: Settings = {
@@ -51,7 +53,8 @@ export const DEFAULTS: Settings = {
   filenameTemplate: "{title}_{name}",
   links: true,
   theme: "auto",
-  keepHistory: true
+  keepHistory: true,
+  outputFormat: "mp4"
 };
 
 const clamp = (v: unknown, lo: number, hi: number, d: number) => {
@@ -70,7 +73,8 @@ export function normalize(raw: Record<string, any>): Settings {
     filenameTemplate: typeof raw.filenameTemplate === "string" && raw.filenameTemplate.trim() ? raw.filenameTemplate.trim() : DEFAULTS.filenameTemplate,
     links: raw.links === undefined ? DEFAULTS.links : !!raw.links,
     theme: ["light", "dark"].includes(raw.theme) ? raw.theme : "auto",
-    keepHistory: raw.keepHistory === undefined ? DEFAULTS.keepHistory : !!raw.keepHistory
+    keepHistory: raw.keepHistory === undefined ? DEFAULTS.keepHistory : !!raw.keepHistory,
+    outputFormat: raw.outputFormat === "mkv" ? "mkv" : "mp4"
   };
 }
 

@@ -42,7 +42,7 @@ export interface HistoryEntry {
   /** Id in the browser download manager, for "Open" and "Show file". */
   downloadId?: number;
   type: FileTypes;
-  selected?: { video: number, audio: number, subtitle: number };
+  selected?: { video: number, audio: number, subtitle: number, format?: string, audioOnly?: boolean };
 }
 
 /** A download that ran when the engine saved its state. */
@@ -53,7 +53,7 @@ export interface ActiveRecord {
   tabId: number;
   tabTitle?: string;
   fileName: string;
-  selected: { video: number, audio: number, subtitle: number };
+  selected: { video: number, audio: number, subtitle: number, format?: string, audioOnly?: boolean };
   via: string;
   /** State name at the save. "INTERRUPTED" for an item that an earlier engine recovered. */
   state: string;

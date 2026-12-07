@@ -44,6 +44,7 @@ import { M3U8ELoader } from "./loaders/m3u8e";
 import { JSONDASH } from "./loaders/jsondash";
 import { MPDLoader } from "./loaders/mpd";
 import { Log, LogType, errorText } from "./common";
+import { outputInfo } from "./output";
 
 function extOf(url: string, known: string[]): string | undefined {
   try {
@@ -76,7 +77,7 @@ export class Downloadable {
   /** The loader has no playlist data yet (recovered or from the history). Engine.prepare gets it. */
   needsFetch = false;
   /** File name and tracks to set again after Engine.prepare gets the playlist data. */
-  restore?: { fileName: string, selected?: { video: number, audio: number, subtitle: number } };
+  restore?: { fileName: string, selected?: { video: number, audio: number, subtitle: number, format?: string, audioOnly?: boolean } };
 
   private _state: any;
   private _signalSender: (signalType: string, signalData: any) => void;
@@ -270,7 +271,11 @@ export class Downloadable {
       sizeExact: p.sizeExact,
       duration: Number.isFinite(p.totalSeconds) ? p.totalSeconds : null,
       qualities: { video, audio: this.loader.getAudioStreamNames(), subtitles: this.loader.getSubtitleNames() },
-      selected: { video: this.loader.videoTrackSelected, audio: this.loader.audioTrackSelected, subtitle: this.loader.subtitleSelected }
+      output: outputInfo(this.loader),
+      selected: {
+        video: this.loader.videoTrackSelected, audio: this.loader.audioTrackSelected, subtitle: this.loader.subtitleSelected,
+        format: this.loader.output.container, audioOnly: this.loader.output.audioOnly
+      }
     };
   }
 

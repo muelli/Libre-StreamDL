@@ -40,6 +40,7 @@ import { FileTypes } from "../FileTypes";
 import { DownloadStates } from "../DownloadStates";
 import { Log, LogType, safeFilename } from "../common";
 import { listScratch } from "../loaders/Scratch";
+import { setOutput } from "../output";
 import { EngineHost, hooks } from "./hooks";
 import type { ActiveRecord, HistoryEntry } from "../history";
 
@@ -165,7 +166,10 @@ export class Engine {
       const list: ActiveRecord[] = this.Downloadables.filter(d => d && d.announced && (RUNNING.has(d.state) || d.interrupted)).map(d => ({
         source: d.source, type: d.type, referer: d.referer, tabId: d.tabId, tabTitle: d.tabTitle,
         fileName: d.restore?.fileName ?? d.loader.fileName,
-        selected: d.restore?.selected ?? { video: d.loader.videoTrackSelected, audio: d.loader.audioTrackSelected, subtitle: d.loader.subtitleSelected },
+        selected: d.restore?.selected ?? {
+          video: d.loader.videoTrackSelected, audio: d.loader.audioTrackSelected, subtitle: d.loader.subtitleSelected,
+          format: d.loader.output.container, audioOnly: d.loader.output.audioOnly
+        },
         via: d.via, state: d.interrupted ? "INTERRUPTED" : DownloadStates[d.state]
       }));
       this.persistChain = this.persistChain.then(() => hooks.host.saveActive(list))
@@ -209,7 +213,7 @@ export class Engine {
     if (r?.fileName)
       d.loader.fileName = r.fileName;
     if (r?.selected)
-      this.select(d.id, r.selected.video, r.selected.audio, r.selected.subtitle);
+      this.select(d.id, r.selected.video, r.selected.audio, r.selected.subtitle, r.selected.format, r.selected.audioOnly);
     const key = norm(d.source);
     for (const u of d.loader.claimedUrls())
       if (norm(u) !== key && !this.claimed.has(norm(u)))
@@ -442,12 +446,15 @@ export class Engine {
     this.persist();
   }
 
-  select(id: number, videoTrack: number, audioTrack: number, subtitle?: number) {
+  /** `format` ("mp4", "mkv") and `audioOnly`: output choice (output.ts). Undefined keeps the current value. */
+  select(id: number, videoTrack: number, audioTrack: number, subtitle?: number, format?: string, audioOnly?: boolean) {
     const loader = this.item(id).loader;
     if (subtitle !== undefined && subtitle !== null && !isNaN(Number(subtitle)))
       loader.subtitleSelected = Math.max(-1, Math.min(Number(subtitle), loader.subtitleTracks.length - 1));
     loader.videoTrackSelected = Math.max(0, Math.min(Number(videoTrack), loader.muxTracks.videoTracks.length - 1));
     loader.audioTrackSelected = Math.max(0, Math.min(Number(audioTrack), loader.muxTracks.audioTracks.length - 1));
+    // The extension follows the tracks too (audio only: the codec of the selected audio).
+    setOutput(loader, format, audioOnly);
     loader.updateSize();
     this.persist();
   }
@@ -484,7 +491,12 @@ export class Engine {
       case "drm": return this.queued(() => this.drm(Number(cmd.tabId)));
       case "tabs": return { mse: [...this.mseTabs], drm: [...this.drmTabs] };
       case "rename": this.rename(this.item(id!), cmd.fileName); return;
-      case "select": this.select(id!, cmd.video, cmd.audio, cmd.subtitle); return;
+      case "select": this.select(id!, cmd.video, cmd.audio, cmd.subtitle, cmd.format, cmd.audioOnly); return;
+      case "output": {
+        const l = this.item(id!).loader;
+        this.select(id!, l.videoTrackSelected, l.audioTrackSelected, undefined, cmd.format, cmd.audioOnly);
+        return;
+      }
       case "dump":
         for (const d of this.Downloadables)
           if (d?.announced)

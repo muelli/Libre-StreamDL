@@ -44,6 +44,7 @@ import { mergeWebVtt } from "./webvtt";
 import { TextTrack, fragmentedTextTrack, parseVttCues, topBoxes, trailingTextTrack } from "./mp4text";
 import { DEFAULT_TEMPLATE, fileNameFrom } from "../filename";
 import { ALL_FORMATS, Conversion, Input, Mp4OutputFormat, Output, StreamTarget } from "mediabunny";
+import { type OutputChoice, type PieceSink, initOutput, planOutput, withExt } from "../output";
 
 export interface Segment {
   url: string,
@@ -169,6 +170,13 @@ export class Loader {
   ext?: string;
   /** Always remux the segments into an MP4. HLS MPEG-TS/ADTS/fMP4 segments are not an MP4. */
   remux = false;
+  /** Container and audio only (output.ts). `outputChosen`: the user set the container, so the default does not apply. */
+  output: OutputChoice = { container: "mp4", audioOnly: false };
+  outputChosen = false;
+  /** Extension of the name that the loader found (output.ts keeps it for plain files). */
+  nativeExt?: string;
+  /** Audio only from a stream with sound in the video: the remux discards the video. */
+  private dropVideo = false;
   private saving = false;
   /** The active save (remux and hand-over), so that a cancel can wait for it to stop. */
   private saveRun?: Promise<void>;
@@ -294,10 +302,13 @@ export class Loader {
 
   async fetch(tabTitle?: string) {
     let template = DEFAULT_TEMPLATE;
+    let settings: any = {};
     try {
-      template = String((await hooks.host.getSettings() as any).filenameTemplate || DEFAULT_TEMPLATE);
+      settings = await hooks.host.getSettings();
+      template = String(settings.filenameTemplate || DEFAULT_TEMPLATE);
     } catch { }
     this.fileName = fileNameFrom(template, this.fileName, tabTitle, this.referer || this.sourceUrl);
+    initOutput(this, settings.outputFormat);
     this.emit("fetched");
   }
 
@@ -370,12 +381,17 @@ export class Loader {
     return this.requestUrls();
   }
 
+  /** The tracks that the download fetches. Audio only with a separate audio track does not fetch the video. */
+  fetchTracks(): Track[] {
+    return this.output.audioOnly && this.audioTrack?.segments.length ? [this.audioTrack] : [this.videoTrack, this.audioTrack];
+  }
+
   startWorkers() {
     if (this.paused || !this.scratch)
       return;
 
     // Give the segments without a worker to the free workers: video first, then audio.
-    const pending = [...this.videoTrack.segments, ...this.audioTrack.segments].filter(s => !s.alotted);
+    const pending = this.fetchTracks().flatMap(t => t?.segments ?? []).filter(s => !s.alotted);
     for (const source of pending) {
       const worker = this.workers.find(w => !w.active);
       if (!worker)
@@ -390,8 +406,8 @@ export class Loader {
         range: source.range,
         dir: this.scratch,
         file: source.id + ".seg",
-        // Each HLS audio segment has an ID3 timestamp tag. The worker drops it during the write.
-        strip: /\.(aac|mp3)(\?|#|$)/i.test(source.url),
+        // Each HLS audio segment has an ID3 timestamp tag. The worker drops it. Plain files keep their tags.
+        strip: this.remux && /\.(aac|mp3)(\?|#|$)/i.test(source.url),
         key: source.key
       });
       source.alotted = true;
@@ -403,7 +419,7 @@ export class Loader {
 
     // Save the output when all segments of the selected tracks are complete.
     const complete = (t: Track) => !t || t.segments.every(s => s.done || s.inline !== undefined);
-    if (!this.saving && !this.finished && !this.aborted && !this.isOpen() && complete(this.videoTrack) && complete(this.audioTrack)) {
+    if (!this.saving && !this.finished && !this.aborted && !this.isOpen() && this.fetchTracks().every(complete)) {
       this.saving = true;
       this.saveRun = this.save().then(async () => {
         this.finished = true;
@@ -686,7 +702,7 @@ export class Loader {
    * A discontinuity segment (a later DASH Period) always starts a new piece, with the audio of that period.
    * The timeline of each track continues exactly where it ended, independent of the new timestamps.
    */
-  private async muxChunked(videoParts: Blob[], audioParts: Blob[] | null, writable: FileSystemWritableFileStream) {
+  private async muxChunked(videoParts: Blob[], audioParts: Blob[] | null, writable: FileSystemWritableFileStream, sink?: PieceSink) {
     const dir = await scratchDir(this.scratch!);
     const video = await this.unitsOf(videoParts);
     const audio = audioParts ? await this.unitsOf(audioParts) : [];
@@ -730,7 +746,7 @@ export class Loader {
       const handle = await dir.getFileHandle(name, { create: true });
       {
         const w: FileSystemWritableFileStream = await handle.createWritable();
-        const output = new Output({ format: new Mp4OutputFormat({ fastStart: "fragmented" }), target: this.streamTarget(w) });
+        const output = new Output({ format: sink?.format() ?? new Mp4OutputFormat({ fastStart: "fragmented" }), target: this.streamTarget(w) });
         const inputs: Input[] = [];
         try {
           // Video first (or the single input). Track ids follow the sequence of addition,
@@ -738,7 +754,7 @@ export class Loader {
           const jobs: { input: Input, track: number, options: any }[] = [];
           const vInput = new Input({ formats: ALL_FORMATS, source: this.pieceSource(v) });
           inputs.push(vInput);
-          jobs.push({ input: vInput, track: 0, options: audioParts ? { audio: { discard: true } } : {} });
+          jobs.push({ input: vInput, track: 0, options: audioParts ? { audio: { discard: true } } : this.dropVideo ? { video: { discard: true } } : {} });
           if (audioParts && au.length > 0) {
             const aInput = new Input({ formats: ALL_FORMATS, source: this.pieceSource(au) });
             inputs.push(aInput);
@@ -747,9 +763,9 @@ export class Loader {
           // With two inputs, each input uses the timing of its track (the video input can have discarded audio).
           // A single input uses its full timing, as Conversion does.
           const tracksOf = async (job: { input: Input, track: number }) => {
-            if (!audioParts)
+            if (!audioParts && !this.dropVideo)
               return undefined;
-            const track = job.track === 0 ? await job.input.getPrimaryVideoTrack() : await job.input.getPrimaryAudioTrack();
+            const track = job.track === 0 && !this.dropVideo ? await job.input.getPrimaryVideoTrack() : await job.input.getPrimaryAudioTrack();
             return track ? [track] : undefined;
           };
           const conversions: Conversion[] = [];
@@ -764,7 +780,8 @@ export class Loader {
             else if (brk || first - origin[t] < elapsed[t] - 1)
               origin[t] = first - elapsed[t];
             const conversion = await Conversion.init({
-              input: job.input, output, trim: { start: origin[t] }, composable: jobs.length > 1, ...job.options
+              // A format without timestamps (MP3) continues each piece directly. A start before `first` makes mediabunny re-encode.
+              input: job.input, output, trim: { start: output.format.supportsTimestampedMediaData ? origin[t] : first }, composable: jobs.length > 1, ...job.options
             });
             if (!conversion.isValid)
               throw new Error("remux: nothing to convert");
@@ -785,7 +802,10 @@ export class Loader {
         }
       }
       this.checkAborted();
-      seq = await this.appendFragments(await handle.getFile(), writable, k === 0, seq);
+      if (sink)
+        await sink.append(await handle.getFile(), k === 0);
+      else
+        seq = await this.appendFragments(await handle.getFile(), writable, k === 0, seq);
       await dir.removeEntry(name);
       // The piece is joined, so its segment files are not necessary now. The next pieces still need init segments.
       // Thus disk use (OPFS quota, mainly on Firefox) is the remaining segments plus the output.
@@ -795,7 +815,10 @@ export class Loader {
           await dir.removeEntry(file).catch(() => { });
       }
     }
-    await writable.close();
+    if (sink)
+      await sink.finish(Math.max(...elapsed));
+    else
+      await writable.close();
   }
 
   /** Appends a fragmented MP4 to `writable`, with its header when `first`, without mfra. moof numbers continue from `seq`. */
@@ -840,9 +863,10 @@ export class Loader {
   }
 
   /** Remuxes one or two inputs (separate video and audio) into one MP4 in `writable`. */
-  async MUX(videoParts: Blob[], audioParts: Blob[] | null, writable: FileSystemWritableFileStream) {
-    if (videoParts.length > CHUNK_SEGMENTS || [...videoParts, ...(audioParts ?? [])].some(p => this.breaks.has(p)))
-      return this.muxChunked(videoParts, audioParts, writable);
+  async MUX(videoParts: Blob[], audioParts: Blob[] | null, writable: FileSystemWritableFileStream, sink?: PieceSink) {
+    // Other formats than MP4 always use the pieces: their sinks join pieces.
+    if (sink || videoParts.length > CHUNK_SEGMENTS || [...videoParts, ...(audioParts ?? [])].some(p => this.breaks.has(p)))
+      return this.muxChunked(videoParts, audioParts, writable, sink);
 
     const output = new Output({
       format: new Mp4OutputFormat({ fastStart: false }),   // moov at the end: 'reserve' needs maximumPacketCount, which Conversion does not supply
@@ -868,7 +892,11 @@ export class Loader {
     } else {
       const input = new Input({ formats: ALL_FORMATS, source: concatSource(videoParts) });
       this.videoOrigin = await input.getFirstTimestamp();
-      const conversion = await Conversion.init({ input, output });
+      // Audio only starts at the first audio packet. A negative start (AAC priming) makes mediabunny re-encode, else.
+      const audio = this.output.audioOnly ? await input.getPrimaryAudioTrack() : null;
+      const conversion = await Conversion.init({
+        input, output, ...(audio && { trim: { start: await input.getFirstTimestamp([audio]) } }), ...(this.dropVideo && { video: { discard: true } })
+      });
       Log(LogType.TRACE, "#mux", "single input, discarded: " + JSON.stringify(conversion.discardedTracks.map(t => t.reason)));
       if (!conversion.isValid)
         throw new Error("remux: nothing to convert");
@@ -897,24 +925,33 @@ export class Loader {
     this.computeProgress();   // the final counts (progress is computed only a few times each second)
     this.setPhase("mux");
     const hasAudio = this.audioTrack && this.audioTrack.segments.length > 0;
-    const videoParts = await this.partsOf(this.videoTrack);
-    const audioParts = hasAudio ? await this.partsOf(this.audioTrack) : [];
+    // Audio only from a separate audio track: it is the only input. Else audio only discards the video.
+    const separate = this.output.audioOnly && hasAudio;
+    this.dropVideo = this.output.audioOnly && !hasAudio;
+    const videoParts = await this.partsOf(separate ? this.audioTrack : this.videoTrack);
+    const audioParts = hasAudio && !separate ? await this.partsOf(this.audioTrack) : [];
     const dir = await scratchDir(this.scratch);
     const outHandle = await dir.getFileHandle("output.mp4", { create: true });
     const writable: FileSystemWritableFileStream = await outHandle.createWritable();
-    this.subtitle = await this.prepareSubtitle();
-    const remux = this.remux || audioParts.length > 0;
+    this.subtitle = this.output.audioOnly ? undefined : await this.prepareSubtitle();
+    const remux = this.remux || audioParts.length > 0 || this.output.audioOnly;
+    let sink: PieceSink | undefined;
     try {
-      if (remux)
-        await this.MUX(videoParts, audioParts.length > 0 ? audioParts : null, writable);
-      else
+      if (remux) {
+        const plan = await planOutput(this, videoParts, writable, () => this.textTrack());
+        sink = plan.sink;
+        this.fileName = withExt(this.fileName, plan.ext);
+        await this.MUX(videoParts, audioParts.length > 0 ? audioParts : null, writable, sink);
+        if (sink?.embedded && this.subtitle)
+          this.subtitle.embedded = true;
+      } else
         await this.copyParts(videoParts, writable);
     } catch (e) {
       await writable.abort().catch(() => { });
       throw e;
     }
     this.checkAborted();
-    if (remux && this.subtitle && !this.subtitle.embedded)
+    if (remux && !sink && this.subtitle && !this.subtitle.embedded)
       await this.embedTrailing(outHandle);
     this.checkAborted();
 
@@ -1048,7 +1085,8 @@ export class Loader {
     let doneBytes = 0, doneSegments = 0, totalSegments = 0, size = 0, sizeKnown = true;
     let doneSeconds = NaN, totalSeconds = NaN;
     const status: string[] = [];
-    for (const track of [this.videoTrack, this.audioTrack]) {
+    const tracks = this.fetchTracks();
+    for (const track of tracks) {
       if (!track || track.segments.length === 0)
         continue;
       // Weights: media seconds when the playlist has durations (init segments: 0), else 1 for each segment.
@@ -1068,7 +1106,7 @@ export class Loader {
         status.push(complete ? "complete" : s.alotted ? "processing" : "");
       }
       doneBytes += got;
-      if (track === this.videoTrack && timed) {
+      if (track === tracks[0] && timed) {
         doneSeconds = wDone;
         totalSeconds = wAll;
       }
@@ -1078,7 +1116,7 @@ export class Loader {
       else if (track.bandwidth && timed && wAll > 0)
         estimate = track.bandwidth / 8 * wAll;
       if (isNaN(estimate)) {
-        if (track === this.videoTrack)
+        if (track === tracks[0])
           sizeKnown = false;
         estimate = 0;   // audio: counted after its first segment (the variant bandwidth includes its audio)
       }
