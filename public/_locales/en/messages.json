@@ -122,6 +122,27 @@
  "noSubtitles": {
   "message": "No subtitles"
  },
+ "outputFormat": {
+  "message": "Output format"
+ },
+ "formatHint": {
+  "message": "Container of the saved file. Nothing is re-encoded."
+ },
+ "formatMp4": {
+  "message": "MP4"
+ },
+ "formatMkv": {
+  "message": "MKV (Matroska)"
+ },
+ "audioOnly": {
+  "message": "Audio only"
+ },
+ "audioOnlyHint": {
+  "message": "Save only the sound (.m4a, .mp3 or .mka). The video is not downloaded."
+ },
+ "audioOnlyMuxedHint": {
+  "message": "Save only the sound (.m4a, .mp3 or .mka). Sound and picture are in the same stream: all of it is downloaded, then the video is removed."
+ },
  "subtitlesNamed": {
   "message": "Subtitles: $1"
  },
@@ -131,8 +152,8 @@
  "queuedHint": {
   "message": "Waiting: starts when another download has finished"
  },
- "writingMp4": {
-  "message": "Writing the MP4 file…"
+ "writingFile": {
+  "message": "Writing the file…"
  },
  "savingFile": {
   "message": "Saving the file…"
@@ -184,6 +205,12 @@
  },
  "optTemplateHint": {
   "message": "Fields: {title} page title, {name} name from the address, {host} website, {date} today's date. The extension is added."
+ },
+ "optFormat": {
+  "message": "Output format of streams"
+ },
+ "optFormatHint": {
+  "message": "MP4 plays almost everywhere. MKV (Matroska) holds all codecs and subtitles as text. Nothing is re-encoded. Plain files keep their format. The popup can change this for each item."
  },
  "optExample": {
   "message": "Example:"

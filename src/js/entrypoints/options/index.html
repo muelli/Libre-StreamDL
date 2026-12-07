@@ -41,6 +41,12 @@
             <input id="filenameTemplate" name="filenameTemplate" type="text" /></label>
           <p class="hint" data-i18n="optTemplateHint">Fields: {title} page title, {name} name from the address, {host} website, {date} today. The extension is added.</p>
           <p class="hint"><span data-i18n="optExample">Example:</span> <code id="example"></code></p>
+          <label class="row" for="outputFormat"><span data-i18n="optFormat">Output format of streams</span>
+            <select id="outputFormat" name="outputFormat">
+              <option value="mp4" data-i18n="formatMp4">MP4</option>
+              <option value="mkv" data-i18n="formatMkv">MKV (Matroska)</option>
+            </select></label>
+          <p class="hint" data-i18n="optFormatHint">MP4 plays almost everywhere. MKV (Matroska) holds all codecs and subtitles as text. Nothing is re-encoded. Plain files keep their format. The popup can change this for each item.</p>
         </fieldset>
         <fieldset>
           <legend data-i18n="optDownloads">Downloads</legend>

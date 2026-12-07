@@ -81,6 +81,11 @@
           <select class="q-video" data-i18n-aria="quality"></select>
           <select class="q-audio" data-i18n-aria="audioTrack"></select>
           <select class="q-subs" data-i18n-aria="subtitles"></select>
+          <select class="q-format" data-i18n-aria="outputFormat" data-i18n-title="formatHint">
+            <option value="mp4" data-i18n="formatMp4">MP4</option>
+            <option value="mkv" data-i18n="formatMkv">MKV (Matroska)</option>
+          </select>
+          <label class="q-audio-only"><input type="checkbox" data-i18n-aria="audioOnly" /> <span data-i18n="audioOnly">Audio only</span></label>
         </div>
         <div class="progress-area" hidden>
           <progress max="1" value="0"></progress>

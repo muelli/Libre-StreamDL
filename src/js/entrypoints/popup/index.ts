@@ -54,6 +54,7 @@ interface Entry {
   error: string; downloadId?: number; size: number | null; sizeExact: boolean; duration: number | null;
   qualities: { video: string[], audio: string[], subtitles: string[] };
   selected: { video: number, audio: number, subtitle: number };
+  output?: { format: string, audioOnly: boolean, formats: boolean, audioOnlyOffered: boolean, audioSeparate: boolean };
 }
 
 const S = DownloadStates;
@@ -192,12 +193,23 @@ function draw(el: HTMLElement, e: Entry) {
   fillSelect(v, video.map((q, i) => [i, q]), e.selected.video);
   fillSelect(a, audio.map((q, i) => [i, q === "None" ? t("noAudio") : q]), e.selected.audio);
   fillSelect(sub, [[-1, t("noSubtitles")], ...subs.map((q, i) => [i, t("subtitlesNamed", q)] as [number, string])], e.selected.subtitle ?? -1);
-  v.hidden = video.length <= 1;
+  // Output: container (streams) and audio only. The name above shows the resulting extension.
+  const o = e.output;
+  const fmt = el.querySelector<HTMLSelectElement>(".q-format")!;
+  const ao = el.querySelector<HTMLLabelElement>(".q-audio-only")!;
+  const aoBox = ao.querySelector("input")!;
+  fmt.value = o?.format ?? "mp4";
+  aoBox.checked = !!o?.audioOnly;
+  // Audio only from a separate track does not use the video quality.
+  v.hidden = video.length <= 1 || (!!o?.audioOnly && o.audioSeparate);
   a.hidden = audio.length <= 1 || audio.every(x => x === "Auto");
-  sub.hidden = subs.length === 0;
-  for (const s of [v, a, sub])
+  sub.hidden = subs.length === 0 || !!o?.audioOnly;
+  fmt.hidden = !o?.formats || !!o?.audioOnly;
+  ao.hidden = !o?.audioOnlyOffered;
+  ao.title = t(o?.audioSeparate ? "audioOnlyHint" : "audioOnlyMuxedHint");
+  for (const s of [v, a, sub, fmt, aoBox])
     s.disabled = busy;
-  el.querySelector<HTMLElement>(".pickers")!.hidden = v.hidden && a.hidden && sub.hidden;
+  el.querySelector<HTMLElement>(".pickers")!.hidden = v.hidden && a.hidden && sub.hidden && fmt.hidden && ao.hidden;
 
   const err = el.querySelector<HTMLElement>(".error")!;
   err.hidden = !(e.state === S.FAILED && e.error);
@@ -241,7 +253,7 @@ function drawProgress(el: HTMLElement, e: Entry) {
     value = 0;
   } else if (p.phase === "mux") {
     value = Number.isFinite(p.muxPercent) ? p.muxPercent : null;
-    line = t("writingMp4") + (value !== null ? " " + Math.round(value * 100) + "%" : "");
+    line = t("writingFile") + (value !== null ? " " + Math.round(value * 100) + "%" : "");
   } else if (p.phase === "save") {
     line = t("savingFile");
     value = null;
@@ -455,9 +467,11 @@ function wire(el: HTMLElement) {
     downloadId: id(),
     videoTrack: el.querySelector<HTMLSelectElement>(".q-video")!.value,
     audioTrack: el.querySelector<HTMLSelectElement>(".q-audio")!.value,
-    subtitle: el.querySelector<HTMLSelectElement>(".q-subs")!.value
+    subtitle: el.querySelector<HTMLSelectElement>(".q-subs")!.value,
+    format: el.querySelector<HTMLSelectElement>(".q-format")!.value,
+    audioOnly: el.querySelector<HTMLInputElement>(".q-audio-only input")!.checked
   });
-  for (const s of el.querySelectorAll("select"))
+  for (const s of el.querySelectorAll("select, .q-audio-only input"))
     s.addEventListener("change", onSelect);
   el.querySelector(".name")!.addEventListener("dblclick", () => startRename(el));
   const form = el.querySelector<HTMLFormElement>(".rename")!;

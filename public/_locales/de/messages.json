@@ -122,6 +122,27 @@
  "noSubtitles": {
   "message": "Keine Untertitel"
  },
+ "outputFormat": {
+  "message": "Ausgabeformat"
+ },
+ "formatHint": {
+  "message": "Container der gespeicherten Datei. Nichts wird neu kodiert."
+ },
+ "formatMp4": {
+  "message": "MP4"
+ },
+ "formatMkv": {
+  "message": "MKV (Matroska)"
+ },
+ "audioOnly": {
+  "message": "Nur Ton"
+ },
+ "audioOnlyHint": {
+  "message": "Nur den Ton speichern (.m4a, .mp3 oder .mka). Das Video wird nicht heruntergeladen."
+ },
+ "audioOnlyMuxedHint": {
+  "message": "Nur den Ton speichern (.m4a, .mp3 oder .mka). Ton und Bild sind im selben Stream: alles wird heruntergeladen, dann wird das Video entfernt."
+ },
  "subtitlesNamed": {
   "message": "Untertitel: $1"
  },
@@ -131,8 +152,8 @@
  "queuedHint": {
   "message": "Wartet: startet, sobald ein anderer Download fertig ist"
  },
- "writingMp4": {
-  "message": "MP4-Datei wird geschrieben …"
+ "writingFile": {
+  "message": "Datei wird geschrieben …"
  },
  "savingFile": {
   "message": "Datei wird gespeichert …"
@@ -184,6 +205,12 @@
  },
  "optTemplateHint": {
   "message": "Felder: {title} Seitentitel, {name} Name aus der Adresse, {host} Website, {date} heutiges Datum. Die Endung wird angehängt."
+ },
+ "optFormat": {
+  "message": "Ausgabeformat von Streams"
+ },
+ "optFormatHint": {
+  "message": "MP4 läuft fast überall. MKV (Matroska) nimmt alle Codecs und Untertitel als Text auf. Nichts wird neu kodiert. Einzelne Dateien behalten ihr Format. Im Popup lässt es sich für jeden Eintrag ändern."
  },
  "optExample": {
   "message": "Beispiel:"

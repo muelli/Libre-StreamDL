@@ -41,12 +41,13 @@ function show(s: Settings) {
   field("links").checked = s.links;
   field("keepHistory").checked = s.keepHistory;
   field<HTMLSelectElement>("theme").value = s.theme;
+  field<HTMLSelectElement>("outputFormat").value = s.outputFormat;
   example(s);
   applyTheme(s.theme);
 }
 
 function example(s: Settings) {
-  const name = fileNameFrom(s.filenameTemplate, "index.mp4", "Lecture 3: Signals", "https://video.example.org/watch/3");
+  const name = fileNameFrom(s.filenameTemplate, "index." + s.outputFormat, "Lecture 3: Signals", "https://video.example.org/watch/3");
   document.querySelector("#example")!.textContent = (s.subfolder ? s.subfolder + "/" : "") + name;
 }
 
@@ -60,7 +61,8 @@ function read(): Settings {
     minFileSize: Number(field("minFileSizeKiB").value) * 1024,
     links: field("links").checked,
     keepHistory: field("keepHistory").checked,
-    theme: field<HTMLSelectElement>("theme").value
+    theme: field<HTMLSelectElement>("theme").value,
+    outputFormat: field<HTMLSelectElement>("outputFormat").value
   });
 }
 

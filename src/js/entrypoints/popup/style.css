@@ -191,6 +191,7 @@ button { font: inherit; color: inherit; }
 .meta { color: var(--muted); font-size: 12px; margin: 2px 0 0 23px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .pickers { display: flex; flex-wrap: wrap; gap: 4px; margin: 5px 0 0 23px; }
+.pickers .q-audio-only { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; white-space: nowrap; }
 .pickers select {
   max-width: 100%;
   font: inherit;
