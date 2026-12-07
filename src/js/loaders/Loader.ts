@@ -484,7 +484,12 @@ export class Loader {
     this.halt();
     this.saving = true;
     this.saveRun = this.save()
-      .catch((e: any) => { if (!this.aborted) Log(LogType.WARN, "#loader", "stop: nothing saved: " + (e?.message ?? e)); })
+      .catch((e: any) => {
+        if (this.aborted)
+          return;
+        Log(LogType.WARN, "#loader", "stop: nothing saved: " + (e?.message ?? e));
+        this.error = "Stopped: nothing saved (" + (e?.message ?? e) + ")";
+      })
       .finally(async () => {
         this.saving = false;
         if (this.aborted)
@@ -899,6 +904,9 @@ export class Loader {
     const hasAudio = this.audioTrack && this.audioTrack.segments.length > 0;
     const videoParts = await this.partsOf(this.videoTrack);
     const audioParts = hasAudio ? await this.partsOf(this.audioTrack) : [];
+    // A single file stopped early has no complete part. An empty or cut file is of no use.
+    if (videoParts.length === 0 && audioParts.length === 0)
+      throw new Error("no part is complete yet");
     const dir = await scratchDir(this.scratch);
     const outHandle = await dir.getFileHandle("output.mp4", { create: true });
     const writable: FileSystemWritableFileStream = await outHandle.createWritable();

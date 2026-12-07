@@ -1831,6 +1831,23 @@ with sync_playwright() as p:
     retries = [l for l in api("logs", 5000) if "retry 1 of 2" in l]
     check(len(retries) >= 1, "errors: retries logged (WARN)", str(len(retries)))
 
+    # A real site (Wikimedia Commons, 96 MB WebM) gave an empty "saved" file after Stop.
+    one = M + "slow/" + BIG_URL.replace("index.m3u8", "s000.ts")
+    api("detect", one, "video/mp4", ctl_tab, page_url)
+    sf = wait_for(lambda: next((i for i in listing() if i["url"] == one and i["state"] == 1), None), 15)
+    if check(sf is not None, "stop file: throttled single file listed"):
+        n_dl = len(api("downloads"))
+        api("start", sf["id"])
+        wait_state(sf["id"], "STARTED", 10_000)
+        time.sleep(0.5)
+        api("stop", sf["id"])
+        check(wait_state(sf["id"], "STOPPED", 15_000), "stop file: Stop on a single file ends as STOPPED")
+        got = api("get", sf["id"])
+        check(len(api("downloads")) == n_dl and got.get("downloadId") is None, "stop file: no empty or cut file is saved", str(got.get("downloadId")))
+        check("nothing saved" in (got["error"] or ""), "stop file: the item says that nothing was saved", repr(got["error"]))
+        check(scratch_empty() == [], "stop file: scratch removed")
+        api("remove", sf["id"])
+
     print("\n=== popup")
     lk = ctx.new_page()
     links_tab, links_items = det_page(lk, "links", {"det/f.mp4", "det/e.mp3"})
