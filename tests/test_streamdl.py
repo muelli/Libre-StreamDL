@@ -1958,7 +1958,7 @@ with sync_playwright() as p:
         # Popup: format picker and audio only, the shown name follows them.
         ak = oitem("akamai/master.m3u8", "application/x-mpegURL")
         if ak:
-            check(ak["output"] == {"format": "mp4", "audioOnly": False, "formats": True, "audioOnlyOffered": True, "audioSeparate": True},
+            check(ak["output"] == {"format": "mp4", "audioOnly": False, "formats": True, "audioOnlyOffered": True, "audioSeparate": True, "separate": False},
                   "akamai: output info (MP4 default, audio only offered, separate audio)", str(ak.get("output")))
             pp = popup(-1)
             pp.locator("#view-all").click()
@@ -2173,9 +2173,11 @@ with sync_playwright() as p:
             check(av.get_attribute("aria-label") == "Video and audio", "popup: the merge choice has a label", str(av.get_attribute("aria-label")))
             av.select_option("separate")
             check(wait_for(lambda: api("get", ak["id"])["output"]["separate"] is True, 5), "popup: 'Keep separate' stored for the item")
-            names = api("get", ak["id"])["fileNames"]
-            check(len(names) == 2 and names[0].endswith(".video.mp4") and names[1].endswith(".audio.m4a"), "akamai: the two names before the download", str(names))
-            check("\n" in (e.locator(".name").get_attribute("title") or ""), "popup: the name tooltip lists both files", str(e.locator(".name").get_attribute("title")))
+            two = lambda n: len(n) == 2 and n[0].endswith(".video.mp4") and n[1].endswith(".audio.m4a")
+            check(wait_for(lambda: two(api("get", ak["id"])["fileNames"]), 5), "akamai: the two names before the download",
+                  str({k: api("get", ak["id"])[k] for k in ("fileNames", "output", "selected")}))
+            check(wait_for(lambda: "\n" in (e.locator(".name").get_attribute("title") or ""), 5), "popup: the name tooltip lists both files",
+                  str(e.locator(".name").get_attribute("title")))
             e.locator(".q-audio-only input").check()
             check(wait_for(lambda: av.is_hidden(), 5), "popup: merge choice hidden for audio only")
             e.locator(".q-audio-only input").uncheck()
