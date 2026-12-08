@@ -30,5 +30,6 @@ web-ext.config.ts
 # test caches
 tests/.fixtures/
 tests/.popup-test.png
+tests/.shots/
 tests/__pycache__/
 .output-test

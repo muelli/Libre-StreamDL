@@ -643,8 +643,11 @@ try:
                 chk("Firefox renamed.mp4" in files(), "popup (Firefox): saved under the new name", str(files()))
                 drv.switch_to.frame(drv.find_element(By.ID, "pp"))
                 e = drv.find_element(By.CSS_SELECTOR, f'.entry[data-id="{b["id"]}"]')
-                chk(e.find_element(By.CSS_SELECTOR, ".tag-done").is_displayed() and e.find_element(By.CSS_SELECTOR, '[data-action="show"]').is_displayed(),
-                    "popup (Firefox): 'Completed' and 'Show file'")
+                # An extension page in a frame of a web page has fewer APIs (no downloads). The buttons follow the APIs (caps.ts).
+                fapi = drv.execute_script("return { show: typeof browser.downloads?.show === 'function', open: typeof browser.downloads?.open === 'function' }")
+                print("  info  APIs in the popup frame:", fapi)
+                chk(e.find_element(By.CSS_SELECTOR, ".tag-done").is_displayed() and e.find_element(By.CSS_SELECTOR, '[data-action="show"]').is_displayed() == fapi["show"],
+                    "popup (Firefox): 'Completed', 'Show file' only with downloads.show")
                 drv.find_element(By.ID, "clearButton").click()
                 time.sleep(1)
                 drv.switch_to.default_content()
@@ -659,9 +662,9 @@ try:
                 rows = [r for r in drv.find_elements(By.CSS_SELECTOR, "#history .history-entry") if r.is_displayed()]
                 chk(len(rows) == len(hist), "popup history (Firefox): every entry shown", f"{len(rows)} of {len(hist)}")
                 if rows:
-                    chk(rows[0].find_element(By.CSS_SELECTOR, '[data-action="open-file"]').is_displayed()
-                        and rows[0].find_element(By.CSS_SELECTOR, '[data-action="show"]').is_displayed(),
-                        "popup history (Firefox): 'Open' and 'Show file' for the completed entry")
+                    chk(rows[0].find_element(By.CSS_SELECTOR, '[data-action="open-file"]').is_displayed() == fapi["open"]
+                        and rows[0].find_element(By.CSS_SELECTOR, '[data-action="show"]').is_displayed() == fapi["show"],
+                        "popup history (Firefox): 'Open' and 'Show file' only with their APIs")
                 drv.switch_to.default_content()
         except Exception as ex:
             chk(False, "popup (Firefox) in an iframe", repr(ex)[:300])
@@ -672,15 +675,16 @@ try:
             time.sleep(2)
             drv.switch_to.frame(drv.find_element(By.ID, "op"))
             chk(drv.find_element(By.ID, "threads").get_attribute("value") == "4", "options (Firefox): defaults shown")
-            sub = drv.find_element(By.ID, "subfolder")
-            sub.clear()
-            sub.send_keys("FFsub")
+            # Not the folder: it hides without the downloads API (not in this frame).
+            tpl = drv.find_element(By.ID, "filenameTemplate")
+            tpl.clear()
+            tpl.send_keys("{title}-ff")
             drv.find_element(By.ID, "threads").click()   # blur -> change
             time.sleep(0.8)
             drv.switch_to.default_content()
             cfg = ok_(api("settings")) or {}
-            chk(cfg.get("subfolder") == "FFsub", "options (Firefox): setting stored", str(cfg))
-            api("__set", {"subfolder": ""})
+            chk(cfg.get("filenameTemplate") == "{title}-ff", "options (Firefox): setting stored", str(cfg))
+            api("__set", {"filenameTemplate": "{title}_{name}"})
         except Exception as ex:
             chk(False, "options (Firefox) in an iframe", repr(ex)[:300])
         finally:
@@ -713,7 +717,7 @@ try:
         wait_for(lambda: "[" in drv.title, 15)
         qtab = ok_(api("tabIdOf", "det.html?k=plain"))
         qitems = lambda: [i for i in (ok_(api("list")) or []) if i["tabId"] == qtab]
-        wait_for(lambda: len(qitems()) == 1 and qitems()[0]["state"] == 1, 10)
+        wait_for(lambda: [i["state"] for i in qitems()] == [1], 10)
         q = qitems()
         # Without a user action, Firefox opens the list as a window. Thus click only when one item is listed.
         chk(len(q) == 1, "quick (Firefox): one item", str(q))
@@ -743,6 +747,34 @@ try:
         chk(wait_for(lambda: ok_(api("menus")) == [], 5), "menu off (Firefox): no entry registered", str(ok_(api("menus"))))
         api("__set", {"toolbarClick": "popup", "contextMenu": True})
         chk(wait_for(lambda: len(ok_(api("menus")) or []) == 3, 5), "menu on again (Firefox): three entries")
+
+        # Firefox for Android readiness (docs/ANDROID.md): the pages in a 360 px wide frame, and the guards.
+        mobile_js = """const d = document, w = window;
+            const shown = el => el.getClientRects().length > 0;
+            const small = [...d.querySelectorAll('button, select, a[href], input:not([type=hidden]), [role=tab]')].filter(shown)
+                .map(el => el.matches('input[type=checkbox]') && el.closest('label') ? el.closest('label') : el.matches('input[type=file]') ? el.closest('label') : el)
+                .filter(el => { const r = el.getBoundingClientRect(); return r.width < 43.5 || r.height < 43.5; }).map(el => el.id || el.className || el.tagName);
+            return { vw: w.innerWidth, sw: d.documentElement.scrollWidth, small };"""
+        for page in (f"popup.html?tab={ltab}", "options.html"):
+            drv.execute_script("document.querySelector('#m')?.remove(); const f = document.createElement('iframe'); f.id = 'm';"
+                               f" f.style = 'width:360px;height:740px;border:0'; f.src = 'moz-extension://{UUID}/{page}'; document.body.appendChild(f);")
+            time.sleep(2)
+            # The frame has another origin: run the check inside it.
+            drv.switch_to.frame(drv.find_element(By.ID, "m"))
+            m = drv.execute_script(mobile_js)
+            drv.switch_to.default_content()
+            name = page.split(".")[0]
+            chk(m["vw"] == 360 and m["sw"] <= 360, f"mobile (Firefox): {name} at 360 px has no horizontal scroll", str(m))
+            chk(not m["small"], f"mobile (Firefox): {name} touch targets at least 44 px", str(m["small"][:6]))
+        drv.execute_script("document.querySelector('#m')?.remove()")
+        caps0 = ok_(api("caps")) or {}
+        print("  info  APIs in the Firefox background page:", caps0)
+        caps = ok_(api("setMissing", ["contextMenus", "commands", "windows"])) or {}
+        chk(caps.get("contextMenus") is False and caps.get("commands") is False and caps.get("windows") is False and caps.get("downloads") is True,
+            "android guards (Firefox): the test switch removes contextMenus, commands, windows", str(caps))
+        chk(ok_(api("menus")) == [] and ok_(api("commands")) == [], "android guards (Firefox): no menu entry, no shortcut, no error")
+        caps = ok_(api("setMissing", [])) or {}
+        chk(caps == caps0 and wait_for(lambda: len(ok_(api("menus")) or []) == 3, 5), "android guards (Firefox): switch off, all back", str(caps))
 
         errs = [l for l in (ok_(api("logs", 3000)) or []) if " - ERROR - " in l]
         chk(not errs, "no ERROR lines in the trace log", "\n".join(errs[:5]))

@@ -13,6 +13,7 @@ Usage: ./test_streamdl.py [--ext DIR] [--headed] [--keep]   (exit status 0 = all
 """
 import argparse
 import atexit
+import base64
 import http.server
 import json
 import os
@@ -29,6 +30,8 @@ from urllib.parse import parse_qs, urlparse
 from playwright.sync_api import sync_playwright
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# Screenshots of the mobile layout (not committed, see .gitignore).
+SHOTS = os.path.join(HERE, ".shots")
 ap = argparse.ArgumentParser()
 ap.add_argument("--ext", default=os.path.join(HERE, "..", ".output", "chrome-mv3"))
 ap.add_argument("--fixtures", default=os.path.join(HERE, ".fixtures"))
@@ -44,8 +47,11 @@ ap.add_argument("--only-rules", action="store_true", help="only the hide rules a
 ap.add_argument("--only-actions", action="store_true", help="only the toolbar button, context menu and shortcuts; implies --quick")
 ap.add_argument("--only-preview", action="store_true", help="only the thumbnails and the preview; implies --quick")
 ap.add_argument("--only-separate", action="store_true", help="only video and audio kept separate (two files); implies --quick")
+ap.add_argument("--only-mobile", action="store_true",
+                help="only Firefox for Android readiness: layout at 360 px with touch, guards for missing APIs; implies --quick")
 args = ap.parse_args()
-args.quick = args.quick or args.only_output or args.only_sites or args.only_rules or args.only_actions or args.only_preview or args.only_separate
+args.quick = args.quick or args.only_output or args.only_sites or args.only_rules or args.only_actions or args.only_preview or args.only_separate \
+    or args.only_mobile
 
 FAILURES: list[str] = []
 
@@ -3131,6 +3137,221 @@ with sync_playwright() as p:
         check(not errors, "preview: no ERROR lines in the trace log", "\n    " + "\n    ".join(e[:300] for e in errors[:8]))
         check(media_log["denied"] == denied0, "preview: no request refused by the media origin (Referer as for a download)", str(media_log["denied_urls"][-3:]))
 
+    # JavaScript for the layout checks at a phone width. Interactive elements that show, their size (a checkbox in a
+    # label counts as the label), and elements wider than the viewport.
+    LAYOUT_JS = """() => {
+        const vw = window.innerWidth;
+        const shown = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+        const small = [], wide = [];
+        for (const el of document.querySelectorAll('button, select, a[href], input:not([type=hidden]), [role=tab]')) {
+            if (!shown(el)) continue;
+            let t = el;
+            if (el.matches('input[type=checkbox], input[type=radio]') && el.closest('label')) t = el.closest('label');
+            if (el.matches('input[type=file]')) t = el.closest('label') || el;
+            if (!shown(t)) continue;
+            const r = t.getBoundingClientRect();
+            if (r.width < 43.5 || r.height < 43.5)
+                small.push((t.id || t.className || t.tagName) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height));
+        }
+        for (const el of document.body.querySelectorAll('*')) {
+            if (!shown(el) || el.closest('.views')) continue;
+            const r = el.getBoundingClientRect();
+            if (r.width > 0 && (r.right > vw + 0.5 || r.left < -0.5))
+                wide.push((el.id || el.className || el.tagName) + ' ' + Math.round(r.left) + '..' + Math.round(r.right));
+        }
+        return { vw, sw: document.documentElement.scrollWidth, bsw: document.body.scrollWidth, small, wide,
+                 coarse: matchMedia('(hover: none) and (pointer: coarse)').matches };
+    }"""
+
+    def mobile_page(url: str):
+        """A page at 360 x 740 with touch, as a phone shows it (Chromium device emulation through CDP)."""
+        pg = ctx.new_page()
+        pg.on("pageerror", lambda e: FAILURES.append("mobile page error: " + str(e)))
+        cdp = ctx.new_cdp_session(pg)
+        cdp.send("Emulation.setDeviceMetricsOverride", {"width": 360, "height": 740, "deviceScaleFactor": 2, "mobile": True})
+        pg._shot = lambda: cdp.send("Page.captureScreenshot", {"format": "png", "captureBeyondViewport": True, "clip": {
+            "x": 0, "y": 0, "width": 360, "height": cdp.send("Page.getLayoutMetrics")["cssContentSize"]["height"], "scale": 1}})["data"]
+        cdp.send("Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 5})
+        pg.goto(url)
+        return pg
+
+    def check_layout(pg, label: str, shot: str):
+        time.sleep(0.3)
+        r = pg.evaluate(LAYOUT_JS)
+        check(r["vw"] == 360, f"{label}: viewport 360 px wide", str(r["vw"]))
+        check(r["sw"] <= r["vw"] and r["bsw"] <= r["vw"] and not r["wide"], f"{label}: no horizontal scroll, nothing wider than the screen",
+              f"scrollWidth {r['sw']}/{r['bsw']}, wide: {r['wide'][:6]}")
+        check(not r["small"], f"{label}: every touch target at least 44 x 44 px", str(r["small"][:8]))
+        os.makedirs(SHOTS, exist_ok=True)
+        # Through CDP: a Playwright screenshot resets the device metrics of the page.
+        with open(os.path.join(SHOTS, shot), "wb") as f:
+            f.write(base64.b64decode(pg._shot()))
+        return r
+
+    def mobile_sections():
+        """Firefox for Android readiness (docs/ANDROID.md): layout at 360 px with touch, and the guards for the APIs
+        that Firefox for Android does not have, with the APIs removed through the test switch (caps.ts)."""
+        global sw
+        api("clearLogs")
+        print("\n=== mobile layout: popup at 360 x 740 with touch")
+        hp = ctx.new_page()
+        m_tab, m_items = det_page(hp, "links", {"det/f.mp4", "det/e.mp3"})
+        mf = m_items.get("det/f.mp4")
+        if mf:
+            api("start", mf["id"])
+            check(wait_state(mf["id"], "COMPLETED", 30_000), "mobile: one download COMPLETED (history entry, 'Show file')")
+        std = next((i for i in listing() if i["url"] == M + "std/master.m3u8" and i["state"] == 1), None)
+        pp = mobile_page(f"chrome-extension://{ext_id}/popup.html?tab={m_tab}")
+        pp.wait_for_selector(".entry")
+        time.sleep(0.8)
+        r = check_layout(pp, "popup 'This tab'", "mobile-popup-tab.png")
+        print(f"  info  touch media query (hover: none and pointer: coarse) matches: {r['coarse']}")
+        e_ = pp.locator(f'.entry[data-id="{mf["id"]}"]') if mf else None
+        if e_ is not None:
+            check(e_.locator('[data-action="show"]').is_visible(), "popup: 'Show file' shows while the API is there")
+        pp.locator(".entry .pick").first.click()
+        check(pp.locator("#batchBar").is_visible(), "popup: a tap on the checkbox selects (batch bar)")
+        check_layout(pp, "popup with the batch bar", "mobile-popup-batch.png")
+        pp.locator("#addUrlButton").click()
+        check_layout(pp, "popup with 'Download from URL'", "mobile-popup-addurl.png")
+        pp.locator("#addUrlCancel").click()
+        pp.locator('.entry [data-action="rename"]').first.click()
+        check(pp.locator(".entry .rename").first.is_visible(), "popup: rename opens")
+        check_layout(pp, "popup with the rename field", "mobile-popup-rename.png")
+        pp.locator(".entry .rename-cancel").first.click()
+        pp.locator("#view-all").click()
+        if std:
+            se = pp.locator(f'.entry[data-id="{std["id"]}"]')
+            check(se.locator(".q-video").is_visible(), "popup 'All': the stream shows its quality picker")
+            se.locator('[data-action="preview"]').click()
+            try:
+                pp.wait_for_function("(id) => { const v = document.querySelector(`.entry[data-id='${id}'] .preview-video`);"
+                                     " return v && v.readyState >= 2; }", arg=std["id"], timeout=15_000)
+                w = se.locator(".preview-video").evaluate("v => v.getBoundingClientRect().width")
+                check(0 < w <= 360, "popup: the preview fits the screen width", str(w))
+            except Exception as e:
+                check(False, "popup: the preview plays at 360 px", str(e)[:150])
+            check_layout(pp, "popup 'All' with pickers and preview", "mobile-popup-all.png")
+            se.locator('[data-action="preview"]').click()
+        pp.locator("#view-downloads").click()
+        check_layout(pp, "popup 'Downloads'", "mobile-popup-downloads.png")
+        pp.locator("#view-history").click()
+        check(pp.locator("#history .history-entry").count() > 0, "popup 'History': entries listed")
+        check_layout(pp, "popup 'History'", "mobile-popup-history.png")
+        pp.close()
+
+        print("\n=== mobile layout: options at 360 x 740 with touch")
+        api("setRules", {"blocked": ["video.example.org"], "presetOff": [],
+                         "hide": [{"id": "m1", "type": "regex", "pattern": r"^https?://ads\.example\.(com|net|org)/a/very/long/path/[0-9a-f]{32}\.mp4$",
+                                   "minSize": 102400, "enabled": True}]})
+        op = mobile_page(f"chrome-extension://{ext_id}/options.html")
+        op.wait_for_selector("#hideList li[data-id]")
+        check_layout(op, "options (settings, sites, rule editor, preset list)", "mobile-options.png")
+        api("setRules", {"blocked": [], "hide": [], "presetOff": []})
+
+        print("\n=== Firefox for Android guards: no contextMenus, commands, windows, downloads (test switch)")
+        full = api("caps")
+        check(all(full.values()), "caps: Chromium has all optional APIs", str(full))
+        missing = ["contextMenus", "commands", "windows", "downloads"]
+        caps = api("setMissing", missing)
+        check(not any(caps[k] for k in caps), "caps: the switch removes them (downloads.show/open/search with downloads)", str(caps))
+        check(api("menus") == [], "no contextMenus: no menu entry, no error", str(api("menus")))
+        check(api("commands") == [], "no commands: the shortcut list is empty, no error", str(api("commands")))
+        check(bool(wait_for(lambda: op.locator("#contextMenuRow").is_hidden() and op.locator("#shortcutsBlock").is_hidden(), 5)),
+              "options: no context menu switch and no shortcut list")
+        check(op.locator("#noDownloadsApi").is_visible() and op.locator("#subfolderRow").is_hidden() and op.locator("#saveAsRow").is_hidden(),
+              "options: no downloads API: the hint shows, folder and 'ask where to save' hide")
+        with op.expect_download(timeout=10_000) as dl_info:
+            op.locator("#exportRules").click()
+        d = dl_info.value
+        path = os.path.join(dl_dir, "mobile-rules.json")
+        d.save_as(path)
+        exported = json.load(open(path))
+        check(d.suggested_filename == "libre-streamdl-rules.json" and isinstance(exported, dict),
+              "options: rules export without the downloads API (a link download)", f"{d.suggested_filename} {str(exported)[:80]}")
+        check_layout(op, "options without the Android-missing parts", "mobile-options-android.png")
+        op.close()
+
+        pp = mobile_page(f"chrome-extension://{ext_id}/popup.html?tab={m_tab}")
+        pp.wait_for_selector(".entry")
+        time.sleep(0.8)
+        if mf:
+            check(pp.locator(f'.entry[data-id="{mf["id"]}"] [data-action="show"]').is_hidden(), "popup: no 'Show file' without downloads.show")
+        pp.locator("#view-history").click()
+        done = pp.locator('#history .history-entry[data-state="COMPLETED"]').first
+        check(done.locator('[data-action="show"]').is_hidden() and done.locator('[data-action="open-file"]').is_hidden()
+              and done.locator('[data-action="redownload"]').is_visible(), "popup history: no 'Show file'/'Open', 'Download again' stays")
+        pp.close()
+
+        r = api("command", "open-list", m_tab)
+        check(r in ("popup", "tab"), "no windows: 'open the list' opens the popup or a tab, never a window", str(r))
+        if r == "tab":
+            check(bool(wait_for(lambda: any(f"popup.html?tab={m_tab}" in p_.url for p_ in ctx.pages), 5)), "no windows: the list opens in a tab")
+        for p_ in [p_ for p_ in ctx.pages if "/popup.html" in p_.url]:
+            p_.close()
+        wait_for(lambda: api("lists") == 0, 5)
+
+        print("\n=== no downloads API: the save page")
+        me = m_items.get("det/e.mp3")
+        if me:
+            n_hist = len(api("history"))
+            with ctx.expect_page(timeout=30_000) as pinfo:
+                api("start", me["id"])
+            sp = pinfo.value
+            sp.wait_for_load_state()
+            check("/save.html?s=" in sp.url, "save: a tab with the save page opens", sp.url)
+            link = sp.locator("#saveLink")
+            link.wait_for(state="visible", timeout=10_000)
+            check(sp.locator("#saveName").inner_text() == me["fileName"], "save: the page names the file", sp.locator("#saveName").inner_text())
+            check(link.get_attribute("download") == me["fileName"] and (link.get_attribute("href") or "").startswith("blob:"),
+                  "save: the link is a blob URL with the file name", str(link.get_attribute("href"))[:60])
+            check(api("get", me["id"])["state"] != 6, "save: not COMPLETED before the tap")
+            with sp.expect_download(timeout=15_000) as dl_info:
+                link.click()
+            d = dl_info.value
+            path = os.path.join(dl_dir, "mobile-" + d.suggested_filename)
+            d.save_as(path)
+            check(d.suggested_filename == me["fileName"] and os.path.getsize(path) > 0, "save: a tap saves the file", f"{d.suggested_filename} {os.path.getsize(path)}")
+            pr = probe(path)
+            check(any(s.get("codec_type") == "audio" for s in pr.get("streams", [])), "save: the saved file is the audio file (ffprobe)", str(pr)[:200])
+            check(sp.locator("#saveDone").is_visible(), "save: the page says to close it when the browser has the file")
+            check(api("pendingSaves") == [{"filename": me["fileName"], "clicked": True}], "save: the engine waits for the tab to close", str(api("pendingSaves")))
+            sp.close()
+            check(wait_state(me["id"], "COMPLETED", 10_000), "save: tab closed after the tap -> COMPLETED")
+            h = wait_for(lambda: len(api("history")) > n_hist and api("history")[0], 5) or {}
+            check(h.get("state") == "completed" and h.get("downloadId") is None, "save: history entry without a download id", str(h)[:200])
+            check(scratch_empty() == [], "save: scratch removed")
+
+            with ctx.expect_page(timeout=30_000) as pinfo:
+                api("start", me["id"])
+            sp = pinfo.value
+            sp.locator("#saveLink").wait_for(state="visible", timeout=10_000)
+            sp.close()
+            check(wait_state(me["id"], "FAILED", 10_000), "save: tab closed without a tap -> FAILED")
+            err = api("get", me["id"]).get("error", "")
+            check("save page was closed" in err, "save: the error names the cause", err)
+            check(scratch_empty() == [], "save: scratch removed after the failure")
+
+        print("\n=== the switch is stored: a new background starts without the APIs")
+        restart_worker("android guards")
+        check(not any(api("caps")[k] for k in missing), "restart: the APIs are still removed", str(api("caps")))
+        check(api("menus") == [], "restart: no menu entry made")
+        caps = api("setMissing", [])
+        check(all(caps.values()), "switch off: all APIs back", str(caps))
+        check(bool(wait_for(lambda: len(api("menus")) == 3, 5)), "switch off: the three menu entries again", str(api("menus")))
+        hp.close()
+        errors = [l for l in api("logs", 5000) if " - ERROR - " in l and "save page was closed" not in l]
+        check(not errors, "mobile: no ERROR lines in the trace log (except the expected closed save page)",
+              "\n    " + "\n    ".join(e[:300] for e in errors[:8]))
+
+    if args.only_mobile:
+        mobile_sections()
+        ctx.close()
+        shutil.rmtree(profile, ignore_errors=True)
+        shutil.rmtree(dl_dir, ignore_errors=True)
+        print("\n" + ("ALL PASSED" if not FAILURES else f"{len(FAILURES)} FAILED:\n  - " + "\n  - ".join(FAILURES)))
+        sys.exit(1 if FAILURES else 0)
+
     if args.only_preview:
         preview_sections()
         ctx.close()
@@ -3612,6 +3833,7 @@ with sync_playwright() as p:
     rules_sections()
     actions_sections()
     preview_sections()
+    mobile_sections()
     ctx.close()
 
 if not args.keep:
