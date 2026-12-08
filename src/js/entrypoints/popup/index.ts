@@ -38,6 +38,7 @@
 // Port "popup" sends "list" first, then entryAdded/entryUpdated/entryRemoved/progressChanged.
 // All text from pages (names, URLs, track names) goes in with textContent, never as HTML.
 // The history comes from storage.local (history.ts). Changes to it go to the background, the only writer.
+// Thumbnails and previews stay in this page's memory. A preview Blob URL is revoked when it closes.
 
 import "@fortawesome/fontawesome-free/css/all.css";
 import "./style.css";
@@ -58,6 +59,8 @@ interface Entry {
   output?: { format: string, audioOnly: boolean, formats: boolean, audioOnlyOffered: boolean, audioSeparate: boolean };
   /** Pattern of the hide rule that hides the item (the background sets it). */
   hidden?: string;
+  /** JPEG data URL from the page, or null. */
+  thumb?: string | null;
 }
 
 const S = DownloadStates;
@@ -80,6 +83,9 @@ let showHidden = false;
 /** URL of the active tab, and whether detection is off on its site. */
 let tabUrl: string | undefined;
 let siteOff = false;
+let showThumbs = true;
+/** Open previews: item id -> Blob URL, "" while the engine makes it. */
+const previews = new Map<number, string>();
 
 // ---- formatting --------------------------------------------------------------------------------------------------
 
@@ -170,6 +176,16 @@ function draw(el: HTMLElement, e: Entry) {
   const name = el.querySelector<HTMLElement>(".name")!;
   name.textContent = e.fileName;
   name.title = e.fileName;
+  const thumb = el.querySelector<HTMLImageElement>(".thumb")!;
+  const src = showThumbs && typeof e.thumb === "string" && e.thumb.startsWith("data:image/jpeg;") ? e.thumb : "";
+  // A new src for each draw would decode the image again.
+  if ((thumb.getAttribute("src") ?? "") !== src) {
+    if (src)
+      thumb.src = src;
+    else
+      thumb.removeAttribute("src");
+  }
+  thumb.hidden = !src;
 
   // tags: DRM, LIVE, state
   const tags: [string, string, string][] = [];
@@ -245,6 +261,9 @@ function draw(el: HTMLElement, e: Entry) {
   show("retry", e.state === S.FAILED && e.startable && !e.protected);
   show("show", finished && e.downloadId !== undefined && e.downloadId !== null);
   show("rename", !saving && !finished);
+  show("preview", canPreview(e));
+  if (!canPreview(e))
+    closePreview(e.id);
   const start = el.querySelector<HTMLButtonElement>('[data-action="start"]')!;
   start.disabled = e.state === S.FETCHING || e.protected;
   start.classList.toggle("primary", !finished);
@@ -252,6 +271,82 @@ function draw(el: HTMLElement, e: Entry) {
   start.title = e.protected ? t("drmProtectedHint") : "";
 
   drawProgress(el, e);
+}
+
+// ---- preview -------------------------------------------------------------------------------------------------------
+
+/** Streams and plain video/audio files, not DRM. */
+function canPreview(e: Entry): boolean {
+  return e.fetched && e.startable && !e.drm && !e.protected && e.state !== S.FETCHING && ["stream", "file"].includes(kindOf(e).category);
+}
+
+function previewParts(id: number) {
+  const el = element(id);
+  return el && {
+    box: el.querySelector<HTMLElement>(".preview")!, video: el.querySelector<HTMLVideoElement>(".preview-video")!,
+    msg: el.querySelector<HTMLElement>(".preview-msg")!, button: el.querySelector<HTMLElement>('[data-action="preview"]')!
+  };
+}
+
+function openPreview(id: number) {
+  const p = previewParts(id);
+  if (!p)
+    return;
+  previews.set(id, "");
+  p.box.hidden = false;
+  p.video.hidden = true;
+  p.msg.textContent = t("previewLoading");
+  p.button.setAttribute("aria-expanded", "true");
+  send("preview", { downloadId: id });
+}
+
+/** Stops a running preview, or frees the Blob of a shown one. */
+function closePreview(id: number) {
+  const url = previews.get(id);
+  if (url === undefined)
+    return;
+  previews.delete(id);
+  if (url)
+    URL.revokeObjectURL(url);
+  else if (port)
+    send("previewStop", { downloadId: id });
+  const p = previewParts(id);
+  if (!p)
+    return;
+  p.video.onerror = null;
+  p.video.pause();
+  p.video.removeAttribute("src");
+  p.video.load();
+  p.video.hidden = true;
+  p.msg.textContent = "";
+  p.box.hidden = true;
+  p.button.setAttribute("aria-expanded", "false");
+}
+
+const PREVIEW_ERRORS: Record<string, string> = { drm: "previewDrm", large: "previewLarge", format: "previewFormat" };
+
+function previewDone(d: { downloadId: number, ok: boolean, data?: string, code?: string, message?: string }) {
+  // Closed while the engine worked on it.
+  if (previews.get(d.downloadId) !== "")
+    return;
+  const p = previewParts(d.downloadId);
+  if (!p)
+    return;
+  if (!d.ok || !d.data) {
+    previews.delete(d.downloadId);
+    p.msg.textContent = PREVIEW_ERRORS[d.code ?? ""] ? t(PREVIEW_ERRORS[d.code!]) : t("previewFailed", d.message ?? "");
+    return;
+  }
+  const raw = atob(d.data);
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++)
+    bytes[i] = raw.charCodeAt(i);
+  const url = URL.createObjectURL(new Blob([bytes], { type: "video/mp4" }));
+  previews.set(d.downloadId, url);
+  p.msg.textContent = "";
+  p.video.onerror = () => { p.msg.textContent = t("previewUnsupported"); p.video.hidden = true; };
+  p.video.src = url;
+  p.video.hidden = false;
 }
 
 function drawProgress(el: HTMLElement, e: Entry) {
@@ -513,6 +608,12 @@ function wire(el: HTMLElement) {
       case "cancel": send("cancel", { downloadId: e.id }); break;
       case "remove": send("remove", { downloadId: e.id }); removeEntry(e.id); break;
       case "rename": startRename(el); break;
+      case "preview":
+        if (previews.has(e.id))
+          closePreview(e.id);
+        else
+          openPreview(e.id);
+        break;
       case "copy":
         try {
           await navigator.clipboard.writeText(e.url);
@@ -574,6 +675,7 @@ function endRename(el: HTMLElement) {
 }
 
 function removeEntry(id: number) {
+  closePreview(id);
   entries.delete(id);
   picked.delete(id);
   element(id)?.remove();
@@ -605,6 +707,9 @@ function onSignal(signal: any) {
       break;
     case "urlsAdded":
       urlsAdded(d);
+      break;
+    case "preview":
+      previewDone(d);
       break;
     case "progressChanged": {
       const e = entries.get(d.downloadId);
@@ -700,6 +805,11 @@ async function main() {
   document.querySelector("#optionsButton")!.addEventListener("click", () => browser.runtime.openOptionsPage());
 
   try {
+    showThumbs = (await browser.storage.local.get("thumbnails")).thumbnails !== false;
+  } catch { }
+  // A closed popup keeps no Blob. The background stops the previews of a closed port.
+  addEventListener("pagehide", () => { for (const id of [...previews.keys()]) closePreview(id); });
+  try {
     keepHistory = (await browser.storage.local.get("keepHistory")).keepHistory !== false;
     history = await loadHistory();
   } catch { }
@@ -708,6 +818,11 @@ async function main() {
       return;
     if (changes.keepHistory)
       keepHistory = changes.keepHistory.newValue !== false;
+    if (changes.thumbnails) {
+      showThumbs = changes.thumbnails.newValue !== false;
+      for (const e of entries.values())
+        upsert(e);
+    }
     if (changes[HISTORY_KEY] || changes.keepHistory) {
       history = Array.isArray(changes[HISTORY_KEY]?.newValue) ? changes[HISTORY_KEY].newValue : changes[HISTORY_KEY] ? [] : history;
       drawHistory();

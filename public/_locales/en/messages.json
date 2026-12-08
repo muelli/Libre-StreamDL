@@ -523,5 +523,35 @@
  },
  "shortcutNone": {
   "message": "not set"
+ },
+ "optThumbnails": {
+  "message": "Show thumbnails"
+ },
+ "optThumbnailsHint": {
+  "message": "From the poster image or a video frame that the page already shows. StreamDL makes no request for them. They stay in memory only."
+ },
+ "preview": {
+  "message": "Preview"
+ },
+ "previewHint": {
+  "message": "Plays the first seconds of the selected quality (first segment only, at most 8 MB)"
+ },
+ "previewLoading": {
+  "message": "Loading the preview (first segment only)"
+ },
+ "previewUnsupported": {
+  "message": "This browser cannot play this format. The download works all the same."
+ },
+ "previewDrm": {
+  "message": "No preview: the stream is DRM-protected."
+ },
+ "previewLarge": {
+  "message": "No preview: the first segment gives more than 8 MB."
+ },
+ "previewFormat": {
+  "message": "No preview for this format. The download works all the same."
+ },
+ "previewFailed": {
+  "message": "No preview: $1"
  }
 }

@@ -251,3 +251,10 @@ button { font: inherit; color: inherit; }
   pointer-events: none;
 }
 #notify.show { opacity: 0.92; }
+
+/* Thumbnail left of the title, and the inline preview. */
+.head .thumb { width: 64px; height: 36px; object-fit: cover; border-radius: 3px; flex-shrink: 0; background: var(--muted); }
+.preview { margin-top: 6px; }
+.preview-video { display: block; width: 100%; max-height: 240px; background: #000; border-radius: 4px; }
+.preview-msg { margin: 4px 0 0; color: var(--muted); }
+.preview-msg:empty { display: none; }
