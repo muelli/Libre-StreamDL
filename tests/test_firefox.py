@@ -60,6 +60,7 @@ def make_det():
     ff("-f", "lavfi", "-i", "sine=frequency=330:sample_rate=44100", "-t", "20", "-c:a", "libmp3lame", "-b:a", "128k", os.path.join(det, "e.mp3"))
     ff("-f", "lavfi", "-i", "color=c=black:size=16x16:rate=1", "-frames:v", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p", os.path.join(det, "pixel.mp4"))
     shutil.copy(os.path.join(det, "pixel.mp4"), os.path.join(det, "pixel2.mp4"))
+    ff("-f", "lavfi", "-i", "testsrc2=size=320x180", "-frames:v", "1", os.path.join(det, "poster.jpg"))
     os.makedirs(os.path.join(fx, "hls"))
     ff("-i", os.path.join(det, "a.mp4"), "-c", "copy", "-f", "hls", "-hls_time", "2", "-hls_playlist_type", "vod", os.path.join(fx, "hls", "index.m3u8"))
 
@@ -232,6 +233,9 @@ class H(http.server.SimpleHTTPRequestHandler):
 
     def end_headers(self):
         self.send_header("Access-Control-Allow-Origin", "*")
+        # Images on real sites are cacheable. The poster thumbnail reads the HTTP cache only.
+        if self.path.endswith(".jpg"):
+            self.send_header("Cache-Control", "max-age=3600")
         super().end_headers()
 
 
@@ -264,6 +268,9 @@ DET_PAGES = {
            ' await v.setMediaKeys(await acc.createMediaKeys());'
            ' await (await fetch("/hls/index.m3u8")).text(); document.title += " [done]"; } catch (e) { document.title += " [error " + e + "]"; } })()</script>',
 }
+# Thumbnails: a poster from the HTTP cache (no new request), a frame of a playing video.
+DET_PAGES["thumbs"] = ('<title>det thumbs</title><video poster="/det/poster.jpg" src="/det/a.mp4" preload="none"></video>'
+                       '<video src="/det/b.mp4" autoplay muted loop playsinline></video><script>document.title += " [done]"</script>')
 DET_FRAME = '<title>frame</title><video src="/det/d.mp4" preload="none"></video>'
 DET_EXPECT = [("plain", {"det/a.mp4"}), ("source", {"det/b.mp4"}), ("dynamic", {"det/c.mp4"}), ("iframe", {"det/d.mp4"}),
               ("audio", {"det/e.mp3"}), ("mse", {"hls/index.m3u8"}), ("tracking", set()), ("drm", {"hls/index.m3u8"})]
@@ -432,6 +439,25 @@ try:
                 # A downloaded item stays after navigation.
                 api("remove", iid)
                 got.pop("det/d.mp4", None)
+        # Thumbnails. Firefox: the poster of a <video> is not in a cache entry that the content script can read: no thumbnail, no request.
+        posters0 = sum(1 for g in GOT if g.startswith("/det/poster.jpg"))
+        drv.get(f"http://127.0.0.1:{PORT}/det.html?k=thumbs")
+        t0 = time.time()
+        while time.time() - t0 < 15 and "[" not in drv.title:
+            time.sleep(0.2)
+        ttab = api("tabIdOf", "det.html?k=thumbs").get("ok")
+        pre = f"http://127.0.0.1:{PORT}/"
+        thumbs = lambda: {i["url"][len(pre):]: i.get("thumb") for i in (api("list").get("ok") or []) if i["tabId"] == ttab}
+        good = lambda t: isinstance(t, str) and t.startswith("data:image/jpeg;base64,") and len(t) <= 20 * 1024
+        t0 = time.time()
+        while time.time() - t0 < 15 and not good(thumbs().get("det/b.mp4")):
+            time.sleep(0.3)
+        time.sleep(3)   # the poster tries
+        got = thumbs()
+        chk(got.get("det/a.mp4") is None or good(got.get("det/a.mp4")), "thumbnail: poster only from the cache (or none)", str(got.get("det/a.mp4"))[:60])
+        chk(good(got.get("det/b.mp4")), "thumbnail: frame of the playing video", str(got.get("det/b.mp4"))[:60])
+        chk(sum(1 for g in GOT if g.startswith("/det/poster.jpg")) - posters0 == 1, "thumbnail: the poster was requested once (by the page)",
+            str(sum(1 for g in GOT if g.startswith("/det/poster.jpg")) - posters0))
         # Hide rules and sites without detection (src/js/hiderules.ts).
         pre = f"http://127.0.0.1:{PORT}/"
 
@@ -562,6 +588,18 @@ try:
             chk(all(i["id"] != iid for i in ok_(api("list")) or []), "control: remove -> item gone")
             chk(scratch_empty() == [], "remove: scratch removed", str(ok_(api("scratch"))))
             quiet("remove")
+            # Preview: the first segment only, in memory.
+            api("detect", url, "application/vnd.apple.mpegurl", tid, f"http://127.0.0.1:{PORT}/page.html")
+            it2 = wait_for(lambda: next((i for i in ok_(api("list")) or [] if i["url"] == url and i["state"] == 1), None), 15)
+            if it2:
+                b0 = slow["bytes"]
+                r = ok_(api("preview", it2["id"])) or {}
+                chk(r.get("ok") is True and 0 < r.get("size", 0) <= 8 << 20, "preview (Firefox): first segment as an MP4 in memory", str(r)[:200])
+                chk(slow["bytes"] - b0 <= os.path.getsize(os.path.join(fx, "s000.ts")) + 65536, "preview (Firefox): only the first segment fetched",
+                    str(slow["bytes"] - b0))
+                chk(ok_(api("previews")) == 0 and scratch_empty() == [], "preview (Firefox): nothing left running, no scratch")
+                quiet("preview")
+                api("remove", it2["id"])
 
         drv.get(f"http://127.0.0.1:{PORT}/det.html?k=links")
         wait_for(lambda: "[" in drv.title, 15)
@@ -584,6 +622,12 @@ try:
             if b:
                 e = drv.find_element(By.CSS_SELECTOR, f'.entry[data-id="{b["id"]}"]')
                 chk("Video file" in e.find_element(By.CSS_SELECTOR, ".meta").text, "popup (Firefox): meta line", e.find_element(By.CSS_SELECTOR, ".meta").text)
+                e.find_element(By.CSS_SELECTOR, '[data-action="preview"]').click()
+                pv = wait_for(lambda: drv.execute_script("const v = document.querySelector(`.entry[data-id='%d'] .preview-video`);"
+                                                         " return v && v.readyState >= 2 && v.duration > 0 && v.src.startsWith('blob:') ? v.duration : 0" % b["id"]), 15)
+                chk(bool(pv) and pv <= 10.5, "popup preview (Firefox): the start of the file plays (Blob URL, at most 10 s)",
+                    f"{pv} {e.find_element(By.CSS_SELECTOR, '.preview-msg').text}")
+                e.find_element(By.CSS_SELECTOR, '[data-action="preview"]').click()
                 e.find_element(By.CSS_SELECTOR, '[data-action="rename"]').click()
                 inp = e.find_element(By.CSS_SELECTOR, ".name-input")
                 inp.clear()

@@ -42,8 +42,9 @@ ap.add_argument("--only-sites", action="store_true",
                 help="only the site rules, grouping, audio language, URL change, live edge, download from URL and batch section; implies --quick")
 ap.add_argument("--only-rules", action="store_true", help="only the hide rules and sites without detection; implies --quick")
 ap.add_argument("--only-actions", action="store_true", help="only the toolbar button, context menu and shortcuts; implies --quick")
+ap.add_argument("--only-preview", action="store_true", help="only the thumbnails and the preview; implies --quick")
 args = ap.parse_args()
-args.quick = args.quick or args.only_output or args.only_sites or args.only_rules or args.only_actions
+args.quick = args.quick or args.only_output or args.only_sites or args.only_rules or args.only_actions or args.only_preview
 
 FAILURES: list[str] = []
 
@@ -808,10 +809,16 @@ DET_PAGES["spa2"] = ('<title>det spa2</title><video id=v src="%M%det/a.mp4" prel
 DET_PAGES["group"] = ('<title>det group</title><video preload="none"><source src="%M%det/g1.mp4" title="HD" type="video/mp4">'
                       '<source src="%M%det/g2.mp4" title="SD" type="video/mp4"></video><script>document.title += " [done]"</script>')
 DET_PAGES["meta"] = DET_META
+# Thumbnails: a same-origin poster (from the HTTP cache) and a cross-origin poster (skipped, no new request).
+DET_PAGES["poster"] = ('<title>det poster</title><video poster="/det/poster.jpg" src="%M%det/a.mp4" preload="none"></video>'
+                       '<video poster="%M%det/poster2.jpg" src="%M%det/b.mp4" preload="none"></video><script>document.title += " [done]"</script>')
+# A playing same-origin video gives a frame. A cross-origin one taints the canvas: no thumbnail.
+DET_PAGES["frame"] = ('<title>det frame</title><video src="/det/a.mp4" autoplay muted loop playsinline></video>'
+                      '<video src="%M%det/c.mp4" autoplay muted loop playsinline></video><script>document.title += " [done]"</script>')
 DET_FRAME = '<title>frame</title><video src="%M%det/d.mp4" preload="none"></video>'
 
 TYPES = {".mpd": "application/dash+xml", ".m3u8": "application/x-mpegURL", ".ts": "video/MP2T", ".aac": "audio/aac", ".m4s": "video/iso.segment",
-         ".mp4": "video/mp4", ".mp3": "audio/mpeg", ".vtt": "text/vtt", ".html": "text/html; charset=utf-8"}
+         ".mp4": "video/mp4", ".mp3": "audio/mpeg", ".vtt": "text/vtt", ".html": "text/html; charset=utf-8", ".jpg": "image/jpeg"}
 
 PAGE = """<!doctype html><meta charset=utf-8><title>%TITLE%</title><body>player simulation
 <script>
@@ -982,6 +989,9 @@ make_dash_fixtures(args.fixtures)
 make_hls3_fixtures(args.fixtures)
 make_dash2_fixtures(args.fixtures)
 make_det_fixtures(args.fixtures)
+for _poster in ("poster.jpg", "poster2.jpg"):
+    if not os.path.exists(os.path.join(args.fixtures, "det", _poster)):
+        ffrun("-f", "lavfi", "-i", "testsrc2=size=320x180", "-frames:v", "1", os.path.join(args.fixtures, "det", _poster))
 make_output_fixtures(args.fixtures)
 make_sites_fixtures(args.fixtures)
 # As Apple's examples: one video playlist in three audio groups, a backup of a variant, one audio name in each group.
@@ -1013,7 +1023,9 @@ if not args.quick or args.only_output:
     print(f"bigav fixture: {sum(os.path.getsize(os.path.join(bigav_dir, f)) for f in os.listdir(bigav_dir)) // 2**20} MB")
 BIGS = (BIG_URL, BIGAV_URL)
 
-media_log = {"ok": 0, "denied": 0, "denied_urls": [], "paths": [], "vod_referers": set()}
+media_log = {"ok": 0, "denied": 0, "denied_urls": [], "paths": [], "vod_referers": set(), "ranges": []}
+# Requests for the same-origin poster on the page origin.
+page_log = {"poster": 0}
 # /slow/ counts sent bytes. Thus a test sees transfers after pause, cancel or remove.
 SLOW_RATE = 3_000_000
 # fast: no throttling (set by a test once the throttled part is checked)
@@ -1088,6 +1100,7 @@ def media_extra(h, method):
     media_log["ok"] += 1
     media_log["paths"].append(urlparse(h.path).path)
     path = urlparse(h.path).path
+    media_log["ranges"].append((path, h.headers.get("Range", "")))
     if path.startswith("/slow/"):
         serve_slow(h, method, path[len("/slow/"):])
         return True
@@ -1131,6 +1144,18 @@ def media_extra(h, method):
 
 def page_extra(h, method):
     u = urlparse(h.path)
+    if u.path == "/det/poster.jpg":
+        # Cacheable, as images on real sites are. The thumbnail reads it from the HTTP cache only.
+        page_log["poster"] += 1
+        body = open(os.path.join(args.fixtures, "det", "poster.jpg"), "rb").read()
+        h.send_response(200)
+        h.send_header("Content-Type", "image/jpeg")
+        h.send_header("Content-Length", str(len(body)))
+        h.send_header("Cache-Control", "max-age=3600")
+        http.server.BaseHTTPRequestHandler.end_headers(h)
+        if method == "GET":
+            h.wfile.write(body)
+        return True
     if u.path in ("/det.html", "/detframe.html"):
         html = DET_FRAME if u.path == "/detframe.html" else DET_PAGES[parse_qs(u.query)["k"][0]]
         body = ("<!doctype html><meta charset=utf-8>" + html.replace("%M%", f"http://127.0.0.1:{media_port}/")).encode()
@@ -2726,6 +2751,156 @@ with sync_playwright() as p:
         check(not errors, "actions: no ERROR lines in the trace log", "\n    " + "\n    ".join(e[:300] for e in errors[:8]))
         check(media_log["denied"] == denied0, "actions: no request refused by the media origin", str(media_log["denied_urls"][-3:]))
 
+    def preview_sections():
+        """Thumbnails from the page (no new request) and the preview of the first segment in the popup."""
+        api("clearLogs")
+        denied0 = media_log["denied"]
+        P = f"http://127.0.0.1:{page_port}/"
+        thumb_ok = lambda t: isinstance(t, str) and t.startswith("data:image/jpeg;base64,") and len(t) <= 20 * 1024
+
+        def page_items(key: str, want: set, wait_thumb: str | None = None):
+            """Loads det page `key`. Returns (page, tab, {url: item}) once `want` (full URLs) is listed."""
+            pg = ctx.new_page()
+            pg.goto(P + f"det.html?k={key}")
+            pg.wait_for_function("document.title.includes('[')", timeout=15_000)
+            tab = api("tabIdOf", f"det.html?k={key}")
+            items = lambda: {i["url"]: i for i in listing() if i["tabId"] == tab}
+            wait_for(lambda: want <= set(items()), 15)
+            if wait_thumb:
+                wait_for(lambda: thumb_ok(items().get(wait_thumb, {}).get("thumb")), 10)
+            time.sleep(2.5)   # A thumbnail that must not come would come in this time.
+            return pg, tab, items()
+
+        print("\n=== thumbnails: poster from the page (same origin from the HTTP cache, cross origin skipped)")
+        posters0 = page_log["poster"]
+        poster2_0 = media_log["paths"].count("/det/poster2.jpg")
+        pa, pb = M + "det/a.mp4", M + "det/b.mp4"
+        pg, tab, got = page_items("poster", {pa, pb}, pa)
+        check(thumb_ok(got.get(pa, {}).get("thumb")), "thumbnail: same-origin <video poster> gives a small JPEG (<= 20 KB)",
+              str(got.get(pa, {}).get("thumb"))[:80])
+        check(got.get(pb, {}).get("thumb") is None, "thumbnail: cross-origin poster gives none", str(got.get(pb, {}).get("thumb"))[:80])
+        check(page_log["poster"] - posters0 == 1, "thumbnail: the same-origin poster was requested once (by the page, not again)",
+              str(page_log["poster"] - posters0))
+        check(media_log["paths"].count("/det/poster2.jpg") - poster2_0 == 1, "thumbnail: no new request to the host of the cross-origin poster",
+              str(media_log["paths"].count("/det/poster2.jpg") - poster2_0))
+        pp = popup(tab)
+        if pa in got:
+            img = entry(pp, got[pa]["id"]).locator(".thumb")
+            check(img.is_visible() and img.evaluate("i => i.naturalWidth === 160 && i.width === 64 && i.height === 36"),
+                  "popup: thumbnail 64x36 left of the title", img.evaluate("i => [i.naturalWidth, i.width, i.height]"))
+        if pb in got:
+            check(entry(pp, got[pb]["id"]).locator(".thumb").is_hidden(), "popup: no thumbnail, no image")
+        pp.close()
+        stored = json.dumps(sw.evaluate("() => chrome.storage.local.get(null)"))
+        check("data:image" not in stored, "thumbnail: nothing stored (history, running downloads, settings)")
+        pg.close()
+
+        print("\n=== thumbnails: one frame of a playing video")
+        fa, fc = P + "det/a.mp4", M + "det/c.mp4"
+        pg, tab, got = page_items("frame", {fa, fc}, fa)
+        check(thumb_ok(got.get(fa, {}).get("thumb")), "thumbnail: frame of a playing same-origin video", str(got.get(fa, {}).get("thumb"))[:80])
+        check(got.get(fc, {}).get("thumb") is None, "thumbnail: a cross-origin video taints the canvas: none", str(got.get(fc, {}).get("thumb"))[:80])
+        if fa in got:
+            api("remove", got[fa]["id"])
+            check(all(i["id"] != got[fa]["id"] for i in listing()), "thumbnail: removed with its item")
+        pg.close()
+
+        print("\n=== thumbnails: option off")
+        sw.evaluate("() => chrome.storage.local.set({thumbnails: false})")
+        time.sleep(0.5)
+        check(all(not i.get("thumb") for i in listing()), "thumbnail option off: the thumbnails of the list are gone")
+        pg, tab, got = page_items("frame", {fa, fc})
+        pg2, tab2, got2 = page_items("poster", {pa, pb})
+        check(all(i.get("thumb") is None for i in [*got.values(), *got2.values()]), "thumbnail option off: no thumbnail (poster, frame)",
+              str([(u, (i.get("thumb") or "")[:30]) for u, i in [*got.items(), *got2.items()]]))
+        pg.close()
+        pg2.close()
+        sw.evaluate("() => chrome.storage.local.remove('thumbnails')")
+
+        print("\n=== preview: first segment, remuxed to a small MP4 in memory, played in the popup")
+        cases = [("hls ts", "akamai/master.m3u8"), ("hls fmp4", "std/master.m3u8"), ("dash", "dashnum/manifest.mpd"),
+                 ("hls aes-128", "aes/index.m3u8"), ("plain mp4", "plain.mp4")]
+        items = {}
+        for label, url in cases + [("dash drm", DRM_URL)]:
+            pg = ctx.new_page()
+            pg.goto(f"http://127.0.0.1:{page_port}/page.html?title=pv&u={url}")
+            try:
+                pg.wait_for_function("document.title.includes('[')", timeout=20_000)
+            except Exception:
+                pass
+            it = wait_for(lambda: next((i for i in listing() if i["url"] == M + url and i["state"] == 1), None), 15)
+            pg.close()
+            if check(it is not None, f"preview {label}: item listed"):
+                items[label] = it
+        pp = popup(-1)
+        pp.locator("#view-all").click()
+        for label, url in cases:
+            it = items.get(label)
+            if not it:
+                continue
+            r0 = len(media_log["ranges"])
+            r = api("preview", it["id"])
+            check(r.get("ok") is True and 0 < r.get("size", 0) <= 8 << 20, f"preview {label}: MP4 made (at most 8 MB)", str(r)[:200])
+            if label == "plain mp4":
+                ranges = [rg for pth, rg in media_log["ranges"][r0:] if pth == "/plain.mp4"]
+                check(ranges == ["bytes=0-2097151"], "preview plain mp4: only the first 2 MB requested (Range)", str(ranges))
+            else:
+                n = len(media_log["ranges"]) - r0
+                check(n <= 3, f"preview {label}: only the first segment fetched (and init/key)", str(media_log["ranges"][r0:]))
+            ent = entry(pp, it["id"])
+            btn = ent.locator('[data-action="preview"]')
+            if not check(btn.is_visible(), f"popup {label}: Preview button shown"):
+                continue
+            btn.click()
+            video = ent.locator(".preview-video")
+            try:
+                pp.wait_for_function("(id) => { const v = document.querySelector(`.entry[data-id='${id}'] .preview-video`);"
+                                     " return v && v.readyState >= 2 && v.duration > 0; }", arg=it["id"], timeout=15_000)
+                st = video.evaluate("v => ({ready: v.readyState, dur: v.duration, src: v.src, w: v.videoWidth, muted: v.muted, controls: v.controls})")
+                check(st["src"].startswith("blob:") and st["dur"] <= 10.5 and st["w"] > 0 and st["muted"] and st["controls"],
+                      f"popup {label}: the preview plays (blob URL, video, at most 10 s, muted, controls)", str(st))
+            except Exception as e:
+                check(False, f"popup {label}: the preview plays", ent.locator(".preview-msg").inner_text() + " " + str(e)[:150])
+            btn.click()
+            check(ent.locator(".preview").is_hidden() and video.evaluate("v => !v.getAttribute('src')"), f"popup {label}: closing the preview frees the video")
+        dr = items.get("dash drm")
+        if dr:
+            check(entry(pp, dr["id"]).locator('[data-action="preview"]').is_hidden(), "preview dash drm: no Preview button for a DRM item")
+            r = api("preview", dr["id"])
+            check(r.get("ok") is False and r.get("code") == "drm", "preview dash drm: the engine refuses (nothing fetched)", str(r))
+        pp.close()
+        ts = items.get("hls ts")
+        if ts:
+            r = api("preview", ts["id"], 20_000)
+            check(r.get("ok") is False and r.get("code") == "large", "preview: size cap (a lower test cap) refuses a larger preview", str(r)[:200])
+
+        print("\n=== preview: closing the popup stops it (throttled first segment)")
+        slow["fast"] = False
+        pg, tab, big = slow_item("preview")
+        if big:
+            pp = popup(tab)
+            b0 = slow["requests"]
+            entry(pp, big["id"]).locator('[data-action="preview"]').click()
+            started = wait_for(lambda: slow["active"] > 0 and slow["requests"] > b0, 10)
+            check(bool(started), "preview: the throttled first segment is loading")
+            pp.close()
+            quiet_network("preview after the popup closed")
+            check(api("previews") == 0, "preview: no preview left running in the engine", str(api("previews")))
+            check(scratch_empty() == [], "preview: no scratch left", str(api("scratch")))
+            api("remove", big["id"])
+        pg.close()
+        errors = [l for l in api("logs", 5000) if " - ERROR - " in l]
+        check(not errors, "preview: no ERROR lines in the trace log", "\n    " + "\n    ".join(e[:300] for e in errors[:8]))
+        check(media_log["denied"] == denied0, "preview: no request refused by the media origin (Referer as for a download)", str(media_log["denied_urls"][-3:]))
+
+    if args.only_preview:
+        preview_sections()
+        ctx.close()
+        shutil.rmtree(profile, ignore_errors=True)
+        shutil.rmtree(dl_dir, ignore_errors=True)
+        print("\n" + ("ALL PASSED" if not FAILURES else f"{len(FAILURES)} FAILED:\n  - " + "\n  - ".join(FAILURES)))
+        sys.exit(1 if FAILURES else 0)
+
     if args.only_actions:
         actions_sections()
         ctx.close()
@@ -3189,6 +3364,7 @@ with sync_playwright() as p:
     sites_sections()
     rules_sections()
     actions_sections()
+    preview_sections()
     ctx.close()
 
 if not args.keep:
