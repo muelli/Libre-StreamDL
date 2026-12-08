@@ -42,6 +42,8 @@ export interface Settings {
   keepHistory: boolean;
   /** Container of remuxed streams. The popup can change it for each item (output.ts). */
   outputFormat: "mp4" | "mkv";
+  /** Separate video and audio tracks: "merge" into one file, or keep them "separate" (two files). The popup can change it for each item. */
+  avOutput: "merge" | "separate";
   /** Live streams: record from the start of the time-shift (DVR) window, not from the live edge. */
   liveFromStart: boolean;
   /** Click on the toolbar button: "popup" opens the list. "quick" downloads the only item of the tab, else opens the list. */
@@ -63,6 +65,7 @@ export const DEFAULTS: Settings = {
   theme: "auto",
   keepHistory: true,
   outputFormat: "mp4",
+  avOutput: "merge",
   liveFromStart: false,
   toolbarClick: "popup",
   contextMenu: true,
@@ -87,6 +90,7 @@ export function normalize(raw: Record<string, any>): Settings {
     theme: ["light", "dark"].includes(raw.theme) ? raw.theme : "auto",
     keepHistory: raw.keepHistory === undefined ? DEFAULTS.keepHistory : !!raw.keepHistory,
     outputFormat: raw.outputFormat === "mkv" ? "mkv" : "mp4",
+    avOutput: raw.avOutput === "separate" ? "separate" : "merge",
     liveFromStart: !!raw.liveFromStart,
     toolbarClick: raw.toolbarClick === "quick" ? "quick" : "popup",
     contextMenu: raw.contextMenu === undefined ? DEFAULTS.contextMenu : !!raw.contextMenu,

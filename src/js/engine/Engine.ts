@@ -198,7 +198,7 @@ export class Engine {
         fileName: d.restore?.fileName ?? d.loader.fileName,
         selected: d.restore?.selected ?? {
           video: d.loader.videoTrackSelected, audio: d.loader.audioTrackSelected, subtitle: d.loader.subtitleSelected,
-          format: d.loader.output.container, audioOnly: d.loader.output.audioOnly
+          format: d.loader.output.container, audioOnly: d.loader.output.audioOnly, separate: d.loader.output.separate
         },
         via: d.via, state: d.interrupted ? "INTERRUPTED" : DownloadStates[d.state]
       }));
@@ -217,6 +217,7 @@ export class Engine {
       id: Date.now().toString(36) + "-" + d.id + "-" + Math.random().toString(36).slice(2, 6),
       title: d.tabTitle || d.loader.fileName, url: d.source, page: d.referer, date: Date.now(),
       size: state === "completed" ? e.size : null, fileName: d.loader.fileName, state,
+      ...(state === "completed" && (d.loader.savedNames?.length ?? 0) > 1 && { fileNames: d.loader.savedNames }),
       error: state === "failed" ? d.loader.error : "", downloadId: state === "completed" ? d.loader.downloadId : undefined,
       type: d.type, selected: e.selected
     };
@@ -243,7 +244,7 @@ export class Engine {
     if (r?.fileName)
       d.loader.fileName = r.fileName;
     if (r?.selected)
-      this.select(d.id, r.selected.video, r.selected.audio, r.selected.subtitle, r.selected.format, r.selected.audioOnly);
+      this.select(d.id, r.selected.video, r.selected.audio, r.selected.subtitle, r.selected.format, r.selected.audioOnly, r.selected.separate);
     const key = norm(d.source);
     for (const u of d.loader.claimedUrls())
       if (norm(u) !== key && !this.claimed.has(norm(u)))
@@ -634,8 +635,8 @@ export class Engine {
     this.persist();
   }
 
-  /** `format` ("mp4", "mkv") and `audioOnly`: output choice (output.ts). Undefined keeps the current value. */
-  select(id: number, videoTrack: number, audioTrack: number, subtitle?: number, format?: string, audioOnly?: boolean) {
+  /** `format` ("mp4", "mkv"), `audioOnly` and `separate`: output choice (output.ts). Undefined keeps the current value. */
+  select(id: number, videoTrack: number, audioTrack: number, subtitle?: number, format?: string, audioOnly?: boolean, separate?: boolean) {
     const loader = this.item(id).loader;
     if (subtitle !== undefined && subtitle !== null && !isNaN(Number(subtitle)))
       loader.subtitleSelected = Math.max(-1, Math.min(Number(subtitle), loader.subtitleTracks.length - 1));
@@ -643,7 +644,7 @@ export class Engine {
     loader.audioTrackSelected = Math.max(0, Math.min(Number(audioTrack), loader.muxTracks.audioTracks.length - 1));
     loader.trackChanged();
     // The extension follows the tracks too (audio only: the codec of the selected audio).
-    setOutput(loader, format, audioOnly);
+    setOutput(loader, format, audioOnly, separate);
     loader.updateSize();
     this.persist();
   }
@@ -697,11 +698,11 @@ export class Engine {
       case "rename": this.rename(this.item(id!), cmd.fileName); return;
       case "select":
         this.item(id!).userSelected = true;
-        this.select(id!, cmd.video, cmd.audio, cmd.subtitle, cmd.format, cmd.audioOnly);
+        this.select(id!, cmd.video, cmd.audio, cmd.subtitle, cmd.format, cmd.audioOnly, cmd.separate);
         return;
       case "output": {
         const l = this.item(id!).loader;
-        this.select(id!, l.videoTrackSelected, l.audioTrackSelected, undefined, cmd.format, cmd.audioOnly);
+        this.select(id!, l.videoTrackSelected, l.audioTrackSelected, undefined, cmd.format, cmd.audioOnly, cmd.separate);
         return;
       }
       case "dump":

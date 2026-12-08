@@ -30,7 +30,10 @@ import { iso639, type TextTrack } from "./loaders/mp4text";
 import type { Loader } from "./loaders/Loader";
 
 export type Container = "mp4" | "mkv";
-export interface OutputChoice { container: Container, audioOnly: boolean }
+/** `separate`: separate video and audio tracks go into two files (video only, audio only), not one. */
+export interface OutputChoice { container: Container, audioOnly: boolean, separate: boolean }
+/** What one output file of a save holds: all tracks, the video without audio, or the audio only. */
+export type OutputPart = "all" | "video" | "audio";
 
 /** What the popup shows for an item. */
 export interface OutputInfo {
@@ -40,8 +43,10 @@ export interface OutputInfo {
   formats: boolean;
   /** Audio only applies (streams and video files). */
   audioOnlyOffered: boolean;
-  /** The selected audio is a separate track, so audio only does not fetch the video. */
+  /** The selected audio is a separate track, so audio only does not fetch the video, and "keep separate" applies. */
   audioSeparate: boolean;
+  /** The choice "keep separate" (two files). It applies only with a separate audio track and without audio only. */
+  separate: boolean;
 }
 
 /** Plain files with a picture. Audio only remuxes them. Other plain files are saved as they are. */
@@ -77,6 +82,23 @@ function guessAudioCodec(l: Loader): string {
   return /opus|vorbis|flac|ac-?3|ec-?3|\.webm|\.weba|\.ogg|\.ogv|\.mkv|\bwebm\b|\bogv\b|\bmkv\b/.test(s) ? "other" : "aac";
 }
 
+/** The save makes two files: one with the video only, one with the audio only. */
+export function splitAv(l: Loader): boolean {
+  return l.output.separate && !l.output.audioOnly && !!audioSource(l);
+}
+
+/** Name of one file of a split save: <name>.video.<ext> or <name>.audio.<ext>. */
+export function partName(name: string, part: OutputPart, ext: string): string {
+  return name.replace(/\.[A-Za-z0-9]{1,5}$/, "") + (part === "all" ? "" : "." + part) + "." + ext;
+}
+
+/** The names of the files that the save makes, as far as known before the download. */
+export function outputNames(l: Loader): string[] {
+  if (!splitAv(l))
+    return [l.fileName];
+  return [partName(l.fileName, "video", l.output.container), partName(l.fileName, "audio", audioExt(guessAudioCodec(l)))];
+}
+
 /** The extension that the output gets, as far as known before the download. */
 function expectedExt(l: Loader): string {
   if (l.output.audioOnly && (isStream(l) || isVideoFile(l)))
@@ -87,21 +109,27 @@ function expectedExt(l: Loader): string {
 }
 
 /** After the playlist or file is read: the default container from the settings, and the extension. */
-export function initOutput(l: Loader, defaultContainer: unknown) {
+export function initOutput(l: Loader, defaultContainer: unknown, defaultAv?: unknown) {
   l.nativeExt ??= extOf(l.fileName);
   if (!l.outputChosen)
     l.output.container = defaultContainer === "mkv" ? "mkv" : "mp4";
+  if (!l.separateChosen)
+    l.output.separate = defaultAv === "separate";
   l.fileName = withExt(l.fileName, expectedExt(l));
 }
 
-/** Sets the container and audio only of an item (popup, API). Undefined values stay. */
-export function setOutput(l: Loader, container?: unknown, audioOnly?: unknown) {
+/** Sets the container, audio only and "keep separate" of an item (popup, API). Undefined values stay. */
+export function setOutput(l: Loader, container?: unknown, audioOnly?: unknown, separate?: unknown) {
   if (container === "mp4" || container === "mkv") {
     l.output.container = container;
     l.outputChosen = true;
   }
   if (audioOnly !== undefined && audioOnly !== null)
     l.output.audioOnly = (audioOnly === true || audioOnly === "true") && (isStream(l) || isVideoFile(l));
+  if (separate !== undefined && separate !== null) {
+    l.output.separate = separate === true || separate === "true";
+    l.separateChosen = true;
+  }
   if (l.fetched)
     l.fileName = withExt(l.fileName, expectedExt(l));
 }
@@ -109,7 +137,7 @@ export function setOutput(l: Loader, container?: unknown, audioOnly?: unknown) {
 export function outputInfo(l: Loader): OutputInfo {
   return {
     format: l.output.container, audioOnly: l.output.audioOnly, formats: isStream(l),
-    audioOnlyOffered: isStream(l) || isVideoFile(l), audioSeparate: !!audioSource(l)
+    audioOnlyOffered: isStream(l) || isVideoFile(l), audioSeparate: !!audioSource(l), separate: l.output.separate
   };
 }
 
@@ -137,10 +165,11 @@ export interface PieceSink {
 /**
  * The format and sink of a remux. No sink: the MP4 path of the loader (also .m4a).
  * `parts`: the input that the remux reads (for audio only, the codec decides the format).
+ * `part` "audio": the audio-only output. Other parts use the container.
  */
 export async function planOutput(l: Loader, parts: Blob[], writable: FileSystemWritableFileStream,
-  text: () => TextTrack | undefined): Promise<{ ext: string, sink?: PieceSink }> {
-  if (!l.output.audioOnly)
+  text: () => TextTrack | undefined, part: OutputPart): Promise<{ ext: string, sink?: PieceSink }> {
+  if (part !== "audio")
     return l.output.container === "mkv" ? { ext: "mkv", sink: new MkvJoiner(writable, text) } : { ext: "mp4" };
   const codec = await probeAudioCodec(parts);
   if (!codec)

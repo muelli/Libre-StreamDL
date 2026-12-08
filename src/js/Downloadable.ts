@@ -44,7 +44,7 @@ import { M3U8ELoader } from "./loaders/m3u8e";
 import { JSONDASH } from "./loaders/jsondash";
 import { MPDLoader } from "./loaders/mpd";
 import { Log, LogType, errorText } from "./common";
-import { outputInfo } from "./output";
+import { outputInfo, outputNames } from "./output";
 
 function extOf(url: string, known: string[]): string | undefined {
   try {
@@ -90,7 +90,7 @@ export class Downloadable {
   thumb?: string;
   thumbRank = -1;
   /** File name and tracks to set again after Engine.prepare gets the playlist data. */
-  restore?: { fileName: string, selected?: { video: number, audio: number, subtitle: number, format?: string, audioOnly?: boolean } };
+  restore?: { fileName: string, selected?: { video: number, audio: number, subtitle: number, format?: string, audioOnly?: boolean, separate?: boolean } };
 
   private _state: any;
   private _signalSender: (signalType: string, signalData: any) => void;
@@ -269,6 +269,8 @@ export class Downloadable {
       type: this.type,
       url: this.source,
       fileName: this.loader.fileName,
+      /** The files that the save makes (or made): two when video and audio are kept separate. */
+      fileNames: this.loader.savedNames ?? outputNames(this.loader),
       progress: p,
       progressMode: this.loader.progressMode,
       state: this.state,
@@ -291,7 +293,7 @@ export class Downloadable {
       output: outputInfo(this.loader),
       selected: {
         video: this.loader.videoTrackSelected, audio: this.loader.audioTrackSelected, subtitle: this.loader.subtitleSelected,
-        format: this.loader.output.container, audioOnly: this.loader.output.audioOnly
+        format: this.loader.output.container, audioOnly: this.loader.output.audioOnly, separate: this.loader.output.separate
       }
     };
   }

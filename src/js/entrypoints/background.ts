@@ -792,7 +792,7 @@ export default defineBackground(() => {
         case "qualitySelect":
           cmd = {
             op: "select", id, video: signal.data.videoTrack, audio: signal.data.audioTrack, subtitle: signal.data.subtitle,
-            format: signal.data.format, audioOnly: signal.data.audioOnly
+            format: signal.data.format, audioOnly: signal.data.audioOnly, separate: signal.data.separate
           }; break;
         case "addUrls":
           addUrls(Array.isArray(signal.data?.urls) ? signal.data.urls.map(String) : [], String(signal.data?.referer ?? ""))
@@ -1006,8 +1006,8 @@ export default defineBackground(() => {
     rename: (id: number, fileName: string) => engineCall({ op: "rename", id, fileName }),
     /** `subtitle`: index into qualities.subtitles, -1 for none, omit to keep the current one. */
     select: (id: number, video: number, audio: number, subtitle?: number) => engineCall({ op: "select", id, video, audio, subtitle }),
-    /** Output of item `id`: `format` "mp4" or "mkv", `audioOnly` true or false. Undefined keeps the value. */
-    output: (id: number, format?: string, audioOnly?: boolean) => engineCall({ op: "output", id, format, audioOnly }),
+    /** Output of item `id`: `format` "mp4" or "mkv", `audioOnly` and `separate` (two files) true or false. Undefined keeps the value. */
+    output: (id: number, format?: string, audioOnly?: boolean, separate?: boolean) => engineCall({ op: "output", id, format, audioOnly, separate }),
     /** Resolves when item `id` gets to the state (for example "IDLE", "COMPLETED", "FAILED"). Rejects on timeout. */
     waitFor: (id: number, state: string, timeoutMs = 30000) => engineCall({ op: "waitFor", id, state, timeoutMs }),
     /** Page state of each tab: titles from the content script, MediaSource and EME tabs from the engine. */
