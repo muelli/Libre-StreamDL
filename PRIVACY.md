@@ -27,8 +27,9 @@ The manifest declares `data_collection_permissions: { required: ["none"] }`.
 ## Network requests the extension makes
 
 The extension contacts no host of its own choosing: no update server, no "phone home", no remote code, no fonts or
-images from the web (the old upstream popup loaded a ko-fi image on every open; that is gone). Every request goes to a
-URL that the page you visit has itself referenced or loaded:
+images from the web (the old upstream popup loaded a ko-fi image on every open; that is gone). Per-site rules
+(`src/sites.ts`) ship with the extension and are never fetched. Every request goes to a URL that the page you visit
+has itself referenced or loaded, or to an address that you typed in "Download from URL":
 
 | Request | When | To whom |
 |---|---|---|
@@ -36,13 +37,15 @@ URL that the page you visit has itself referenced or loaded:
 | `HEAD` request for the size of a media file found in the page (`<video>`, `<source>`, `<a href="...mp4">`) when the size is not yet known (small files are not listed) | automatically, for media referenced by the page | the server of that media URL |
 | Segments, keys (`EXT-X-KEY` AES-128 key URLs from the playlist), subtitles, whole files | only when you start a download (Download / Download all / Retry / Resume) | the media server(s) named in the playlist/manifest |
 | Live playlists re-read every few seconds | only while you record a live stream | the media server |
+| "Download from URL": a `HEAD` request (else the first byte) for the type of an address without a media extension, then the same requests as above | only for the http/https addresses that you type or paste | the server of that address, with the Referer that you give (or none) |
 
 These requests carry the page as `Referer` (as the page's own player would) and the browser's cookies for that media
 host (`credentials: "include"`), so that downloads work where the page requires a login. The extension does not read,
 store or send cookies itself.
 
-The content script runs in every page and frame but only reads: media elements, media links (at most 30 per page),
-the page title and `og:title`/`twitter:title`. It injects nothing and changes nothing. It reports these to the
+The content script runs in every page and frame but only reads: media elements, media links (at most 30 per page,
+more on the list pages of a site rule), the page title, `og:title`/`twitter:title`, the page language and the title
+element of a site rule. It injects nothing and changes nothing. It reports these to the
 extension's own background page, nowhere else.
 
 "Copy URL" writes a media URL to the clipboard only when you click it; "Open URL" opens it in a new tab when you click it.

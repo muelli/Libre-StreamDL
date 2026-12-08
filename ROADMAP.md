@@ -21,7 +21,8 @@ that passes unattended; a step is not done before that.
   user stop). (2026-12-05)
 - [ ] DASH `wvtt` (WebVTT in MP4) subtitles; subtitles of live MPDs. Real site: Shaka demo Angel One (docs/REALSITES.md).
 - [ ] WebM DASH (Cues index instead of `sidx`): such representations are skipped (Angel One VP9/Opus).
-- [ ] Default audio track by the page or browser language and `Role` main, not the first AdaptationSet.
+- [x] Default audio track by the page language, then the browser language (HLS and DASH); among the matches the
+  selected track, its group, then DEFAULT=YES / `Role` main. Tests: `tests/test_streamdl.py --only-sites`. (2026-12-07)
 
 ## 3. HLS completeness
 - [x] Live and event playlists (poll until ENDLIST or stop, 4 h cap), `EXT-X-DISCONTINUITY`. (2026-12-04)
@@ -33,8 +34,8 @@ that passes unattended; a step is not done before that.
   Fixtures in `tests/test_streamdl.py` (aes, aesiv, sampleaes, brts, brfmp4, disc, hlssubs, live), `tests/test_firefox.py --fmt aes`. (2026-12-04)
 - [x] Progress in bytes/time, not only segment counts (size estimate, speed, time left, media time). (2026-12-04)
 - [ ] Live A+V alignment by `EXT-X-PROGRAM-DATE-TIME`; LL-HLS.
-- [ ] Live recording (HLS and DASH) from the live edge, not from the start of the DVR window (real sites: 20 s of
-  recording gave 416 s of media on a 10 min window, docs/REALSITES.md).
+- [x] Live recording (HLS and DASH) from the live edge (3 segments back); option "from the start of the time-shift
+  window". Tests: `--only-sites` (dvre/dvrs, HLS and DASH). (2026-12-07)
 - [ ] CEA-608/708 closed captions (`CLOSED-CAPTIONS`) offered as subtitles.
 
 ## 4. Detection beyond network requests
@@ -47,11 +48,12 @@ that passes unattended; a step is not done before that.
   `content-m3u8` uses the sending tab (was: the active tab). Tests: `tests/test_streamdl.py` (det_*), `tests/test_firefox.py --fmt detect`. (2026-12-04)
 - [x] SPA navigations (pushState) clear and refresh the tab's list; `<a href>` links to media files. (2026-12-04)
 - [ ] Inline manifests beyond a VOD `#EXTM3U` in the page source (JSON player configs, data: URLs).
-- [ ] Per-site rules (`src/siterules.ts`): headers, URL patterns, title extraction. Keep rules declarative.
-- [ ] A page that rewrites its query (replaceState) more than 2 s after the playlist request loses the item (video.js
-  demo). Needs a better signal for "new page" than the URL change.
-- [ ] One file found twice (page link and redirected request: archive.org, media.ccc.de mirrors); derivatives of one
-  video (`<source>` list, transcodes) as qualities of one item.
+- [x] Per-site rules (`src/sites.ts`, declarative, docs/SITERULES.md): Referer, URL patterns, title, derivative groups,
+  list pages. Rules for Commons, archive.org, media.ccc.de, PeerTube. (2026-12-07)
+- [x] A page that rewrites its query (replaceState) keeps its items while the same media element plays the same
+  source (content script answers the background). (2026-12-07)
+- [x] One file found twice (page link and redirected request) is one item; derivatives of one video (`<source>`
+  list, site rule groups) are qualities of one item. (2026-12-07)
 - [x] Real-site check `tests/test_realsites.py` (network, not in CI), results in docs/REALSITES.md. (2026-12-07)
 
 ## 5. Usability
@@ -61,6 +63,9 @@ that passes unattended; a step is not done before that.
   and Retry, rename, copy/open URL, download all, clear; pause/resume/cancel/remove tested on the OPFS path (scratch
   removed, no request left running). Light/dark from the system, en/de strings. Tests: `tests/test_streamdl.py` (control,
   errors, popup, options, spa), `tests/test_firefox.py --fmt control`. (2026-12-04)
+- [x] "Download from URL" (popup, http/https only, optional Referer), batch selection (download/remove selected),
+  "download all videos on this page" from the page's own links. Tests: `--only-sites`. (2026-12-07)
+- [ ] List pages that link to video pages (not to media files) offer nothing: following those links is crawling.
 - [x] History that survives restarts (storage.local, at most 200, popup view "History" with show/open/download
   again/remove/clear, option "keep history"). Tests: `tests/test_streamdl.py` (history). (2026-12-05)
 - [x] Recovery after a service-worker or engine restart: the worker restart does not touch the engine (popup port,

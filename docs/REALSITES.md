@@ -32,7 +32,23 @@ as redundant streams (fix below). Bitmovin's Sintel HLS answered 403 to plain re
 All pages showed the item in 5 to 10 s after play. The Chromium build of Playwright plays H.264 in MSE
 (`isTypeSupported("avc1")` true), so the players ran normally.
 
-## Fixed after this run (with a case in tests/test_streamdl.py)
+## Second run: site rules, groups, live edge (2026-12-07)
+
+`tests/isolated.sh tests/test_realsites.py --site commons,archive,archive-list,mediaccc,videojs-mux,dashjs-livesim,shaka-angel`,
+branch `features-sites`. The script now also checks: no file listed twice, at most N video items (derivatives
+grouped), the preselected audio language, the item stays 8 s after play (URL rewrite), live media length.
+
+| Site | Result | Items and choices |
+|---|---|---|
+| Wikimedia Commons | OK: 480p VP9, 7.9 MB, 79 s | 1 item: original + 480p VP9 + 240p VP9 + 360p MP4 transcodes as qualities (rule `commons`) |
+| archive.org details page | OK: 240p H.264 + AAC (`_512kb.mp4`), 37 MB, 555 s | 4 items (were 8): one video with 4 qualities (`_512kb.mp4`, `.ia.mp4`, `.mp4`, `.ogv`), the separate edit, the MP3, the SRT subtitle; the redirect host file is no duplicate |
+| archive.org download page | OK (list only) | the same video group with 4 qualities from the file list (rule `archive.org`, more than 30 links) |
+| media.ccc.de | OK: 576p H.264 + AAC (`h264-sd`), 29 MB, 938 s | 3 items (were 7): one video with `h264-hd`, `webm-hd`, `h264-sd`, `webm-sd`, one MP3, the subtitle; no mirror duplicate |
+| video.js + Mux | OK: 184p H.264 + AAC, 18.9 MB, 634.6 s | the item stays after the query rewrite (was: nothing listed) |
+| dash.js + livesim2 | OK (live): stopped after 20 s, 24 s of media (was 48 s) | starts at the live edge |
+| Shaka + Angel One | partial: 144p + AAC, 1.7 MB, 60 s; English audio preselected (was Spanish) | `wvtt` subtitles still not supported |
+
+## Fixed after the first run (with a case in tests/test_streamdl.py)
 
 - Page links whose URL ends in a media extension but give HTML (Commons `File:X.webm` pages) are not listed
   (`det links`). A failed size check of a hidden item is a TRACE line, not an ERROR.
@@ -42,16 +58,20 @@ All pages showed the item in 5 to 10 s after play. The Chromium build of Playwri
 - HLS master: one quality for each video playlist (Apple lists each playlist once per audio group), redundant backup
   variants dropped, renditions with the same name named by codec ("English (AAC)", "English (AC-3)",
   "English (E-AC-3)"; before, the third kept the plain name), AAC preferred as default (`master3`).
+- Gap 1: a URL change keeps the items while a media element of the old URL plays the same source; the sources of
+  removed media elements go (`--only-sites`: replace2, spa2).
+- Gap 2: live HLS and DASH start at the live edge (3 segments); option for the whole time-shift window
+  (`--only-sites`: dvre, dvrs).
+- Gap 5: default audio in the page language, then the browser language (`--only-sites`: audio language).
+- Gap 6: one file once (link and redirect), `<source>` lists and site rule groups as qualities (`--only-sites`).
 
 ## Open gaps (ranked)
 
-1. Query rewrites after play (video.js demo) remove the item: a URL change is taken as a new page. Needs a better
-   signal for a new page (for example: the media element of the page is still the same).
-2. Live recordings start at the start of the DVR window (up to hours of media) instead of the live edge.
-3. DASH `wvtt` subtitles (Shaka demo, many DASH packagers).
-4. WebM DASH (Cues index) representations are skipped.
-5. Default audio language: the first track, not the page or browser language (Angel One: Spanish).
-6. Duplicate items for one file (link + redirected request: archive.org, media.ccc.de mirrors) and derivatives of
-   one video not grouped as qualities.
-7. HLS CEA-608/708 closed captions not offered.
-8. Vimeo not testable headless (bot check); the JSON-DASH loader has no real-site check.
+Gaps 1, 2, 5 and 6 of the first run are fixed (see above). Open:
+
+1. DASH `wvtt` subtitles (Shaka demo, many DASH packagers).
+2. WebM DASH (Cues index) representations are skipped.
+3. HLS CEA-608/708 closed captions not offered.
+4. Vimeo not testable headless (bot check); the JSON-DASH loader has no real-site check.
+5. List pages that link to video pages (media.ccc.de conference pages, archive.org collections) offer nothing for
+   "download all": following those links is crawling.

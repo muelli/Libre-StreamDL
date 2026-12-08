@@ -79,7 +79,7 @@ Code from the former free (CC0) Video DownloadHelper repository may be reused wi
 
 - Vimeo JSON-DASH (loader exists, untested here); DASH `wvtt` subtitles and subtitles of live streams.
 - A plain `.vtt` file found on its own is saved as is (no pairing with a video).
-- Per-site rules, page-embedded stream sniffing beyond the `content-m3u8` inline playlist, blob/MSE sources.
+- Page-embedded stream sniffing beyond the `content-m3u8` inline playlist (per-site rules: see "Site rules" below).
 - Whole file is assembled in memory (a long video means a big Blob); no streaming to disk.
 - Only the default tab-title-based file names; no templates. Referer rules are per media host and persist until the
   browser session ends; custom headers (Cookies other than the browser's, Authorization) are not replayed.
@@ -379,3 +379,20 @@ New code is in `src/js/output.ts`; the loader only calls it (`initOutput`, `plan
 | Plain files: MKV does not apply; audio only applies to video files (remux, video dropped). Plain audio files are saved as before (ID3 is kept: segment workers strip ID3 only when remuxing) | works (plain mp3 byte-identical) |
 | Memory (Chromium, peak growth): bigav 40 + 20 segments to MKV 164 MB for 286 MB output (MP4: 212 to 230 MB, see above); big 40 segments audio only (muxed, all fetched) 167 MB for 5.9 MB output. Firefox (`tests/test_firefox.py`, content process): `--fmt av` MP4 +353 MB, MKV +172 MB, audio only +22 MB; `--fmt dash --segments 12` MP4 +51 MB, MKV +63 MB, audio only +24 MB | bounded (same chunked path as MP4) |
 | Not supported: MKV or audio only for live recordings is the same code path but not driven by a test; WebM output; choosing the audio codec (no re-encoding); audio only when the stream has no audio fails with "the stream has no audio track" | |
+
+## Site rules, URL changes, live edge, download from URL, batch (2026-12-07)
+
+No new permission. `tabs.sendMessage` (the same-media question) needs none; the "Download from URL" type check is a
+`fetch` from the background under the existing `<all_urls>` host permission.
+
+| Feature | State |
+|---|---|
+| Per-site rules in `src/sites.ts` (data: hosts, paths or a meta tag; referer page/origin/none; include and ignore patterns; title selector/meta with `strip`; group key and label; maxLinks). The content script finds the rule of the page (also by meta tag, for PeerTube on any host) and sends its id, title and the page language; the background applies ignore, Referer and group keys. Test rules (`TEST_SITES`) only in test builds. Format and how to add one: docs/SITERULES.md | works (tested Chromium: title, include, ignore (never requested), Referer origin only, rule groups, meta-tag rule, list page; shipped rules checked on real URLs offline with `__streamdl.siteRule`) |
+| Derivatives as qualities: `FileLoader` has a video track for each file; the engine adds a file of the same group (rule key, or the `<source>` list of one element) to the item; the size and extension follow the choice (`trackChanged`); two files with the same name in one group are one file | works (tested: rule group 720p/360p, download of 360p; `<source>` group with names from `title`) |
+| One file twice: the background keeps the first URL of a redirect chain (`original`; a 3xx response no longer deletes the tracked request); a file found in the page keeps its URL after the HEAD redirect (`finalUrl`); the engine lists each URL key once per tab (`aliases`) | works (tested: link + redirected `<video>`, redirecting link + direct request) |
+| Audio language: `Loader.preferLanguage` with the page language (`<html lang>`), then the browser language; HLS rendition `LANGUAGE`, DASH `@lang` (ISO 639-2 codes mapped); the page language comes after the playlist, so the engine applies it to the items of the tab that the user did not change | works (tested: DASH de/en sets, HLS de (DEFAULT) / en renditions, page lang de, en, fr, none) |
+| URL rewrite: on a URL change without a `main_frame` request the background asks the content script of the top frame whether a media element of the old URL is still in the page with the same source (snapshot each second while the URL is unchanged); yes keeps the items. Fallback: the 2 s grace | works (tested: `<video>` + playlist, `replaceState` after 3 s keeps both; same element with a new `src` + `pushState` is a new page) |
+| Live edge: HLS reads the selected live playlists again at start and keeps the last 3 segments (`LIVE_EDGE_SEGMENTS`); DASH trims the first refresh the same way (the init segment stays). Setting `liveFromStart` (options page) keeps the whole window (DASH `@duration`: up to the time-shift depth) | works (tested: HLS and DASH, window of 8 + 2 new segments: 5 s at the edge, 10 s from the start) |
+| Download from URL: popup form (`#addUrls`), one URL per line, optional Referer; popup and background accept only http/https; type by extension, else by Content-Type (HEAD, else a 1-byte range); items have tab -1, `via: "paste"`, the popup switches to "All" | works (tested: file/javascript/ftp/data/text refused, bad Referer refused, web page not added, HLS with qualities downloaded with the Referer, same URL twice is one item) |
+| Batch: checkbox per item, select all, download selected, remove selected; "Download all videos on this page (N)" in the tab view | works (tested: two of three selected downloaded, third stays idle, remove selected; list page with 35 links (rule `maxLinks`), all 35 downloaded, no request besides the linked files) |
+| Not done | list pages that link to video pages (crawling); a per-item "from the window start" choice (only the option); rules for sites without free test content |
