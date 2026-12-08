@@ -48,6 +48,7 @@
  * The script only reads. It does not change the page or inject page scripts.
  */
 import { DEFAULT_MAX_LINKS, matchesAny, ruleFor, ruleTitle, type SiteRule } from "../../sites";
+import { isBlocked, normalizeRules, RULES_KEY } from "../hiderules";
 
 export default defineContentScript({
   matches: ["<all_urls>"],
@@ -68,7 +69,22 @@ export default defineContentScript({
     let linksWanted = false;
     browser.storage.local.get("links").then(v => { linksWanted = v.links !== false; if (linksWanted) soon(); }).catch(() => { });
 
-    const send = (m: any) => browser.runtime.sendMessage({ type: "content-media", ...m }).catch(() => { /* extension reloaded */ });
+    // Sites without detection (hiderules.ts): the script sends nothing there.
+    // Until the rules are read (off undefined), messages wait in `held`, so that the first scan is not late.
+    let off: boolean | undefined;
+    const held: any[] = [];
+    const topUrl = () => {
+      try { return window.top!.location.href; } catch { }
+      const a = (location as any).ancestorOrigins;
+      return a?.length ? a[a.length - 1] : location.href;
+    };
+    const post = (m: any) => {
+      if (off === undefined)
+        held.push(m);
+      else if (!off)
+        browser.runtime.sendMessage(m).catch(() => { /* extension reloaded */ });
+    };
+    const send = (m: any) => post({ type: "content-media", ...m });
 
     function pageInfo() {
       if (window !== window.top)
@@ -164,6 +180,24 @@ export default defineContentScript({
     }, 2000);
 
     scan();
+    inlinePlaylist();
+
+    const setRules = (raw: any) => {
+      const was = off;
+      off = isBlocked(normalizeRules(raw), topUrl());
+      if (was === undefined)
+        held.splice(0).forEach(post);
+      // Detection on again: report the page from the start.
+      if (was === true && !off) {
+        reported.clear();
+        linkCount = 0;
+        mse = drm = titleSent = false;
+        scan();
+        inlinePlaylist();
+      }
+    };
+    browser.storage.local.get(RULES_KEY).then(v => setRules(v[RULES_KEY]), () => setRules(undefined));
+    browser.storage.onChanged.addListener((c: any, area: string) => { if (area === "local" && c[RULES_KEY]) setRules(c[RULES_KEY].newValue); });
 
     // A script can set og:title after load.
     if (window === window.top)
@@ -208,8 +242,10 @@ export default defineContentScript({
     }
 
     // Inline HLS playlist (VOD) in the page source.
-    const match = document.documentElement.innerHTML.match(/#EXTM3U[\s\S]*?#EXT-X-ENDLIST/);
-    if (match)
-      browser.runtime.sendMessage({ type: "content-m3u8", data: match[0] }).catch(() => { });
+    function inlinePlaylist() {
+      const match = document.documentElement.innerHTML.match(/#EXTM3U[\s\S]*?#EXT-X-ENDLIST/);
+      if (match)
+        post({ type: "content-m3u8", data: match[0] });
+    }
   }
 });

@@ -45,6 +45,7 @@ declare const chrome: any;
 import type { EngineHost } from "../engine/hooks";
 import { loadSettings } from "../settings";
 import { addHistory, clearHistory, loadActive, loadHistory, removeHistory, saveActive, type HistoryEntry } from "../history";
+import { EMPTY_RULES, isBlocked, loadRules as loadHideRules, Matcher, RULES_KEY, saveRules, type Rules } from "../hiderules";
 // Vite sets this (wxt.config.ts). It is true only in test builds (build-chrome.sh, tests/test_firefox.py).
 declare const __STREAMDL_TEST__: boolean;
 
@@ -226,6 +227,51 @@ async function addToHistory(entry: HistoryEntry) {
     await addHistory(entry);
 }
 
+// ---- hide rules and sites without detection (hiderules.ts) --------------------------------------------------------
+// Only this part of the background applies them: the engine and the popup do not read the rules.
+
+let matcher = new Matcher(EMPTY_RULES);
+let rulesReady: Promise<void> = Promise.resolve();
+function reloadRules(): Promise<void> {
+  return rulesReady = loadHideRules().then(r => { matcher = new Matcher(r); })
+    .catch(e => Log(LogType.ERROR, "#SW", "could not read the hide rules: " + errStr(e)));
+}
+
+const blocked = (pageUrl: string | undefined) => isBlocked(matcher.rules, pageUrl);
+
+/** An entry as the popup gets it. `hidden` names the rule that hides it. Pasted and history items are never hidden. */
+function annotate(e: any): any {
+  if (!e || !(e.tabId >= 0))
+    return e;
+  const r = matcher.hiddenBy(e.url, e.size);
+  return r ? { ...e, hidden: r.pattern } : e;
+}
+
+async function annotatedList(): Promise<any[]> {
+  await rulesReady;
+  return ((await engineCall({ op: "list" })) as any[]).map(annotate);
+}
+
+/** The rules changed: remove the found items of blocked sites, then send the list again and update the badges. */
+async function applyRules() {
+  await reloadRules();
+  for (const tab of await browser.tabs.query({}))
+    if (tab.id !== undefined && blocked(mainNav.get(tab.id) ?? tab.url)) {
+      const tabId = tab.id;
+      forwardChain = forwardChain.then(() => engineCall({ op: "clearTab", tabId }));
+    }
+  await forwardChain.catch(() => { });
+  const list = await annotatedList();
+  list.forEach(e => wasHidden.set(e.id, !!e.hidden));
+  for (const p of ports)
+    try { p.postMessage({ type: "list", data: list }); } catch { ports.delete(p); }
+  for (const tabId of new Set(list.map(e => e.tabId)))
+    refreshBadge(tabId);
+  for (const tab of await browser.tabs.query({}))
+    if (tab.id !== undefined && blocked(tab.url))
+      refreshBadge(tab.id);
+}
+
 // ---- badge: number of items of a tab ----------------------------------------------------------------------------
 
 const badgeTimers = new Map<number, ReturnType<typeof setTimeout>>();
@@ -235,7 +281,8 @@ function refreshBadge(tabId: number) {
   badgeTimers.set(tabId, setTimeout(async () => {
     badgeTimers.delete(tabId);
     try {
-      const n = ((await engineCall({ op: "list" })) as any[]).filter(i => i.tabId === tabId).length;
+      const off = blocked((await browser.tabs.get(tabId)).url);
+      const n = off ? 0 : (await annotatedList()).filter(i => i.tabId === tabId && !i.hidden).length;
       const action = (browser as any).action ?? (browser as any).browserAction;
       await action.setBadgeText({ tabId, text: n > 0 ? String(n) : "" });
       await action.setBadgeBackgroundColor?.({ tabId, color: "#3273dc" });
@@ -245,13 +292,21 @@ function refreshBadge(tabId: number) {
 
 /** Sends engine signals to the popup and updates the badge. */
 function onEngineSignal(signal: any) {
+  if ((signal?.type === "entryAdded" || signal?.type === "entryUpdated") && signal.data?.entry)
+    signal = { ...signal, data: { ...signal.data, entry: annotate(signal.data.entry) } };
   for (const p of ports)
     try { p.postMessage(signal); } catch { ports.delete(p); }
-  if (signal?.type === "entryAdded")
-    refreshBadge(signal.data?.entry?.tabId);
-  else if (signal?.type === "entryRemoved")
+  const e = signal?.data?.entry;
+  if (signal?.type === "entryAdded" || (signal?.type === "entryUpdated" && wasHidden.get(e?.id) !== !!e?.hidden)) {
+    // A size can become known later. Then a size rule hides the item, and the badge changes.
+    wasHidden.set(e?.id, !!e?.hidden);
+    refreshBadge(e?.tabId);
+  } else if (signal?.type === "entryRemoved") {
+    wasHidden.delete(signal.data?.downloadId);
     refreshBadge(signal.data?.tabId);
+  }
 }
+const wasHidden = new Map<number, boolean>();
 
 /** Host in the same context, for Firefox, where the engine runs in this page. */
 const localHost: EngineHost = {
@@ -281,7 +336,7 @@ function typeOfElementUrl(url: string, tag: string): FileTypes | null {
 let domSeq = 0;
 function onContent(m: any, sender: any) {
   const tabId: number = sender?.tab?.id ?? -1;
-  if (tabId < 0)
+  if (tabId < 0 || blocked(sender.tab.url))
     return;
   const top = sender.frameId === 0;
   // Players request their playlist before the content script runs. The page language then comes late.
@@ -355,6 +410,12 @@ function enqueue(req: iReq) {
         referer ||= tab.url;   // no Referer: use the page URL
         pageUrl = tab.url;
       } catch { }
+      // Before the engine gets it: a blocked site causes no request of ours.
+      await rulesReady;
+      if (blocked(mainNav.get(req.tabId) ?? pageUrl)) {
+        Log(LogType.TRACE, req.id, "SKIP (detection is off on this site) " + req.source);
+        return;
+      }
     }
     const rule = ruleFor(pageUrl, undefined, info?.rule);
     if (rule && matchesAny(rule.ignore, req.source)) {
@@ -452,6 +513,7 @@ export default defineBackground(() => {
   (self as any).addEventListener("error", (e: any) => Log(LogType.ERROR, "#SW", "uncaught: " + e.message + " @" + e.filename + ":" + e.lineno));
   (self as any).addEventListener("unhandledrejection", (e: any) => Log(LogType.ERROR, "#SW", "unhandled rejection: " + errStr(e.reason)));
   Log(LogType.TRACE, "#SW", "background started");
+  void reloadRules();
 
   if (import.meta.env.CHROME) {
     engineCall = async (cmd: any) => {
@@ -501,7 +563,7 @@ export default defineBackground(() => {
   browser.runtime.onConnect.addListener(port => {
     ports.add(port);
     // Send the full list to this popup. Later changes come as signals.
-    engineCall({ op: "list" }).then(entries => { try { port.postMessage({ type: "list", data: entries }); } catch { } })
+    annotatedList().then(entries => { try { port.postMessage({ type: "list", data: entries }); } catch { } })
       .catch(e => Log(LogType.ERROR, "#SW", "list failed: " + errStr(e)));
 
     port.onMessage.addListener(signal => {
@@ -624,6 +686,8 @@ export default defineBackground(() => {
   browser.storage.onChanged.addListener((changes: any, area: string) => {
     if (area === "local" && changes.keepHistory?.newValue === false)
       clearHistory().catch(e => Log(LogType.ERROR, "#SW", "history clear failed: " + errStr(e)));
+    if (area === "local" && changes[RULES_KEY])
+      applyRules().catch(e => Log(LogType.ERROR, "#SW", "applying the hide rules failed: " + errStr(e)));
   });
 
   browser.tabs.onRemoved.addListener((tabId: number) => { Tabs.delete(tabId); mainNav.delete(tabId); pageUrl.delete(tabId); });
@@ -662,8 +726,11 @@ export default defineBackground(() => {
     clearLogs: async () => { Logs.length = 0; await engineCall({ op: "clearLogs" }); },
     /** Scratch directories (OPFS) that the engine still has. Empty when no download runs. */
     scratch: () => engineCall({ op: "scratch" }),
-    /** All items found until now, as the popup sees them. */
-    list: () => engineCall({ op: "list" }),
+    /** All items found until now, as the popup sees them (`hidden`: pattern of the hide rule). */
+    list: () => annotatedList(),
+    /** Hide rules and sites without detection (hiderules.ts), as stored. */
+    rules: () => loadHideRules(),
+    setRules: (r: Rules) => saveRules(r),
     get: (id: number) => engineCall({ op: "get", id }),
     /** Requests seen but not yet answered (diagnostics). */
     pending: () => [...Requests.values()].map(r => ({ ...r })),
