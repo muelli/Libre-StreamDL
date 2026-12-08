@@ -59,3 +59,21 @@ code { font-size: 12px; background: var(--bg); padding: 1px 4px; border-radius: 
 .shortcuts { list-style: none; margin: 4px 0; padding: 0; }
 .shortcuts li { display: flex; justify-content: space-between; gap: 12px; padding: 2px 0; }
 #shortcutSettings { font: inherit; padding: 2px 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--card); color: var(--text); cursor: pointer; }
+
+/* Phones and touch screens: one column, nothing wider than the screen (docs/ANDROID.md). */
+@media (max-width: 459.98px), (hover: none) and (pointer: coarse) {
+  main { padding: 10px; }
+  fieldset { min-width: 0; }
+  .row { flex-wrap: wrap; gap: 4px 12px; }
+  .row input[type="text"], .row select { flex: 1 1 100%; max-width: none; min-width: 0; }
+  .add-row { flex-wrap: wrap; }
+  .add-row input[type="text"] { flex: 1 1 100%; min-width: 0; }
+  .add-row select { flex: 1 1 auto; }
+  .rule-list li label { flex-wrap: wrap; }
+  .rule-list code { max-width: 100%; }
+  .rule-list .what { white-space: normal; }
+  .rule-list button, .add-row button, .file-button, .buttons button, #shortcutSettings { min-height: 44px; padding: 6px 14px; }
+  .file-button { display: inline-flex; align-items: center; }
+  .buttons { flex-wrap: wrap; }
+  .shortcuts li { flex-wrap: wrap; }
+}

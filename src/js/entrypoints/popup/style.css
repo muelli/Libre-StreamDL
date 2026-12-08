@@ -258,3 +258,29 @@ button { font: inherit; color: inherit; }
 .preview-video { display: block; width: 100%; max-height: 240px; background: #000; border-radius: 4px; }
 .preview-msg { margin: 4px 0 0; color: var(--muted); }
 .preview-msg:empty { display: none; }
+
+/*
+ * Phones (Firefox for Android shows the popup as a page of the screen width) and touch screens.
+ * The width query starts below the 460 px of the desktop popup, so the desktop popup does not change.
+ * Touch targets are at least 44 px (docs/ANDROID.md).
+ */
+@media (max-width: 459.98px), (hover: none) and (pointer: coarse) {
+  body { width: auto; max-height: none; overflow-x: hidden; }
+  button, select, .btn, .icon-btn, input[type="text"], input[type="url"], input[type="number"] { min-height: 44px; }
+  .icon-btn, .btn { min-width: 44px; }
+  .btn { padding: 6px 12px; }
+  input[type="checkbox"] { width: 24px; height: 24px; margin: 0; }
+  .head .pick { width: 44px; height: 44px; margin: 0; }
+  label:has(> input[type="checkbox"]) { min-height: 44px; display: inline-flex; align-items: center; gap: 8px; }
+
+  .bar { flex-wrap: wrap; row-gap: 4px; }
+  .views { order: 2; flex: 1 1 100%; }
+  .views [role="tab"] { flex: 1 1 0; min-width: 0; padding: 4px 2px; overflow: hidden; text-overflow: ellipsis; }
+
+  .batch { flex-wrap: wrap; }
+  .pickers select { flex: 1 1 140px; min-width: 0; }
+  .meta, .pickers, .progress-area, .error, .actions { margin-left: 0; }
+  .head { align-items: center; }
+  .head .tags { flex-wrap: wrap; justify-content: flex-end; }
+  .rename input { min-height: 44px; }
+}
