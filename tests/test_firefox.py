@@ -622,6 +622,7 @@ try:
         stab = ok_(api("tabIdOf", "det.html?k=spa"))
         sitems = lambda: {i["url"][len(pre):] for i in (ok_(api("list")) or []) if i["tabId"] == stab}
         chk(wait_for(lambda: sitems() == {"det/a.mp4"}, 10), "spa (Firefox): first video listed", str(sitems()))
+        time.sleep(2.5)   # items younger than the SPA grace stay after a URL change
         drv.execute_script("go()")
         chk(wait_for(lambda: sitems() == {"det/c.mp4"}, 10), "spa (Firefox): pushState drops the old item, lists the new video", str(sitems()))
         time.sleep(2)
