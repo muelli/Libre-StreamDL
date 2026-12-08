@@ -63,6 +63,11 @@ the media you download.
   these sites. Hide rules (text, wildcard or regular expression, optional size, each can be switched off) and a
   shipped "ads and trackers" list; hidden items show with "Show hidden items (N)". Export and import of the rules
   as JSON (strict check, unsafe regular expressions refused).
+- Toolbar button, context menu and keyboard shortcuts: option "quick download" (a click downloads the only item of
+  the tab with the default choices, else the list opens); context menu "Download this video with StreamDL" (on
+  videos, audio and links; an unknown link goes the "Download from URL" way), "Download all videos on this page",
+  "Open StreamDL list" (also on the toolbar button), can be switched off; shortcuts Alt+Shift+S (toolbar button),
+  Alt+Shift+L (list), Alt+Shift+D (first item), Alt+Shift+P (all items), listed in the options page.
 - Chromium (MV3) build with an offscreen document (not published on AMO).
 - The test control API (`globalThis.__streamdl`) is only in test builds (`STREAMDL_TEST=1`); `pnpm release-check`
   fails on a build that has it.
@@ -79,7 +84,7 @@ the media you download.
 
 ### Changed
 - Licence AGPL-3.0-or-later (upstream files keep their GPL-3.0-or-later notices, see COPYING and LICENSES/).
-- Permissions: `tabs` removed (see PERMISSIONS.md). Requests: `webRequest`, `downloads`, `storage`, `<all_urls>`.
+- Permissions: `tabs` removed (see PERMISSIONS.md). Requests: `webRequest`, `downloads`, `storage`, `contextMenus`, `<all_urls>`.
 - Manifest: own add-on id (placeholder until chosen), `strict_min_version` 140, PNG icons 16-128.
 - No remote content: the ko-fi image the old popup loaded on every open is gone.
 - Code shipped unminified; third-party licence texts shipped in `THIRD-PARTY-NOTICES.txt`.

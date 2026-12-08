@@ -50,6 +50,8 @@ saves a video as a single MP4 or MKV file, or only its sound.
 - Rename, copy or open the media URL (e.g. for yt-dlp or ffmpeg), download all, parallel downloads queue.
 - Options: sub-folder, ask where to save, file name template, output format, number of parallel downloads, minimum
   file size.
+- Context menu, keyboard shortcuts (Alt+Shift+S/L/D/P) and an optional quick download: a click on the toolbar
+  button downloads the only video of the tab.
 - Light and dark theme; English and German.
 
 **What it does not do**
@@ -61,6 +63,8 @@ saves a video as a single MP4 or MKV file, or only its sound.
 **Permissions**
 - Access your data for all websites: to see which media files pages load and to download them from their servers.
 - Downloads: to save the finished file and show it.
+- Context menu (no prompt): "Download this video", "Download all videos on this page" and "Open StreamDL list" when
+  you right-click a page, a video or a link. Can be switched off in the options.
 
 Please respect copyright and the terms of the sites you use; download only what you are allowed to.
 
@@ -87,6 +91,8 @@ Symbolleiste. Ein Klick speichert ein Video als eine MP4- oder MKV-Datei oder nu
 - Umbenennen, Medien-URL kopieren oder öffnen (z. B. für yt-dlp oder ffmpeg), alle herunterladen, Warteschlange.
 - Einstellungen: Unterordner, Speicherort erfragen, Dateinamen-Vorlage, Ausgabeformat, parallele Downloads,
   Mindestgröße.
+- Kontextmenü, Tastenkürzel (Alt+Umschalt+S/L/D/P) und ein optionaler Schnell-Download: ein Klick auf die
+  Schaltfläche lädt das einzige Video des Tabs herunter.
 - Helles und dunkles Design; Deutsch und Englisch.
 
 **Was es nicht tut**
@@ -99,6 +105,8 @@ Symbolleiste. Ein Klick speichert ein Video als eine MP4- oder MKV-Datei oder nu
 - Auf Ihre Daten für alle Websites zugreifen: um zu sehen, welche Mediendateien Seiten laden, und sie von deren
   Servern herunterzuladen.
 - Downloads: um die fertige Datei zu speichern und anzuzeigen.
+- Kontextmenü (ohne Abfrage): „Dieses Video herunterladen“, „Alle Videos dieser Seite herunterladen“ und
+  „StreamDL-Liste öffnen“ beim Rechtsklick auf eine Seite, ein Video oder einen Link. In den Einstellungen abschaltbar.
 
 Bitte beachten Sie Urheberrecht und Nutzungsbedingungen der Seiten; laden Sie nur herunter, was Sie dürfen.
 
@@ -117,7 +125,9 @@ Output: .output/firefox-mv2 (identical to the uploaded zip's files). Details in 
 The code is bundled with Vite (WXT) but not minified. Third-party code: npm packages from
 pnpm-lock.yaml only (mediabunny MPL-2.0 for MP4 muxing, m3u8-parser Apache-2.0, ...),
 listed in LICENSES/THIRD-PARTY.md.
-Permissions are explained in PERMISSIONS.md. No remote code, no data collection;
+Permissions are explained in PERMISSIONS.md. contextMenus only adds three entries to the
+context menu (download this video or link, download all of the page, open the list); the
+click gives the element/link URL, nothing else is read. No remote code, no data collection;
 network requests only to media URLs referenced by the visited page (PRIVACY.md).
 DRM-protected streams (EME, Widevine/PlayReady/FairPlay, SAMPLE-AES, DASH ContentProtection)
 are detected and refused; nothing is circumvented.

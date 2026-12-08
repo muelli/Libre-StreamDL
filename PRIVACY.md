@@ -32,7 +32,7 @@ The manifest declares `data_collection_permissions: { required: ["none"] }`.
 The extension contacts no host of its own choosing: no update server, no "phone home", no remote code, no fonts or
 images from the web (the old upstream popup loaded a ko-fi image on every open; that is gone). Per-site rules
 (`src/sites.ts`) ship with the extension and are never fetched. Every request goes to a URL that the page you visit
-has itself referenced or loaded, or to an address that you typed in "Download from URL":
+has itself referenced or loaded, or to an address that you typed in "Download from URL" or right-clicked:
 
 | Request | When | To whom |
 |---|---|---|
@@ -40,7 +40,7 @@ has itself referenced or loaded, or to an address that you typed in "Download fr
 | `HEAD` request for the size of a media file found in the page (`<video>`, `<source>`, `<a href="...mp4">`) when the size is not yet known (small files are not listed) | automatically, for media referenced by the page | the server of that media URL |
 | Segments, keys (`EXT-X-KEY` AES-128 key URLs from the playlist), subtitles, whole files | only when you start a download (Download / Download all / Retry / Resume) | the media server(s) named in the playlist/manifest |
 | Live playlists re-read every few seconds | only while you record a live stream | the media server |
-| "Download from URL": a `HEAD` request (else the first byte) for the type of an address without a media extension, then the same requests as above | only for the http/https addresses that you type or paste | the server of that address, with the Referer that you give (or none) |
+| "Download from URL": a `HEAD` request (else the first byte) for the type of an address without a media extension, then the same requests as above | only for the http/https addresses that you type or paste, or the link or element that you right-click with "Download this video with StreamDL" when the page has no item for it | the server of that address, with the Referer that you give (or none; from the context menu: the page) |
 
 These requests carry the page as `Referer` (as the page's own player would) and the browser's cookies for that media
 host (`credentials: "include"`), so that downloads work where the page requires a login. The extension does not read,

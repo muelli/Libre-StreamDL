@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Tobias Mueller
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Stops a release if the built Firefox manifest has placeholders, or if a build has the test control API.
+// Stops a release if the built Firefox manifest has placeholders or an undocumented permission, or if a build has the test control API.
 // Usage: pnpm release-check (after `pnpm zip`, and `pnpm zip:chrome` for the Chromium build)
 
 import fs from "node:fs";
@@ -16,6 +16,10 @@ const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
 if (/TODO/.test(JSON.stringify([pkg.repository, pkg.bugs, pkg.homepage]))) problems.push("package.json repository/bugs/homepage are TODO");
 if (mf.version !== pkg.version) problems.push(`manifest version ${mf.version} != package.json ${pkg.version}`);
 if (!fs.readFileSync("CHANGELOG.md", "utf8").includes(`## ${pkg.version}`)) problems.push(`CHANGELOG.md has no "## ${pkg.version}" section`);
+// AMO reviewers read PERMISSIONS.md: a new permission must have its reason there.
+const permDoc = fs.readFileSync("PERMISSIONS.md", "utf8");
+for (const p of [...(mf.permissions ?? []), ...(mf.host_permissions ?? [])])
+  if (!permDoc.includes("| `" + p + "`")) problems.push(`permission ${p} has no row in PERMISSIONS.md`);
 // Only test builds (STREAMDL_TEST=1: build-chrome.sh, tests/test_firefox.py) may have globalThis.__streamdl.
 const TEST_API = /__streamdl\b|__streamdlTest|testbridge|__STREAMDL_TEST__/;
 function files(dir) {

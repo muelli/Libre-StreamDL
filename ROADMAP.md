@@ -68,6 +68,11 @@ that passes unattended; a step is not done before that.
 - [x] Hide and block rules (Video DownloadHelper parity): sites without detection (popup button, options list), hide
   rules (text, wildcard, regex with a safety check, size), shipped ads/trackers list, "show hidden" in the popup,
   JSON export/import with a strict check. Tests: `tests/test_streamdl.py --only-rules`, `tests/test_firefox.py --fmt detect`. (2026-12-07)
+- [x] Toolbar button, context menu, keyboard shortcuts (Video DownloadHelper parity): option "quick download" (one
+  item: a click downloads it), context menu "Download this video" / "Download all videos on this page" / "Open
+  StreamDL list" (setting to hide it, new permission `contextMenus`), shortcuts Alt+Shift+S/L/D/P. A notification
+  when a download completes is out of scope (no `notifications` permission). Tests: `tests/test_streamdl.py
+  --only-actions`, `tests/test_firefox.py --fmt control`. (2026-12-08)
 - [ ] List pages that link to video pages (not to media files) offer nothing: following those links is crawling.
 - [x] History that survives restarts (storage.local, at most 200, popup view "History" with show/open/download
   again/remove/clear, option "keep history"). Tests: `tests/test_streamdl.py` (history). (2026-12-05)

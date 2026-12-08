@@ -1,20 +1,26 @@
 # Permissions
 
 What the Firefox build (`.output/firefox-mv2/manifest.json`) asks for, and why. Checked against the code on
-2026-12-05 (`grep -rn "browser\.\|chrome\." src`); each one is needed by a feature, nothing is requested "for later".
+2026-12-08 (`grep -rn "browser\.\|chrome\." src`); each one is needed by a feature, nothing is requested "for later".
 
 | Permission | Shown to the user as | Used for | Where |
 |---|---|---|---|
 | `webRequest` | (part of the host permission below) | Seeing which media files, playlists (`.m3u8`) and manifests (`.mpd`) a page loads: the request/response headers (URL, Content-Type, Content-Length, Referer) are read, nothing is blocked or changed (no `webRequestBlocking`). Also how a new page in a tab is noticed (`main_frame` request), which clears that tab's list. | `src/js/entrypoints/background.ts` (`onBeforeRequest`, `onBeforeSendHeaders`, `onHeadersReceived`, `onResponseStarted`, `onErrorOccurred`) |
 | `<all_urls>` (host permission) | "Access your data for all websites" | 1. `webRequest` events for media on any site. 2. The content script (all frames, read-only) that finds `<video>`/`<audio>`/`<source>` elements and media links, and reads the page title / `og:title` for file names. 3. Fetching the playlists, segments and files the user downloads from the media servers, cross-origin, from the background page. 4. Reading `title`/`url` of the tab a media request came from (file name, Referer fallback), which host permissions allow without the `tabs` permission. Video sites are not known in advance, so a narrower pattern is not possible. | `background.ts`, `content.ts`, `common.ts` (`safeFetch`), loaders |
 | `downloads` | "Download files and read and modify the browser's download history" | Saving the finished file (`downloads.download`), waiting until the browser has written it (`downloads.onChanged`, `downloads.search`), "Show file" in the popup and the history (`downloads.show`, `downloads.search` to check the file is still there), "Open" in the history on Firefox (`downloads.open`; Chromium would need the extra `downloads.open` permission, so Chromium has no "Open"). | `background.ts` (`saveBlob`), `popup/index.ts` |
+| `contextMenus` | (no prompt) | The entries "Download this video with StreamDL" (on `<video>`, `<audio>` and links), "Download all videos on this page" and "Open StreamDL list" (also on the toolbar button) in the browser's context menu (`contextMenus.create`, `removeAll`, `onClicked`). The menu gives the element or link URL (`srcUrl`, `linkUrl`) and the page URL of the click; nothing is read from the page. It is the only way to put entries into the context menu; the setting "Show StreamDL in the context menu" removes them. Added for Video DownloadHelper parity (2026-12-08). | `background.ts` (`setupMenus`, `onMenu`) |
 | `storage` | (no prompt) | Settings from the options page in `storage.local` (folder, file name template, parallel downloads, minimum size, theme, ...); the download history (at most 200 entries, can be switched off) and the list of running downloads for the recovery after a restart (PRIVACY.md). | `settings.ts`, `history.ts`, `options/main.ts`, `popup/index.ts`, `content.ts` |
 
 Removed in 0.1.0: `tabs` (only `tab.title`/`tab.url` of web pages were read; the host permission already grants that,
 and `tabs.query`/`tabs.create`/`tabs.onUpdated` need no permission). Upstream also had `notifications` at one point
 (removed upstream before this fork).
 
-Not requested: `webRequestBlocking`, `cookies`, `history`, `webNavigation`, `scripting`, `clipboardWrite` (the popup
+No permission needed: the keyboard shortcuts (manifest `commands`, `commands.onCommand`, `commands.getAll`), the
+quick download (`browserAction.setPopup`/`onClicked`/`openPopup` for each tab) and the small list window
+(`windows.create` with an extension page). A notification when a download completes would need `notifications`; it is
+not done.
+
+Not requested: `webRequestBlocking`, `cookies`, `history`, `webNavigation`, `scripting`, `notifications`, `menus` (Firefox name; `contextMenus` works in Firefox and Chromium), `clipboardWrite` (the popup
 copies a URL on a click, which needs no permission), `unlimitedStorage`, `nativeMessaging`.
 
 Chromium build only (not part of the AMO upload): `offscreen` (the download engine runs in an offscreen document,

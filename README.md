@@ -31,9 +31,23 @@ Homepage, repository and issue tracker: https://github.com/muelli/Libre-StreamDL
 | Download from URL | paste one or more `.m3u8`, `.mpd` or media file addresses (http/https only), with an optional Referer; the same quality, audio and subtitle choices as a found item |
 | Output | streams as MP4 (default) or MKV (Matroska: any codec, for example VP9/AV1/Opus/Vorbis), set in the options and for each item; audio only: AAC as `.m4a`, MP3 as `.mp3`, other codecs as `.mka` (a separate audio track is downloaded alone, without the video); always a remux (no re-encoding) in bounded memory: temporary files in the extension's private storage, remuxed in pieces; plain files keep their format |
 | Popup | this tab / all / downloads; quality, audio and subtitle choice; output format and audio only (the name shows the final extension); progress in bytes and time with speed and time left; pause, resume, cancel, remove, retry with the error cause; rename; copy/open URL; select items and download or remove the selected ones; "download all videos on this page" (only the links that the page shows, no crawling); clear; light/dark; English, German |
-| Options | folder inside the download folder, ask where to save, file name template (`{title}` `{name}` `{host}` `{date}`), output format (MP4/MKV), parallel downloads, connections per download, live recordings from the window start, minimum size, media links on/off, theme |
+| Toolbar, menu, keys | badge with the number of items; option "quick download": a click on the toolbar button downloads the only item of the tab with the default choices (more items: the list opens); context menu on pages, videos, audio and links: "Download this video with StreamDL" (an unknown link goes the "Download from URL" way), "Download all videos on this page", "Open StreamDL list" (also on the toolbar button), can be switched off; keyboard shortcuts (table below) |
+| Options | folder inside the download folder, ask where to save, file name template (`{title}` `{name}` `{host}` `{date}`), output format (MP4/MKV), parallel downloads, connections per download, live recordings from the window start, minimum size, media links on/off, toolbar click, context menu on/off, theme |
 | DRM | **never circumvented.** DASH ContentProtection, HLS SAMPLE-AES / FairPlay / Widevine / PlayReady key formats and pages using EME are marked "DRM"; such tracks are refused |
 | Privacy | no data collection, no telemetry, no requests except to the media servers of the page (see [PRIVACY.md](PRIVACY.md)) |
+
+### Keyboard shortcuts
+
+| Keys | Action |
+|---|---|
+| Alt+Shift+S | the same as a click on the toolbar button (list, or quick download) |
+| Alt+Shift+L | open the list (also with quick download on) |
+| Alt+Shift+D | download the first item of the tab |
+| Alt+Shift+P | download all items of the tab |
+
+Alt+Shift keys because Firefox and Chromium use few of them. To change them: Firefox `about:addons`, the gear button,
+"Manage Extension Shortcuts"; Chromium `chrome://extensions/shortcuts`. The options page lists the current keys and
+has a button for these settings.
 
 ## Limitations
 
@@ -84,6 +98,7 @@ tests/test_firefox.py --fmt control --segments 20              # Firefox: pause/
 tests/test_streamdl.py --only-output                           # Chromium: only the output formats (MKV, audio only)
 tests/test_streamdl.py --only-sites                            # Chromium: site rules, groups, language, live edge, URL paste, batch
 tests/test_streamdl.py --only-rules                            # Chromium: hide rules, sites without detection, import/export
+tests/test_streamdl.py --only-actions                          # Chromium: quick download, context menu, shortcuts
 tests/test_firefox.py --fmt av --output mkv                    # Firefox: MKV (also --output audio: audio only)
 ```
 
@@ -104,7 +119,7 @@ results and the gaps to Video DownloadHelper are in [docs/REALSITES.md](docs/REA
 
 ## Permissions
 
-`webRequest`, `<all_urls>`, `downloads`, `storage`; why each one is needed: [PERMISSIONS.md](PERMISSIONS.md).
+`webRequest`, `<all_urls>`, `downloads`, `storage`, `contextMenus`; why each one is needed: [PERMISSIONS.md](PERMISSIONS.md).
 
 ## License
 
