@@ -1,0 +1,41 @@
+<!--
+ Copyright (C) 2026 Tobias Mueller
+
+ This file is part of StreamDL.
+
+ SPDX-License-Identifier: AGPL-3.0-or-later
+
+ StreamDL is free software: you can redistribute it and/or modify
+ it under the terms of the GNU Affero General Public License as published by
+ the Free Software Foundation, either version 3 of the License, or
+ (at your option) any later version.
+
+ StreamDL is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU Affero General Public License for more details.
+
+ You should have received a copy of the GNU Affero General Public License
+ along with StreamDL.  If not, see <https://www.gnu.org/licenses/>.
+-->
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>StreamDL</title>
+  </head>
+  <body>
+    <!-- Only when the browser has no downloads API (Firefox for Android, docs/ANDROID.md). -->
+    <main class="save-page">
+      <h1 data-i18n="saveTitle">Save the file</h1>
+      <p id="saveName" class="save-name"></p>
+      <p><a id="saveLink" class="btn primary save-link" hidden><span data-i18n="saveTap">Save file</span></a></p>
+      <p id="saveHint" class="hint" data-i18n="saveHint">The browser saves the file in its download folder.</p>
+      <p id="saveDone" class="hint" data-i18n="saveDone" hidden>When the browser shows that the download is complete, close this tab.</p>
+      <p id="saveGone" class="error" data-i18n="saveGone" hidden>This file is no longer available. Start the download again in StreamDL.</p>
+    </main>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

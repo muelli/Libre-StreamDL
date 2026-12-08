@@ -31,6 +31,7 @@ import {
   checkRule, exportRules, LIMITS, loadRules, newRuleId, normDomain, parseRulesFile, PRESET, RULES_KEY, saveRules,
   type HideRule, type RuleError, type Rules
 } from "../../hiderules";
+import { has, loadTestSwitch } from "../../caps";
 
 const form = document.querySelector<HTMLFormElement>("#settings")!;
 const field = <T extends HTMLElement = HTMLInputElement>(name: string) => form.querySelector<T>(`[name="${name}"]`)!;
@@ -173,11 +174,14 @@ function drawRules() {
     [...$(ul).children].forEach((el, i) => { if (ids[i]) (el as HTMLElement).dataset.id = ids[i]; });
 }
 
-/** Export through the downloads API: a JSON file in the download folder. */
+/** Export through the downloads API: a JSON file in the download folder. Without the API: a link (a user action). */
 async function exportFile() {
   const url = URL.createObjectURL(new Blob([exportRules(rules)], { type: "application/json" }));
   try {
-    await browser.downloads.download({ url, filename: "libre-streamdl-rules.json", conflictAction: "uniquify" });
+    if (has("downloads"))
+      await browser.downloads.download({ url, filename: "libre-streamdl-rules.json", conflictAction: "uniquify" });
+    else
+      Object.assign(document.createElement("a"), { href: url, download: "libre-streamdl-rules.json" }).click();
     rulesStatus(t("optExported"));
   } catch (e: any) {
     rulesStatus(String(e?.message ?? e), true);
@@ -257,6 +261,10 @@ const COMMAND_TEXT: Record<string, string> = {
 
 /** The keys as the browser has them now: the user can change them. */
 async function drawShortcuts() {
+  // Firefox for Android has no keyboard shortcuts.
+  $("#shortcutsBlock").hidden = !has("commands");
+  if (!has("commands"))
+    return;
   const list = await Promise.resolve().then(() => browser.commands.getAll()).catch(() => []);
   $("#shortcuts").replaceChildren(...list.map(c => {
     const item = document.createElement("li");
@@ -270,6 +278,10 @@ async function drawShortcuts() {
   }));
   const cmds: any = browser.commands;
   const button = $<HTMLButtonElement>("#shortcutSettings");
+  // The list is drawn again when the APIs change (test builds). One click handler only.
+  if (button.dataset.wired)
+    return;
+  button.dataset.wired = "1";
   // Firefox 137 and later has openShortcutSettings. Chromium has a page for it. Other Firefox versions get the path as text.
   if (typeof cmds.openShortcutSettings === "function")
     button.addEventListener("click", () => void cmds.openShortcutSettings());
@@ -281,11 +293,23 @@ async function drawShortcuts() {
   }
 }
 
+/** Hides the settings of APIs that this browser does not have (caps.ts, docs/ANDROID.md). */
+function applyCaps() {
+  const noDownloads = !has("downloads");
+  $("#noDownloadsApi").hidden = !noDownloads;
+  for (const id of ["#subfolderRow", "#subfolderHint", "#saveAsRow"])
+    $(id).hidden = noDownloads;
+  $("#contextMenuRow").hidden = !has("contextMenus");
+  void drawShortcuts().catch(e => console.error("shortcut list:", e));
+}
+
 async function main() {
+  // Test builds: the tests can remove APIs. Then the page changes at once.
+  await loadTestSwitch(applyCaps);
   localize();
   show(await loadSettings());
-  // Not awaited: a problem with the shortcut list must not stop the settings.
-  void drawShortcuts().catch(e => console.error("shortcut list:", e));
+  // The shortcut list is not awaited: a problem with it must not stop the settings.
+  applyCaps();
   await wireRules();
   form.addEventListener("change", () => void save());
   form.addEventListener("input", ev => { if ((ev.target as HTMLElement).id === "filenameTemplate" || (ev.target as HTMLElement).id === "subfolder") example(read()); });

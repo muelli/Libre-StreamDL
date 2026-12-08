@@ -574,5 +574,23 @@
  },
  "previewFailed": {
   "message": "No preview: $1"
+ },
+ "saveTitle": {
+  "message": "Save the file"
+ },
+ "saveTap": {
+  "message": "Save file"
+ },
+ "saveHint": {
+  "message": "The browser saves the file in its download folder."
+ },
+ "saveDone": {
+  "message": "When the browser shows that the download is complete, close this tab."
+ },
+ "saveGone": {
+  "message": "This file is no longer available. Start the download again in StreamDL."
+ },
+ "optNoDownloadsApi": {
+  "message": "This browser has no downloads API. For each file, StreamDL opens a page with a link that saves it in the download folder of the browser."
  }
 }

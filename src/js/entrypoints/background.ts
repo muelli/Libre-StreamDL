@@ -47,6 +47,7 @@ declare const chrome: any;
 import type { EngineHost } from "../engine/hooks";
 import { loadSettings, type Settings } from "../settings";
 import { addHistory, clearHistory, loadActive, loadHistory, removeHistory, saveActive, type HistoryEntry } from "../history";
+import { api, apply as applyMissing, has, loadTestSwitch, report as capsReport } from "../caps";
 import { EMPTY_RULES, isBlocked, loadRules as loadHideRules, Matcher, RULES_KEY, saveRules, type Rules } from "../hiderules";
 // Vite sets this (wxt.config.ts). It is true only in test builds (build-chrome.sh, tests/test_firefox.py).
 declare const __STREAMDL_TEST__: boolean;
@@ -182,7 +183,60 @@ async function setReferer(urls: string[], referer: string | undefined) {
   Log(LogType.TRACE, "#SW", "Referer rule for " + hosts.join(",") + " -> " + referer);
 }
 
+// ---- save without the downloads API (docs/ANDROID.md) -----------------------------------------------------------------
+
+interface PendingSave { url: string, filename: string, clicked: boolean, tapped: () => void, done: (ok: boolean) => void }
+const pendingSaves = new Map<string, PendingSave>();
+let saveSeq = 0;
+/** After the tap, the page can stay open. Then the save ends after this time. */
+const SAVE_PAGE_LIMIT_MS = 10 * 60_000;
+
+/**
+ * The browser has no downloads API: a tab with a link to the file. The user taps it and the browser saves it.
+ * The engine keeps the file until the tab closes, because the browser can still read it.
+ */
+function saveByPage(url: string, filename: string): Promise<undefined> {
+  const token = Date.now().toString(36) + "-" + (++saveSeq);
+  return new Promise<undefined>((resolve, reject) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const done = (ok: boolean) => {
+      clearTimeout(timer);
+      if (!pendingSaves.delete(token))
+        return;
+      if (ok)
+        resolve(undefined);
+      else
+        reject(new Error("not saved: the save page was closed before the file was saved"));
+    };
+    const tapped = () => { timer ??= setTimeout(() => done(true), SAVE_PAGE_LIMIT_MS); };
+    pendingSaves.set(token, { url, filename, clicked: false, tapped, done });
+    Log(LogType.TRACE, "#SW", "no downloads API: save page for " + filename);
+    Promise.resolve(browser.tabs.create({ url: browser.runtime.getURL("/save.html" as any) + "?s=" + token }))
+      .catch(e => { pendingSaves.delete(token); reject(new Error("the browser refused the save page: " + (e?.message ?? e))); });
+  });
+}
+
+/** Port of a save page ("save:<token>"). */
+function onSavePort(port: Browser.runtime.Port) {
+  const p = pendingSaves.get(port.name.slice(5));
+  if (!p) {
+    try { port.postMessage({ type: "gone" }); } catch { }
+    return;
+  }
+  port.postMessage({ type: "file", url: p.url, filename: p.filename });
+  port.onMessage.addListener((m: any) => {
+    if (m?.type === "clicked" && !p.clicked) {
+      p.clicked = true;
+      p.tapped();
+      Log(LogType.TRACE, "#SW", "save page: link tapped for " + p.filename);
+    }
+  });
+  port.onDisconnect.addListener(() => p.done(p.clicked));
+}
+
 async function saveBlob(url: string, filename: string): Promise<number | undefined> {
+  if (!has("downloads") || typeof api("downloads.download") !== "function")
+    return saveByPage(url, filename);
   const settings = await loadSettings();
   const path = settings.subfolder ? settings.subfolder + "/" + filename : filename;
   let downloadId: number;
@@ -192,7 +246,11 @@ async function saveBlob(url: string, filename: string): Promise<number | undefin
     downloadId = earlier.id;
     Log(LogType.TRACE, "#SW", "downloads.download was already called -> " + downloadId);
   } else try {
-    downloadId = await browser.downloads.download({ url, filename: path, conflictAction: "uniquify", ...(settings.saveAs && { saveAs: true }) });
+    const options = { url, filename: path, conflictAction: "uniquify" as const };
+    // MDN: Firefox for Android does not know saveAs. Then save without the dialog.
+    downloadId = settings.saveAs ? await browser.downloads.download({ ...options, saveAs: true })
+      .catch((e: any) => /saveAs/.test(String(e?.message ?? e)) ? browser.downloads.download(options) : Promise.reject(e))
+      : await browser.downloads.download(options);
   } catch (e: any) {
     // The user closed the save dialog. Firefox rejects, Chromium reports an interrupted download.
     throw new Error(/cancel/i.test(String(e?.message ?? e)) ? "not saved: the save dialog was cancelled" : "the browser refused the download: " + (e?.message ?? e));
@@ -385,11 +443,12 @@ async function refreshAllTabs() {
 /** Makes the menu again. Menus stay when a service worker stops, thus removeAll first. */
 function setupMenus(): Promise<void> {
   return menuChain = menuChain.then(async () => {
-    const menus = (browser as any).contextMenus;
+    // Firefox for Android has no context menu.
+    const menus = api("contextMenus");
+    menuState = [];
     if (!menus)
       return;
     await menus.removeAll();
-    menuState = [];
     if (!prefs.contextMenu)
       return;
     const page = ["page", "frame", "video", "audio", "link"];
@@ -411,6 +470,14 @@ function setupMenus(): Promise<void> {
   }).catch(e => Log(LogType.ERROR, "#SW", "context menu failed: " + errStr(e)));
 }
 
+/** Test builds: the list of removed APIs changed. The real menu goes, then the menu is made again. */
+async function testSwitched() {
+  if (__STREAMDL_TEST__) {
+    await (browser as any).contextMenus?.removeAll();
+    await setupMenus();
+  }
+}
+
 /** Opens the list of a tab. Call it before any await: Firefox opens a popup only during a user action. */
 function openList(tabId: number): Promise<string> {
   if (tabId >= 0 && touched.has(tabId)) {
@@ -424,9 +491,11 @@ function openList(tabId: number): Promise<string> {
     opening = Promise.reject(e);
   }
   return opening.then(() => "popup", () => {
-    // No user action or no focused window: the list in a small window.
+    // No user action or no focused window: the list in a small window. Firefox for Android has no windows: a tab.
     const url = browser.runtime.getURL("/popup.html" as any) + (tabId >= 0 ? "?tab=" + tabId : "");
-    return browser.windows.create({ url, type: "popup", width: 480, height: 640 }).then(() => "window");
+    if (!has("windows"))
+      return Promise.resolve(browser.tabs.create({ url })).then(() => "tab");
+    return api("windows").create({ url, type: "popup", width: 480, height: 640 }).then(() => "window");
   });
 }
 
@@ -717,11 +786,12 @@ export default defineBackground(() => {
   (self as any).addEventListener("unhandledrejection", (e: any) => Log(LogType.ERROR, "#SW", "unhandled rejection: " + errStr(e.reason)));
   Log(LogType.TRACE, "#SW", "background started");
   void reloadRules();
-  void loadPrefs().then(setupMenus);
+  // Test builds can remove APIs here, before the menus are made (tests simulate Firefox for Android).
+  void loadTestSwitch(() => void testSwitched()).then(loadPrefs).then(setupMenus);
   // Listeners at the top level: a service worker that an event wakes must have them at once.
   action().onClicked.addListener((tab: any) => void onActionClick(tab));
-  (browser as any).contextMenus?.onClicked.addListener((info: any, tab: any) => void onMenu(info, tab));
-  browser.commands?.onCommand.addListener((name: string, tab?: any) => void onCommand(name, tab));
+  api("contextMenus")?.onClicked.addListener((info: any, tab: any) => void onMenu(info, tab));
+  api("commands")?.onCommand.addListener((name: string, tab?: any) => void onCommand(name, tab));
 
   if (import.meta.env.CHROME) {
     engineCall = async (cmd: any) => {
@@ -773,6 +843,8 @@ export default defineBackground(() => {
 
   // Popup: a port. Its commands go to the engine.
   browser.runtime.onConnect.addListener(port => {
+    if (port.name.startsWith("save:"))
+      return onSavePort(port);
     ports.add(port);
     // Previews of this popup. They stop when it closes, so that no request stays.
     const portId = ++portSeq;
@@ -1027,7 +1099,18 @@ export default defineBackground(() => {
     quickItem: (tabId: number) => quickItem.get(tabId) ?? null,
     /** Open popups and list windows (connected ports). */
     lists: () => ports.size,
-    commands: () => browser.commands.getAll(),
+    commands: () => api("commands")?.getAll() ?? [],
+    /** The optional APIs (caps.ts) as the code sees them. */
+    caps: () => capsReport(),
+    /** Removes APIs as Firefox for Android lacks them (caps.ts). Stored: a new background starts without them. */
+    setMissing: async (list: string[]) => {
+      await browser.storage.local.set({ __streamdlTestMissing: list });
+      applyMissing(list);
+      await testSwitched();
+      return capsReport();
+    },
+    /** Save pages that wait for a tap or for their tab to close. */
+    pendingSaves: () => [...pendingSaves.values()].map(p => ({ filename: p.filename, clicked: p.clicked })),
     /** Preview of item `id` without its data: { ok, size } or { ok: false, code, message }. `maxBytes` lowers the cap. */
     preview: (id: number, maxBytes?: number) => engineCall({ op: "preview", id, token: "api:" + id, maxBytes, noData: true }),
     previewStop: (id: number) => engineCall({ op: "previewStop", token: "api:" + id }),

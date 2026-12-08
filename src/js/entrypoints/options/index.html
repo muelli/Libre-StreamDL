@@ -33,10 +33,11 @@
       <form id="settings">
         <fieldset>
           <legend data-i18n="optSaving">Saving</legend>
-          <label class="row" for="subfolder"><span data-i18n="optSubfolder">Folder inside the download folder</span>
+          <p id="noDownloadsApi" class="hint" data-i18n="optNoDownloadsApi" hidden>This browser has no downloads API. For each file, StreamDL opens a page with a link that saves it in the download folder of the browser.</p>
+          <label class="row" id="subfolderRow" for="subfolder"><span data-i18n="optSubfolder">Folder inside the download folder</span>
             <input id="subfolder" name="subfolder" type="text" data-i18n-placeholder="optSubfolderPlaceholder" /></label>
-          <p class="hint" data-i18n="optSubfolderHint">Empty: directly in the browser's download folder.</p>
-          <label class="row check" for="saveAs"><input id="saveAs" name="saveAs" type="checkbox" /> <span data-i18n="optSaveAs">Ask where to save each file</span></label>
+          <p class="hint" id="subfolderHint" data-i18n="optSubfolderHint">Empty: directly in the browser's download folder.</p>
+          <label class="row check" id="saveAsRow" for="saveAs"><input id="saveAs" name="saveAs" type="checkbox" /> <span data-i18n="optSaveAs">Ask where to save each file</span></label>
           <label class="row" for="filenameTemplate"><span data-i18n="optTemplate">File name</span>
             <input id="filenameTemplate" name="filenameTemplate" type="text" /></label>
           <p class="hint" data-i18n="optTemplateHint">Fields: {title} page title, {name} name from the address, {host} website, {date} today. The extension is added.</p>
@@ -81,11 +82,13 @@
               <option value="quick" data-i18n="toolbarQuick">Downloads the only item of the tab</option>
             </select></label>
           <p class="hint" data-i18n="optToolbarHint">Quick download: when the tab has exactly one item, a click downloads it.</p>
-          <label class="row check" for="contextMenu"><input id="contextMenu" name="contextMenu" type="checkbox" /> <span data-i18n="optContextMenu">Show StreamDL in the context menu</span></label>
-          <p class="hint" data-i18n="optShortcuts">Keyboard shortcuts</p>
-          <ul id="shortcuts" class="shortcuts"></ul>
-          <p class="hint"><button type="button" id="shortcutSettings" data-i18n="optShortcutsChange">Change shortcuts</button>
-            <span id="shortcutsFirefox" data-i18n="optShortcutsFirefox" hidden>about:addons</span></p>
+          <label class="row check" id="contextMenuRow" for="contextMenu"><input id="contextMenu" name="contextMenu" type="checkbox" /> <span data-i18n="optContextMenu">Show StreamDL in the context menu</span></label>
+          <div id="shortcutsBlock">
+            <p class="hint" data-i18n="optShortcuts">Keyboard shortcuts</p>
+            <ul id="shortcuts" class="shortcuts"></ul>
+            <p class="hint"><button type="button" id="shortcutSettings" data-i18n="optShortcutsChange">Change shortcuts</button>
+              <span id="shortcutsFirefox" data-i18n="optShortcutsFirefox" hidden>about:addons</span></p>
+          </div>
         </fieldset>
         <fieldset>
           <legend data-i18n="optAppearance">Appearance</legend>

@@ -574,5 +574,23 @@
  },
  "previewFailed": {
   "message": "Keine Vorschau: $1"
+ },
+ "saveTitle": {
+  "message": "Datei speichern"
+ },
+ "saveTap": {
+  "message": "Datei speichern"
+ },
+ "saveHint": {
+  "message": "Der Browser speichert die Datei in seinem Download-Ordner."
+ },
+ "saveDone": {
+  "message": "Wenn der Browser den Download als abgeschlossen zeigt, diesen Tab schließen."
+ },
+ "saveGone": {
+  "message": "Diese Datei ist nicht mehr verfügbar. Den Download in StreamDL neu starten."
+ },
+ "optNoDownloadsApi": {
+  "message": "Dieser Browser hat keine Download-Schnittstelle. Für jede Datei öffnet StreamDL eine Seite mit einem Link, der sie im Download-Ordner des Browsers speichert."
  }
 }

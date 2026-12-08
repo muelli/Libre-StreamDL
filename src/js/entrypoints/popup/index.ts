@@ -48,6 +48,7 @@ import { DownloadStates } from "../../DownloadStates";
 import { applyTheme, localize, t } from "../../i18n";
 import { HISTORY_KEY, loadHistory, type HistoryEntry } from "../../history";
 import { isBlocked, loadRules, normDomain, RULES_KEY, saveRules } from "../../hiderules";
+import { api, has, loadTestSwitch } from "../../caps";
 
 type View = "tab" | "all" | "downloads" | "history";
 interface Entry {
@@ -267,7 +268,8 @@ function draw(el: HTMLElement, e: Entry) {
   show("stop", e.live && [S.STARTED, S.PAUSED].includes(e.state) && !saving);
   show("cancel", ACTIVE.has(e.state));
   show("retry", e.state === S.FAILED && e.startable && !e.protected);
-  show("show", finished && e.downloadId !== undefined && e.downloadId !== null);
+  // Firefox for Android: maybe no downloads.show (docs/ANDROID.md).
+  show("show", finished && e.downloadId !== undefined && e.downloadId !== null && has("downloads.show"));
   show("rename", !saving && !finished);
   show("preview", canPreview(e));
   if (!canPreview(e))
@@ -529,8 +531,8 @@ function drawHistory() {
     err.textContent = h.error;
     const saved = h.state === "completed" && h.downloadId !== undefined && h.downloadId !== null;
     // Chromium needs the extra "downloads.open" permission for this. We do not ask for it (PERMISSIONS.md).
-    el.querySelector<HTMLElement>('[data-action="open-file"]')!.hidden = !saved || !!import.meta.env.CHROME;
-    el.querySelector<HTMLElement>('[data-action="show"]')!.hidden = !saved;
+    el.querySelector<HTMLElement>('[data-action="open-file"]')!.hidden = !saved || !!import.meta.env.CHROME || !has("downloads.open");
+    el.querySelector<HTMLElement>('[data-action="show"]')!.hidden = !saved || !has("downloads.show");
     el.querySelector(".actions")!.addEventListener("click", ev => void onHistoryAction(h, (ev.target as HTMLElement).closest<HTMLElement>("[data-action]")?.dataset.action));
     return el;
   }));
@@ -539,8 +541,11 @@ function drawHistory() {
 
 /** True when the browser still has the file of this download. */
 async function fileExists(downloadId: number): Promise<boolean> {
+  // Without search, the show or open call tells.
+  if (!has("downloads.search"))
+    return true;
   try {
-    const [d] = await browser.downloads.search({ id: downloadId });
+    const [d] = await api("downloads.search")({ id: downloadId });
     return !!d && d.exists !== false && d.state === "complete";
   } catch {
     return false;
@@ -555,7 +560,7 @@ async function onHistoryAction(h: HistoryEntry, action: string | undefined) {
         return;
       }
       try {
-        await (action === "show" ? browser.downloads.show(h.downloadId) : browser.downloads.open(h.downloadId));
+        await api(action === "show" ? "downloads.show" : "downloads.open")(h.downloadId);
       } catch {
         notify(t("fileGone"));
       }
@@ -633,7 +638,7 @@ function wire(el: HTMLElement) {
       case "open": await browser.tabs.create({ url: e.url }); break;
       case "show":
         if (e.downloadId !== undefined)
-          Promise.resolve(browser.downloads.show(e.downloadId) as unknown).catch(() => notify(t("fileGone")));
+          Promise.resolve().then(() => api("downloads.show")(e.downloadId)).catch(() => notify(t("fileGone")));
         break;
     }
   });
@@ -741,6 +746,8 @@ function onSignal(signal: any) {
 // ---- start -----------------------------------------------------------------------------------------------------------
 
 async function main() {
+  // Test builds: the tests can remove APIs (caps.ts). Then draw again.
+  await loadTestSwitch(() => { for (const e of entries.values()) upsert(e); drawHistory(); });
   localize();
   try {
     applyTheme(String((await browser.storage.local.get("theme")).theme ?? ""));
