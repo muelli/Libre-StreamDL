@@ -65,19 +65,24 @@ USP_LIVE = "https://demo.unified-streaming.com/k8s/live/scte35.isml/.m3u8"
 ANGEL = "https://storage.googleapis.com/shaka-demo-assets/angel-one/dash.mpd"
 
 # want: regex for the URL of the item to download. expect: what a correct result has.
-#   type: item type; video/audio/subs: minimum number of choices; live; vcodec/acodec: ffprobe codec names.
+#   type: item type; video/audio/subs: minimum number of choices; live; vcodec/acodec: ffprobe codec names;
+#   audio_lang: the preselected audio track has this language; max_items: at most this many items (grouped derivatives).
+# pick: regex for the quality to download (default: the lowest). stay: the item must still be listed after this many
+# seconds (a page that rewrites its URL). download: False only checks the list.
 SITES = [
     dict(name="commons", player="MediaWiki TimedMediaHandler (video.js), WebM transcodes",
          url="https://commons.wikimedia.org/wiki/File:Cat_behaviour_-_self-grooming.webm",
-         click=[".mw-tmh-play", "a.mw-tmh-play", ".vjs-big-play-button"], want=r"upload\.wikimedia\.org/.*\.webm",
-         expect=dict(type="VIDEO_FILE", acodec=None)),
+         click=[".mw-tmh-play", "a.mw-tmh-play", ".vjs-big-play-button"], want=r"upload\.wikimedia\.org/.*\.webm", pick=r"vp9\.webm",
+         expect=dict(type="VIDEO_FILE", acodec=None, video=3, max_items=1)),
     dict(name="archive", player="archive.org (jwplayer), MP4", url="https://archive.org/details/DuckandC1951",
-         click=[".jw-display-icon-container", "button[aria-label='Play']"], want=r"\.mp4",
-         expect=dict(type="VIDEO_FILE", vcodec="h264", acodec="aac")),
+         click=[".jw-display-icon-container", "button[aria-label='Play']"], want=r"DuckandC1951[._][^/]*$", pick=r"_512kb\.mp4",
+         expect=dict(type="VIDEO_FILE", vcodec="h264", acodec="aac", video=3, max_items=3)),
+    dict(name="archive-list", player="archive.org download page (file list, no player)", url="https://archive.org/download/DuckandC1951/",
+         want=r"DuckandC1951[._][^/]*$", download=False, expect=dict(type="VIDEO_FILE", video=3, max_items=4)),
     dict(name="mediaccc", player="media.ccc.de (native <video> + <source>), MP4/WebM",
          url="https://media.ccc.de/v/fsck-2026-160-makebackups-ein-backupprojekt-fur-alle-die-mal-backups-einrichten-sollten",
-         click=[".vjs-big-play-button", "video"], want=r"h264-sd/.*\.mp4",
-         expect=dict(type="VIDEO_FILE", vcodec="h264", acodec="aac")),
+         click=[".vjs-big-play-button", "video"], want=r"/(h264|webm)-(hd|sd)/", pick=r"h264-sd|576p \(MP4\)",
+         expect=dict(type="VIDEO_FILE", vcodec="h264", acodec="aac", video=4, max_items=2)),
     dict(name="peertube", player="PeerTube (video.js + p2p-media-loader), HLS fMP4, separate audio, subtitles",
          url="https://peertube.tv/w/a9656f39-0499-48bc-96ae-cdd83426d56c",
          click=[".vjs-big-play-button"], want=r"master\.m3u8",
@@ -91,7 +96,7 @@ SITES = [
          expect=dict(type="VIDEO_M3U8_REMOTE", video=8, audio=2, subs=1, vcodec="h264", acodec="aac")),
     dict(name="videojs-mux", player="video.js http-streaming demo, Mux test stream (MPEG-TS)",
          url="https://videojs-http-streaming.netlify.app/?url=" + quote(MUX, safe=""), click=[".vjs-big-play-button"],
-         want=r"x36xhzz\.m3u8", expect=dict(type="VIDEO_M3U8_REMOTE", video=3, vcodec="h264", acodec="aac")),
+         want=r"x36xhzz\.m3u8", stay=8, expect=dict(type="VIDEO_M3U8_REMOTE", video=3, vcodec="h264", acodec="aac")),
     dict(name="dashjs-akamai", player="dash.js reference player, Akamai BBB (SegmentTemplate)",
          url="https://reference.dashif.org/dash.js/latest/samples/dash-if-reference-player/index.html?mpd=" + quote(AKAMAI_DASH, safe="")
              + "&autoLoad=true&autoplay=true",
@@ -106,7 +111,7 @@ SITES = [
          url="https://shaka-player-demo.appspot.com/demo/#audiolang=en-US;textlang=en-US;uilang=en-US;asset=" + ANGEL
              + ";panel=CUSTOM%20CONTENT;build=compiled",
          click=[".shaka-play-button", "button[aria-label='Play']"], want=r"angel-one/dash\.mpd",
-         expect=dict(type="VIDEO_DASH_XML", video=3, audio=2, subs=1, vcodec="h264", acodec="aac")),
+         expect=dict(type="VIDEO_DASH_XML", video=3, audio=2, subs=1, vcodec="h264", acodec="aac", audio_lang="en")),
     dict(name="plyr", player="Plyr demo (Plyr UI on hls.js, Mux HLS, audio groups, WebVTT captions)", url="https://plyr.io/",
          click=[".plyr__control--overlaid"], want=r"\.m3u8",
          expect=dict(type="VIDEO_M3U8_REMOTE", video=3, audio=1, subs=1, vcodec="h264", acodec="aac")),
@@ -135,6 +140,10 @@ def height_of(name: str) -> int:
     """Quality names have "720p" or "1280x720". A name without a height sorts last."""
     m = re.search(r"(\d{3,4})p\b", name) or re.search(r"\d+x(\d+)", name)
     return int(m.group(1)) if m else 10**6
+
+
+def basename(url: str) -> str:
+    return re.sub(r"[?#].*$", "", url).rstrip("/").rsplit("/", 1)[-1].lower()
 
 
 def lowest(names: list[str]) -> int:
@@ -210,6 +219,10 @@ with sync_playwright() as p:
                 break
             time.sleep(0.5)
         time.sleep(2)   # Late items (other qualities, subtitles).
+        if site.get("stay") and hit:
+            time.sleep(site["stay"])
+            if not any(i["id"] == hit["id"] for i in mine()):
+                row["problems"].append(f"the item was removed within {site['stay']} s (URL change taken as a new page)")
         items = mine()
         hit = next((i for i in items if re.search(site["want"], i["url"]) and i["state"] != 0), None) \
             or next((i for i in items if i["type"] in STREAM_TYPES), None) or (items[0] if items else None)
@@ -245,10 +258,23 @@ with sync_playwright() as p:
                 row["problems"].append("no supported subtitle: " + ", ".join(q["subtitles"]))
             if len(set(q["video"])) < len(q["video"]):
                 row["problems"].append("duplicate video choice names")
+            names = [basename(i["url"]) for i in items if i["type"] in ("VIDEO_FILE", "AUDIO_FILE")]
+            if len(set(names)) < len(names):
+                row["problems"].append("one file listed twice: " + ", ".join(sorted({n for n in names if names.count(n) > 1})))
+            if exp.get("max_items") and len(items) > exp["max_items"]:
+                row["problems"].append(f"{len(items)} items, expected <= {exp['max_items']} (derivatives not grouped)")
+            if exp.get("audio_lang"):
+                chosen_audio = q["audio"][hit["selected"]["audio"]] if q["audio"] else ""
+                if not re.search(r"(^|[^a-z])" + exp["audio_lang"] + r"([^a-z]|$)", chosen_audio.lower()):
+                    row["problems"].append(f"preselected audio {chosen_audio!r}, expected language {exp['audio_lang']}")
 
-            # Lowest quality, the default audio, the first subtitle (tests the embedding).
-            if hit["state"] == 1:
-                v = lowest(q["video"])
+            # Lowest quality (or the `pick` one), the default audio, the first subtitle (tests the embedding).
+            if site.get("download") is False:
+                row["file"] = "(list only)"
+                row["result"] = "listed"
+            elif hit["state"] == 1:
+                v = next((i for i, n in enumerate(q["video"]) if site.get("pick") and re.search(site["pick"], n)), None)
+                v = lowest(q["video"]) if v is None else v
                 sub = next((i for i, n in enumerate(q.get("subtitles") or []) if "not supported" not in n), -1)
                 api("select", hit["id"], v, hit["selected"]["audio"], sub)
                 chosen = api("get", hit["id"])
@@ -306,6 +332,9 @@ with sync_playwright() as p:
                     full = hit.get("duration") or last.get("duration")
                     if not stopped and full and abs(dur - full) > max(2.0, 0.02 * full):
                         row["problems"].append(f"duration {dur:.1f} s, playlist says {full:.1f} s")
+                    # Live: the recording starts at the live edge (3 segments back), not at the start of the window.
+                    if hit["live"] and dur > args.live_seconds + 40:
+                        row["problems"].append(f"live: {dur:.0f} s of media for {args.live_seconds:.0f} s of recording (not from the live edge)")
                     r = subprocess.run(["ffmpeg", "-v", "error", "-i", f, "-f", "null", "-"], capture_output=True, text=True)
                     if r.stderr.strip():
                         row["problems"].append("decode errors: " + r.stderr.strip().splitlines()[0][:120])
