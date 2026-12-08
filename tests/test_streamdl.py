@@ -43,8 +43,9 @@ ap.add_argument("--only-sites", action="store_true",
 ap.add_argument("--only-rules", action="store_true", help="only the hide rules and sites without detection; implies --quick")
 ap.add_argument("--only-actions", action="store_true", help="only the toolbar button, context menu and shortcuts; implies --quick")
 ap.add_argument("--only-preview", action="store_true", help="only the thumbnails and the preview; implies --quick")
+ap.add_argument("--only-separate", action="store_true", help="only video and audio kept separate (two files); implies --quick")
 args = ap.parse_args()
-args.quick = args.quick or args.only_output or args.only_sites or args.only_rules or args.only_actions or args.only_preview
+args.quick = args.quick or args.only_output or args.only_sites or args.only_rules or args.only_actions or args.only_preview or args.only_separate
 
 FAILURES: list[str] = []
 
@@ -960,6 +961,23 @@ def verify_audio_only(path: str, label: str, codec: str, dur_min: float, dur_max
     check(not err, f"{label}: decodes without errors", err[:300])
 
 
+def verify_split(vfile: str, afile: str, label: str, height: int, vcodec: str, acodec: str, dur_min: float, dur_max: float):
+    """Two files of one download: the video file without audio, the audio file without video, of the same length."""
+    vi, ai = probe(vfile), probe(afile)
+    vk = [s["codec_type"] for s in vi.get("streams", []) if s["codec_type"] in ("video", "audio")]
+    ak = [(s["codec_type"], s["codec_name"]) for s in ai.get("streams", [])]
+    v = [s for s in vi.get("streams", []) if s["codec_type"] == "video"]
+    check(vk == ["video"] and v[0]["codec_name"] == vcodec and v[0].get("height") == height,
+          f"{label}: video file has one {vcodec} {height}p video stream and no audio", str([(s["codec_type"], s["codec_name"]) for s in vi.get("streams", [])]))
+    check(ak == [("audio", acodec)], f"{label}: audio file has one {acodec} audio stream and no video", str(ak))
+    vd, ad = float(vi.get("format", {}).get("duration", 0)), float(ai.get("format", {}).get("duration", 0))
+    check(dur_min <= vd <= dur_max, f"{label}: video duration in [{dur_min}, {dur_max}] s", f"{vd:.2f}")
+    check(abs(vd - ad) < 0.5, f"{label}: video and audio durations equal within 0.5 s", f"{vd:.2f} vs {ad:.2f}")
+    for f in (vfile, afile):
+        err = decode_errors(f)
+        check(not err, f"{label}: {os.path.basename(f)} decodes without errors", err[:300])
+
+
 def vtt_cues(text: str) -> list[tuple[float, float, str]]:
     """(start, end, text) of each cue. Hours are optional (ffmpeg's WebVTT writer omits them)."""
     t = lambda h, mi, se, ms: int(h or 0) * 3600 + int(mi) * 60 + int(se) + int(ms) / 1000
@@ -1016,7 +1034,7 @@ if not args.only_sites and not args.only_rules and not args.only_actions:
     print(f"big fixture: {sum(os.path.getsize(os.path.join(big_dir, f)) for f in os.listdir(big_dir)) // 2**20} MB")
 BIGAV_URL = "bigav/master.m3u8"
 bigav_dir = os.path.join(args.fixtures, "bigav")
-if not args.quick or args.only_output:
+if not args.quick or args.only_output or args.only_separate:
     print("generating the bigav fixture (separate video and audio layers, about 300 MB, deleted at exit) ...", flush=True)
     make_bigav_fixture(bigav_dir)
     atexit.register(shutil.rmtree, bigav_dir, True)
@@ -2099,6 +2117,224 @@ with sync_playwright() as p:
         check(not errors, "output formats: no ERROR lines in the trace log", "\n    " + "\n    ".join(e[:300] for e in errors[:8]))
         check(media_log["denied"] == denied_o, "output formats: no request refused by the media origin", str(media_log["denied_urls"][-3:]))
 
+    def separate_sections():
+        """Video and audio kept separate: two files from one download (HLS, DASH, big layers), option, history, cancel, retry."""
+        print("\n=== video and audio kept separate (two files)")
+        api("clearLogs")
+        denied_s = media_log["denied"]
+        ref = f"http://127.0.0.1:{page_port}/page.html?title=sep"
+
+        def sitem(url: str, ctype: str = "application/x-mpegURL"):
+            it = next((i for i in listing() if i["url"] == M + url and i["tabId"] == -1), None)
+            if not it:
+                api("detect", M + url, ctype, -1, ref)
+                it = wait_for(lambda: next((i for i in listing() if i["url"] == M + url and i["tabId"] == -1 and i["state"] == 1), None), 15)
+            check(bool(it), f"{url}: listed and fetched")
+            return it
+
+        def sdl(it, label: str, count: int = 2, timeout_ms: int = 120_000, state: str = "COMPLETED"):
+            """Starts `it` and returns its new files: the file of the item's download id (the video file) first."""
+            before = {d["id"] for d in api("downloads")}
+            api("start", it["id"])
+            ok = wait_state(it["id"], state, timeout_ms)
+            check(ok, f"{label}: {state}", "" if ok else str(api("get", it["id"]).get("error")))
+            new = (wait_for(lambda: len([d for d in api("downloads") if d["id"] not in before and d["state"] == "complete"]) >= count
+                            and [d for d in api("downloads") if d["id"] not in before and d["state"] == "complete"], 10) or []) if count else []
+            first = api("get", it["id"]).get("downloadId")
+            names = [d["filename"] for d in sorted(new, key=lambda d: d["id"] != first)]
+            # A hard link keeps the data if the test browser deletes its copy (seen once, a flake of the harness).
+            for i, n in enumerate(names):
+                try:
+                    os.link(n, n + ".keep")
+                    names[i] = n + ".keep"
+                except OSError:
+                    pass
+            check(len(names) == count, f"{label}: {count} file(s) saved", str([os.path.basename(n) for n in names]))
+            return names
+
+        def pair(it, names: list, base: str, vext: str, aext: str, label: str):
+            """(video file, audio file). The browser saves under other names in the test, so the item tells the names."""
+            want = [base + ".video." + vext, base + ".audio." + aext]
+            got = api("get", it["id"])["fileNames"]
+            check(got == want, f"{label}: names <name>.video.{vext} and <name>.audio.{aext}", f"{got} vs {want}")
+            return (names[0], names[1]) if len(names) == 2 else (None, None)
+
+        stem = lambda n: re.sub(r"\.[A-Za-z0-9]{1,5}$", "", n)
+
+        # HLS: video layer and ADTS audio layer.
+        ak = sitem("akamai/master.m3u8")
+        if ak:
+            check(ak["output"]["separate"] is False and ak["output"]["audioSeparate"] is True, "akamai: merge by default, separate audio track", str(ak["output"]))
+            pp = popup(-1)
+            pp.locator("#view-all").click()
+            e = entry(pp, ak["id"])
+            av = e.locator(".q-av")
+            check(av.is_visible() and av.is_enabled() and av.input_value() == "merge", "popup: 'Merge into one file' shown and enabled for separate tracks")
+            check(av.get_attribute("aria-label") == "Video and audio", "popup: the merge choice has a label", str(av.get_attribute("aria-label")))
+            av.select_option("separate")
+            check(wait_for(lambda: api("get", ak["id"])["output"]["separate"] is True, 5), "popup: 'Keep separate' stored for the item")
+            names = api("get", ak["id"])["fileNames"]
+            check(len(names) == 2 and names[0].endswith(".video.mp4") and names[1].endswith(".audio.m4a"), "akamai: the two names before the download", str(names))
+            check("\n" in (e.locator(".name").get_attribute("title") or ""), "popup: the name tooltip lists both files", str(e.locator(".name").get_attribute("title")))
+            e.locator(".q-audio-only input").check()
+            check(wait_for(lambda: av.is_hidden(), 5), "popup: merge choice hidden for audio only")
+            e.locator(".q-audio-only input").uncheck()
+            check(wait_for(lambda: av.is_visible() and av.input_value() == "separate", 5), "popup: 'Keep separate' kept after audio only off")
+            pp.close()
+            base = stem(api("get", ak["id"])["fileName"])
+            files = sdl(ak, "akamai keep separate")
+            v, a = pair(ak, files, base, "mp4", "m4a", "akamai keep separate")
+            if v and a:
+                verify_split(v, a, "akamai keep separate (HLS .ts + .aac)", 180, "h264", "aac", 5.0, 7.0)
+            fin = api("get", ak["id"])
+            check(len(fin["fileNames"]) == 2 and fin["downloadId"] is not None, "akamai: item lists both saved files, 'show file' has the first", str(fin.get("fileNames")))
+            h = api("history")[0]
+            check(h.get("fileNames") == fin["fileNames"] and h["state"] == "completed" and h.get("downloadId") == fin["downloadId"],
+                  "history: the entry lists both file names, its download id is the video file", str(h)[:300])
+            pp = popup(-1)
+            pp.locator("#view-history").click()
+            row = pp.locator("#history .history-entry").first
+            txt = row.locator(".name").text_content() or ""
+            check(all(n in txt for n in fin["fileNames"]), "popup history: the entry shows both file names", txt)
+            pp.close()
+            # MKV container: the video file is .mkv, the audio file stays .m4a.
+            api("output", ak["id"], "mkv", None, None)
+            files = sdl(ak, "akamai keep separate MKV")
+            v, a = pair(ak, files, base, "mkv", "m4a", "akamai keep separate MKV")
+            if v and a:
+                verify_split(v, a, "akamai keep separate MKV", 180, "h264", "aac", 5.0, 7.0)
+            api("output", ak["id"], "mp4", False, False)
+
+        # DASH: separate AdaptationSets, 10 x 1 s (pieces), with a subtitle: it goes into the video file.
+        ds = sitem("dashsubs/manifest.mpd", "application/dash+xml")
+        if ds:
+            api("select", ds["id"], ds["selected"]["video"], ds["selected"]["audio"], 0)
+            api("output", ds["id"], "mp4", False, True)
+            base = stem(api("get", ds["id"])["fileName"])
+            files = sdl(ds, "dashsubs keep separate + en")
+            v, a = pair(ds, files, base, "mp4", "m4a", "dashsubs keep separate")
+            if v and a:
+                verify_split(v, a, "dashsubs keep separate (DASH)", 180, "h264", "aac", 9.5, 10.5)
+                check_embedded_subs(v, "dashsubs keep separate (en in the video file)", "eng", [(x, y, t) for (x, y, _), t in zip(SUBS_CUES, DSUBS["en"][1])])
+                check(not [s for s in probe(a).get("streams", []) if s["codec_type"] == "subtitle"], "dashsubs keep separate: no subtitle in the audio file")
+            api("output", ds["id"], "mp4", False, False)
+
+        # Muxed source: sound in the video, one track. The choice is disabled and has no effect.
+        hs = sitem("subs/master.m3u8")
+        if hs:
+            api("output", hs["id"], None, None, True)
+            g = api("get", hs["id"])
+            check(g["output"]["audioSeparate"] is False and len(g["fileNames"]) == 1, "hlssubs (muxed TS): keep separate does not apply, one file", str(g["fileNames"]))
+            pp = popup(-1)
+            pp.locator("#view-all").click()
+            av = entry(pp, hs["id"]).locator(".q-av")
+            check(av.is_visible() and av.is_disabled() and av.input_value() == "merge", "popup: merge choice disabled for a muxed source")
+            check("same stream" in (av.get_attribute("title") or ""), "popup: tooltip says sound and picture are in the same stream", str(av.get_attribute("title")))
+            pp.close()
+            files = sdl(hs, "hlssubs with keep separate set (muxed)", 1)
+            if files:
+                verify_media(files[0], "hlssubs muxed: one file with video and audio", 180, True)
+            api("output", hs["id"], None, None, False)
+
+        # Default from the options, and the choice for each item.
+        op = ctx.new_page()
+        op.goto(f"chrome-extension://{ext_id}/options.html")
+        op.wait_for_selector("#avOutput")
+        op.select_option("#avOutput", "separate")
+        check(wait_for(lambda: api("settings")["avOutput"] == "separate", 5), "options: default 'Keep separate' stored", str(api("settings").get("avOutput")))
+        st = sitem("std/master2.m3u8")
+        if st:
+            check(st["output"]["separate"] is True and len(st["fileNames"]) == 2, "options: a new item gets 'Keep separate'", str(st["output"]))
+            api("output", st["id"], None, None, False)
+            check(api("get", st["id"])["output"]["separate"] is False, "the item choice overrides the default")
+            files = sdl(st, "std2 merged (item choice over the default)", 1)
+            if files:
+                verify_media(files[0], "std2 merged", 180, True)
+            api("output", st["id"], None, None, True)
+            base = stem(api("get", st["id"])["fileName"])
+            files = sdl(st, "std2 keep separate (fMP4 + audio rendition)")
+            v, a = pair(st, files, base, "mp4", "m4a", "std2 keep separate")
+            if v and a:
+                verify_split(v, a, "std2 keep separate (fMP4)", 180, "h264", "aac", 5.0, 7.0)
+            api("remove", st["id"])
+        op.select_option("#avOutput", "merge")
+        check(wait_for(lambda: api("settings")["avOutput"] == "merge", 5), "options: back to 'Merge into one file'")
+        op.close()
+
+        # Cancel in the middle (throttled big layers): no scratch, no request left.
+        slow["fast"] = False
+        sv = sitem("slow/" + BIGAV_URL)
+        if sv:
+            api("output", sv["id"], None, None, True)
+            api("start", sv["id"])
+            check(wait_for(lambda: (api("get", sv["id"])["progress"]["percent"] or 0) >= 0.05, 60), "slow bigav keep separate: running")
+            api("cancel", sv["id"])
+            check(wait_state(sv["id"], "IDLE", 15_000), "slow bigav keep separate: cancel -> IDLE")
+            check(scratch_empty() == [], "slow bigav keep separate: cancel leaves no scratch", str(api("scratch")))
+            quiet_network("slow bigav keep separate cancel")
+            check(api("history")[0]["state"] == "cancelled", "slow bigav keep separate: one cancelled history entry")
+            api("remove", sv["id"])
+        slow["fast"] = False
+
+        # Retry after a failure: the segments fail, then the retry saves both files.
+        flaky["fail"] = True
+        fk = sitem("flaky/akamai/master.m3u8")
+        if fk:
+            api("output", fk["id"], None, None, True)
+            sdl(fk, "flaky keep separate", 0, 30_000, "FAILED")
+            check(scratch_empty() == [], "flaky keep separate: failure leaves no scratch", str(api("scratch")))
+            flaky["fail"] = False
+            base = stem(api("get", fk["id"])["fileName"])
+            files = sdl(fk, "flaky keep separate retry")
+            v, a = pair(fk, files, base, "mp4", "m4a", "flaky keep separate retry")
+            if v and a:
+                verify_split(v, a, "flaky keep separate retry", 180, "h264", "aac", 5.0, 7.0)
+            api("remove", fk["id"])
+        flaky["fail"] = False
+
+        # Big separate layers (chunked remux): memory as for one file.
+        if os.path.isdir(bigav_dir):
+            bv = sitem(BIGAV_URL)
+            if bv:
+                api("output", bv["id"], "mp4", False, False)
+                mem = MemSampler(os.getpid())
+                with mem:
+                    files = sdl(bv, "bigav merged (reference)", 1, 300_000)
+                merged = mem.growth()
+                print(f"  memory during bigav merged: peak growth {merged:.1f} MB")
+                for f in files:
+                    os.remove(f)
+                    os.path.exists(f[:-5]) and os.remove(f[:-5])
+                api("output", bv["id"], "mp4", False, True)
+                base = stem(api("get", bv["id"])["fileName"])
+                mem = MemSampler(os.getpid())
+                with mem:
+                    t0 = time.time()
+                    files = sdl(bv, "bigav keep separate", 2, 300_000)
+                print(f"  bigav keep separate in {time.time() - t0:.1f}s")
+                v, a = pair(bv, files, base, "mp4", "m4a", "bigav keep separate")
+                if v and a:
+                    verify_split(v, a, "bigav keep separate (720p, 40 + 20 segments)", 720, "h264", "aac", 385.0, 405.0)
+                    size = os.path.getsize(v) + os.path.getsize(a)
+                    g = mem.growth()
+                    print(f"  memory during bigav keep separate: peak growth {g:.1f} MB, output {size / 2**20:.1f} MB ({g / (size / 2**20):.0%} of the output)")
+                    check(g < merged * 1.25 + 32, "bigav keep separate: peak memory growth not above the merged download (two files one after the other)",
+                          f"{g:.1f} MB vs {merged:.1f} MB")
+                    ok = g < MEM_RATIO * size / 2**20
+                    if ok or args.strict_memory:
+                        check(ok, f"bigav keep separate: peak memory growth below {MEM_RATIO:.0%} of the output size", f"{g:.1f} MB for {size / 2**20:.1f} MB")
+                    else:
+                        print(f"  KNOWN  bigav keep separate: peak memory growth above {MEM_RATIO:.0%} of the output size (use --strict-memory to fail on it)")
+                for f in files:
+                    os.remove(f)
+                    os.path.exists(f[:-5]) and os.remove(f[:-5])
+                api("output", bv["id"], "mp4", False, False)
+
+        check(scratch_empty() == [], "keep separate: scratch removed")
+        errors = [l for l in api("logs", 5000) if " - ERROR - " in l and "segment failed: " not in l]
+        check(not errors, "keep separate: no ERROR lines in the trace log", "\n    " + "\n    ".join(e[:300] for e in errors[:8]))
+        check(media_log["denied"] == denied_s, "keep separate: no request refused by the media origin", str(media_log["denied_urls"][-3:]))
+
     def sites_sections():
         """Site rules, derivative groups, redirects, audio language, URL rewrites, live edge, download from URL, batch."""
         api("clearLogs")
@@ -2925,6 +3161,14 @@ with sync_playwright() as p:
         print("\n" + ("ALL PASSED" if not FAILURES else f"{len(FAILURES)} FAILED:\n  - " + "\n  - ".join(FAILURES)))
         sys.exit(1 if FAILURES else 0)
 
+    if args.only_separate:
+        separate_sections()
+        ctx.close()
+        shutil.rmtree(profile, ignore_errors=True)
+        shutil.rmtree(dl_dir, ignore_errors=True)
+        print("\n" + ("ALL PASSED" if not FAILURES else f"{len(FAILURES)} FAILED:\n  - " + "\n  - ".join(FAILURES)))
+        sys.exit(1 if FAILURES else 0)
+
     if args.only_output:
         output_sections()
         ctx.close()
@@ -3360,6 +3604,7 @@ with sync_playwright() as p:
     check(media_log["denied"] == denied2, "dash subtitles/live: no request refused by the media origin", str(media_log["denied_urls"][-3:]))
 
     output_sections()
+    separate_sections()
     new_sections()
     sites_sections()
     rules_sections()

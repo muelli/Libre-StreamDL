@@ -30,8 +30,9 @@ ap.add_argument("--fmt", default="ts", choices=["ts", "aes", "fmp4", "av", "dash
                      "control: the ts fixture served throttled (/slow/), pause/resume/cancel/remove mid-download with scratch "
                      "cleanup and no request left running, progress fields, then the popup and options pages (in an iframe of "
                      "the test page) driving a small download, SPA navigation and <a href> links")
-ap.add_argument("--output", default="mp4", choices=["mp4", "mkv", "audio"],
-                help="output of the download (ts/fmp4/av/dash/dashsb): mp4 (default), mkv (subtitle as a text track), audio (audio only, .m4a)")
+ap.add_argument("--output", default="mp4", choices=["mp4", "mkv", "audio", "separate"],
+                help="output of the download (ts/fmp4/av/dash/dashsb): mp4 (default), mkv (subtitle as a text track), audio (audio only, .m4a), "
+                     "separate (av/dash: video and audio kept separate, <name>.video.mp4 and <name>.audio.m4a)")
 ap.add_argument("--spike", default="", help="value of the temporary storage key `spike` (needs the SPIKE-TEMP build)")
 ap.add_argument("--headed", action="store_true")
 args = ap.parse_args()
@@ -775,7 +776,7 @@ try:
     if args.fmt == "dash":
         print("select subtitle:", api("select", iid, 0, 0, 0))
     if args.output != "mp4":
-        print("output:", api("output", iid, "mkv" if args.output == "mkv" else None, args.output == "audio"))
+        print("output:", api("output", iid, "mkv" if args.output == "mkv" else None, args.output == "audio", args.output == "separate"))
     print("start:", api("start", iid))
     w = None
     while time.time() - t0 < 280:
@@ -797,8 +798,14 @@ try:
     if not files and not args.spike:
         ok = False
         print("logs:", "\n".join(str(x) for x in (api("logs", 80).get("ok") or [])))
+    SEP = args.output == "separate"
+    if SEP:
+        sep_ok = sorted(re.sub(r".*\.(video|audio)\.(mp4|m4a)$", r"\1.\2", f) for f in files) == ["audio.m4a", "video.mp4"]
+        print(f"  separate: two files <name>.video.mp4 and <name>.audio.m4a: {'ok' if sep_ok else 'WRONG'}")
+        ok &= sep_ok
     for f in files:
         p = os.path.join(dls, f)
+        vfile = not SEP or ".video." in f
         pr = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration,format_name:stream=codec_type,codec_name,width,height",
                              "-of", "json", p], capture_output=True, text=True)
         info = json.loads(pr.stdout or "{}")
@@ -808,8 +815,9 @@ try:
         exp = args.segments * SEG_S
         ok &= abs(float(info.get("format", {}).get("duration", 0)) - exp) < 6 and not dec.stderr.strip()
         kinds = sorted(st.get("codec_type") for st in info.get("streams", []))
-        ok &= kinds == (["audio"] if args.output == "audio" else ["audio", "subtitle", "video"] if args.fmt == "dash" else ["audio", "video"])
-        if args.output != "mp4":
+        want_kinds = ["audio"] if args.output == "audio" or not vfile else ["audio", "subtitle", "video"] if args.fmt == "dash" else ["audio", "video"]
+        ok &= kinds == ([k for k in want_kinds if k != "audio"] if SEP and vfile else want_kinds)
+        if args.output in ("mkv", "audio"):
             # MKV: Matroska with the name .mkv. Audio only: AAC in MP4 named .m4a.
             want = ("matroska", ".mkv") if args.output == "mkv" else ("mp4", ".m4a")
             out_ok = want[0] in info.get("format", {}).get("format_name", "") and f.endswith(want[1])
@@ -819,12 +827,12 @@ try:
             video_req = [x for x in GOT if re.search(r"/v\d+\.ts|stream0", x)]
             print(f"  audio only: video requests {len(video_req)} (want 0)")
             ok &= not video_req
-        if args.fmt == "dash" and args.output != "audio":
+        if args.fmt == "dash" and args.output != "audio" and vfile:
             sub = subprocess.run(["ffmpeg", "-v", "error", "-i", p, "-map", "0:s:0", "-f", "webvtt", "-"], capture_output=True, text=True).stdout
             subs_ok = ("subrip" if args.output == "mkv" else "mov_text") in str(info) and "00:01.000 --> 00:02.500\nHello" in sub and "00:03.000 --> 00:04.000\nFirefox" in sub
             print(f"  subtitle ({'text track' if args.output == 'mkv' else 'tx3g'}) embedded with both cues: {'ok' if subs_ok else 'MISSING'}")
             ok &= subs_ok
-        if args.fmt in ("av", "dash", "dashsb") and args.output != "audio":
+        if args.fmt in ("av", "dash", "dashsb") and args.output not in ("audio", "separate"):
             sp = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,start_time,duration", "-of", "json", p],
                                            capture_output=True, text=True).stdout or "{}").get("streams", [])
             by = {st["codec_type"]: st for st in sp}
