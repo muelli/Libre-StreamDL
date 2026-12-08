@@ -19,11 +19,16 @@ The manifest declares `data_collection_permissions: { required: ["none"] }`.
   download id, in the extension's `storage.local`. At most 200 entries; the oldest go first. It never leaves the
   browser. You can remove one entry or clear all in the popup ("History"); switching the option off deletes it.
   Removing the extension deletes it too.
-- **Running downloads** (URL, page URL, tab, file name, chosen tracks) in `storage.local` while they run, so that a
-  download cut by a browser or extension restart shows as "Interrupted" with Retry instead of vanishing. The entry
-  goes when the download ends or is removed.
+- **Running downloads** (URL, page URL, tab, file name, chosen tracks, the list of complete segments with their sizes,
+  the name of the temporary folder, and for a plain file its `ETag`/`Last-Modified`) in `storage.local` while they
+  run, so that a download cut by a browser or extension restart shows as "Interrupted, can resume" instead of
+  vanishing. The entry goes when the download ends or is removed.
 - **Temporary download files** (segments, MP4 pieces) in the extension's private origin storage (OPFS); deleted when a
-  download completes, is cancelled, fails or is removed, and at start-up.
+  download completes, is cancelled, fails or is removed.
+- **Kept partial downloads**: the temporary files of a download cut by a restart stay in OPFS, so that "Resume"
+  continues it. They stay only on your computer and are deleted when you resume and finish, cancel or remove the
+  download, after 7 days, when they need more than 2 GB together (the oldest first; both limits are options), or at
+  once with "Delete kept partial downloads" on the options page.
 - **Thumbnails** (option "Show thumbnails", on by default): a small JPEG for each found item, in memory only, never
   written to `storage.local` or the history; gone with the item. It is made from the video poster or `og:image` only
   when the page has already loaded it (read from the browser cache, no request), else from one frame of the playing

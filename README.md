@@ -53,8 +53,9 @@ has a button for these settings.
 ## Limitations
 
 - Peak memory is bounded but not small (Firefox: about +450-650 MB for a 300 MB download, independent of length).
-- A download interrupted by a restart (browser, service worker or engine) is listed as failed "Interrupted" and
-  Retry starts it again from zero.
+- A download interrupted by a browser or extension restart continues with "Resume" from its kept segments (plain
+  files: from the kept bytes, if the server still has the same file). A live recording, or a playlist that changed in
+  the meantime, starts again.
 - DASH WebVTT in MP4 segments (`wvtt`) is listed as not supported; subtitles of live streams are not recorded; HLS
   low-latency parts are not used; live A+V streams are not aligned by program date time.
 - Embedded subtitles keep text and timing only (no styles or positions). Browsers do not show MP4 text tracks.

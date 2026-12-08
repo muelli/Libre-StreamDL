@@ -12,7 +12,7 @@ First release of the fork. Licence: AGPL-3.0-or-later for the whole (upstream pa
 First release of this StreamDL fork. Downloads HLS (.m3u8) and DASH (.mpd) streams and plain video/audio files from
 web pages and saves them as MP4 or MKV, or as audio only (.m4a, .mp3, .mka), also long videos, without holding them
 in memory. Picks quality, audio track and subtitles (embedded in the file); AES-128 encrypted HLS (key in the playlist) and live recording (HLS and DASH)
-supported. Download history is kept on your device, and downloads interrupted by a restart can be retried. DRM-protected streams are only marked, never downloaded. No data collection, no remote requests besides
+supported. Download history is kept on your device, and downloads interrupted by a restart continue where they stopped. DRM-protected streams are only marked, never downloaded. No data collection, no remote requests besides
 the media you download.
 
 ### Added
@@ -49,8 +49,14 @@ the media you download.
 - Download queue (default 3 at a time); failed segments retried twice.
 - Download history (popup view "History": show file, open (Firefox), download again, remove, clear; at most 200
   entries, stored only in the browser, option to switch it off).
-- Restart recovery: downloads cut by a browser, extension or engine restart show as "Interrupted" with Retry instead
-  of vanishing; a Chromium service-worker restart no longer disturbs running downloads.
+- Restart recovery: downloads cut by a browser, extension or engine restart show as "Interrupted, can resume (N of M
+  segments, X MB kept)" instead of vanishing; "Resume" continues from the kept segments (HLS and DASH on demand) or,
+  for a plain file, with a Range request from the kept bytes when the server has the same file (`ETag` or
+  `Last-Modified`). A changed playlist or a live recording starts again, and the item tells why. A segment whose kept
+  file has the wrong size is fetched again. The history gets one entry when the download ends. A Chromium
+  service-worker restart does not disturb running downloads.
+- Kept partial downloads: kept for 7 days and up to 2 GB in total (options, the oldest go first), shown on the
+  options page with a button to delete them; cancel or remove deletes them at once.
 - Per-site rules (`src/sites.ts`, data only, shipped, never fetched; format in docs/SITERULES.md): title from a
   selector or meta tag, Referer (page, origin, none), URL patterns to list or ignore, derivative files of one video
   as qualities of one item, more links on list pages. Rules for Wikimedia Commons, archive.org, media.ccc.de and

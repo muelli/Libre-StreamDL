@@ -83,7 +83,12 @@ that passes unattended; a step is not done before that.
 - [x] Recovery after a service-worker or engine restart: the worker restart does not touch the engine (popup port,
   DNR rule ids, host calls sent again); an engine restart lists running downloads as FAILED "Interrupted" with Retry,
   stale scratch removed. Tests: `tests/test_streamdl.py` (recovery: worker killed with CDP, offscreen document
-  closed, browser restarted). Resuming from the old data is not done (the scratch of a dead engine is deleted). (2026-12-05)
+  closed, browser restarted). (2026-12-05)
+- [x] Resume after a restart from stored data: the stored state has the complete segments (index, file, size) and
+  the scratch folder; a new engine keeps that folder and lists the item as "Interrupted, can resume"; Resume reads the
+  playlist again, checks the kept files and continues on the pause/resume path. Plain files continue with Range when
+  `ETag`/`Last-Modified` match. Changed playlist or live: starts again with a notice. Kept data: 7 days, 2 GB, options
+  page shows and deletes it. Tests: `tests/test_streamdl.py --quick --only-new` (recovery sections). (2026-12-08)
 - [x] Output formats: MKV (option and per item; any codec, subtitles as S_TEXT/UTF8) and "audio only" per item (.m4a,
   .mp3, .mka; a separate audio track is fetched without the video), remux only, same bounded memory. Tests:
   `tests/test_streamdl.py --only-output`, `tests/test_firefox.py --output mkv|audio`. (2026-12-07)
@@ -103,8 +108,11 @@ that passes unattended; a step is not done before that.
   `store/AMO.md`, PRIVACY.md); then upload to AMO (steps in `store/AMO.md`).
 - [ ] Chrome Web Store packaging (`pnpm zip:chrome`): listing, privacy form; Chromium manifest still carries Firefox keys
   (harmless warnings).
-- [ ] Firefox MV3 (event page): state recovery exists now, but a suspended event page still loses a running download
-  (it becomes "Interrupted"); needs resume from stored data first (see PERMISSIONS.md, "why MV2").
+- [ ] Firefox MV3 (event page): resume from stored data exists now (ROADMAP 5), so a suspended event page costs at
+  most the segments in flight. Still needed: keep the event page awake while a download runs (a `runtime.connect`
+  port from the popup or an alarm does not suffice; a keepalive while Workers run), resume the downloads at the
+  next wake-up without a click (today Resume is a user action), store the per-tab detections, and a "grant access"
+  flow for optional host permissions (see PERMISSIONS.md, "why MV2", and PORTING.md).
 - [x] Test control API only in test builds (`STREAMDL_TEST=1`), checked by `pnpm release-check`. (2026-12-05)
 - [x] Firefox for Android readiness without a phone (docs/ANDROID.md): API audit against MDN browser-compat-data,
   feature checks (`src/js/caps.ts`) for contextMenus, commands, windows, downloads (`downloads.show/open/search`),
