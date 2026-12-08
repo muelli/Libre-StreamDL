@@ -48,7 +48,7 @@ import { DownloadStates } from "../../DownloadStates";
 import { applyTheme, localize, t } from "../../i18n";
 import { HISTORY_KEY, loadHistory, type HistoryEntry } from "../../history";
 import { isBlocked, loadRules, normDomain, RULES_KEY, saveRules } from "../../hiderules";
-import { api, has, loadTestSwitch } from "../../caps";
+import { api, has, loadCaps } from "../../caps";
 
 type View = "tab" | "all" | "downloads" | "history";
 interface Entry {
@@ -757,7 +757,7 @@ function onSignal(signal: any) {
 
 async function main() {
   // Test builds: the tests can remove APIs (caps.ts). Then draw again.
-  await loadTestSwitch(() => { for (const e of entries.values()) upsert(e); drawHistory(); });
+  await loadCaps(() => { for (const e of entries.values()) upsert(e); drawHistory(); });
   localize();
   try {
     applyTheme(String((await browser.storage.local.get("theme")).theme ?? ""));

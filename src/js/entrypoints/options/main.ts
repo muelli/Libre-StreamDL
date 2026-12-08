@@ -31,7 +31,7 @@ import {
   checkRule, exportRules, LIMITS, loadRules, newRuleId, normDomain, parseRulesFile, PRESET, RULES_KEY, saveRules,
   type HideRule, type RuleError, type Rules
 } from "../../hiderules";
-import { has, loadTestSwitch } from "../../caps";
+import { has, loadCaps } from "../../caps";
 import { ACTIVE_KEY, loadActive } from "../../history";
 
 const form = document.querySelector<HTMLFormElement>("#settings")!;
@@ -331,7 +331,7 @@ function applyCaps() {
 
 async function main() {
   // Test builds: the tests can remove APIs. Then the page changes at once.
-  await loadTestSwitch(applyCaps);
+  await loadCaps(applyCaps);
   localize();
   show(await loadSettings());
   // The shortcut list is not awaited: a problem with it must not stop the settings.

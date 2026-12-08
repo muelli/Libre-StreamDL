@@ -39,8 +39,29 @@ function lookup(path: string): any {
   return node;
 }
 
+/**
+ * Firefox for Android 162 has the `downloads` namespace but its functions fail with "Not implemented", and
+ * `downloads.download` never answers. `probeDownloads` finds this out once. Then the API counts as missing.
+ */
+let downloadsStub = false;
+let probe: Promise<void> | undefined;
+export function probeDownloads(again = false): Promise<void> {
+  if (again)
+    probe = undefined;
+  return probe ??= (async () => {
+    downloadsStub = false;
+    try {
+      await lookup("downloads.search")?.({ limit: 1 });
+    } catch (e: any) {
+      downloadsStub = /not implemented/i.test(String(e?.message ?? e));
+    }
+  })();
+}
+
 /** The API object or function at `path` ("downloads.show"), or undefined when the browser does not have it. */
 export function api(path: string): any {
+  if (downloadsStub && (path === "downloads" || path.startsWith("downloads.")))
+    return undefined;
   if (__STREAMDL_TEST__ && [...removed].some(r => path === r || path.startsWith(r + ".")))
     return undefined;
   try {
@@ -84,4 +105,10 @@ export async function loadTestSwitch(changed?: () => void): Promise<void> {
       }
     });
   }
+}
+
+/** Page start: the probe and the test switch. `changed` runs when the list of missing APIs changes. */
+export async function loadCaps(changed?: () => void): Promise<void> {
+  await probeDownloads();
+  await loadTestSwitch(changed);
 }

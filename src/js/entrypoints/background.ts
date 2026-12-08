@@ -47,7 +47,7 @@ declare const chrome: any;
 import type { EngineHost } from "../engine/hooks";
 import { loadSettings, type Settings } from "../settings";
 import { addHistory, clearHistory, loadActive, loadHistory, removeHistory, saveActive, type HistoryEntry } from "../history";
-import { api, apply as applyMissing, has, loadTestSwitch, report as capsReport } from "../caps";
+import { api, apply as applyMissing, has, loadCaps, probeDownloads, report as capsReport } from "../caps";
 import { EMPTY_RULES, isBlocked, loadRules as loadHideRules, Matcher, RULES_KEY, saveRules, type Rules } from "../hiderules";
 // Vite sets this (wxt.config.ts). It is true only in test builds (build-chrome.sh, tests/test_firefox.py).
 declare const __STREAMDL_TEST__: boolean;
@@ -235,6 +235,7 @@ function onSavePort(port: Browser.runtime.Port) {
 }
 
 async function saveBlob(url: string, filename: string): Promise<number | undefined> {
+  await probeDownloads();
   if (!has("downloads") || typeof api("downloads.download") !== "function")
     return saveByPage(url, filename);
   const settings = await loadSettings();
@@ -800,7 +801,7 @@ export default defineBackground(() => {
   Log(LogType.TRACE, "#SW", "background started");
   void reloadRules();
   // Test builds can remove APIs here, before the menus are made (tests simulate Firefox for Android).
-  void loadTestSwitch(() => void testSwitched()).then(loadPrefs).then(setupMenus);
+  void loadCaps(() => void testSwitched()).then(loadPrefs).then(setupMenus);
   // Listeners at the top level: a service worker that an event wakes must have them at once.
   action().onClicked.addListener((tab: any) => void onActionClick(tab));
   api("contextMenus")?.onClicked.addListener((info: any, tab: any) => void onMenu(info, tab));
@@ -1125,6 +1126,8 @@ export default defineBackground(() => {
     commands: () => api("commands")?.getAll() ?? [],
     /** The optional APIs (caps.ts) as the code sees them. */
     caps: () => capsReport(),
+    /** Probe `downloads` again (the tests make `downloads.search` fail like Firefox for Android 162). */
+    reprobe: async () => { await probeDownloads(true); return capsReport(); },
     /** Removes APIs as Firefox for Android lacks them (caps.ts). Stored: a new background starts without them. */
     setMissing: async (list: string[]) => {
       await browser.storage.local.set({ __streamdlTestMissing: list });

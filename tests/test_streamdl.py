@@ -3615,6 +3615,24 @@ with sync_playwright() as p:
         caps = api("setMissing", [])
         check(all(caps.values()), "switch off: all APIs back", str(caps))
         check(bool(wait_for(lambda: len(api("menus")) == 3, 5)), "switch off: the three menu entries again", str(api("menus")))
+        print("\n=== downloads namespace that is a stub (Firefox for Android 162: search says 'Not implemented', download never answers)")
+        sw.evaluate("() => { globalThis.__realSearch = chrome.downloads.search;"
+                    " chrome.downloads.search = () => Promise.reject(new Error('Not implemented')); }")
+        caps = api("reprobe")
+        check(not caps["downloads"] and not caps["downloads.search"] and not caps["downloads.show"],
+              "stub: the probe makes the downloads API count as missing", str(caps))
+        if me:
+            with ctx.expect_page(timeout=30_000) as pinfo:
+                api("start", me["id"])
+            sp = pinfo.value
+            check("/save.html?s=" in sp.url, "stub: the save page opens instead of a download that never ends", sp.url)
+            sp.locator("#saveLink").wait_for(state="visible", timeout=10_000)
+            sp.close()
+            check(wait_state(me["id"], "FAILED", 10_000), "stub: tab closed without a tap -> FAILED")
+        sw.evaluate("() => { chrome.downloads.search = globalThis.__realSearch; }")
+        caps = api("reprobe")
+        check(all(caps.values()), "stub: the real API is back after a new probe", str(caps))
+
         hp.close()
         errors = [l for l in api("logs", 5000) if " - ERROR - " in l and "save page was closed" not in l]
         check(not errors, "mobile: no ERROR lines in the trace log (except the expected closed save page)",
