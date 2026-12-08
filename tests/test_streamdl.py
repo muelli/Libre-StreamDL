@@ -41,8 +41,9 @@ ap.add_argument("--only-output", action="store_true", help="only the output form
 ap.add_argument("--only-sites", action="store_true",
                 help="only the site rules, grouping, audio language, URL change, live edge, download from URL and batch section; implies --quick")
 ap.add_argument("--only-rules", action="store_true", help="only the hide rules and sites without detection; implies --quick")
+ap.add_argument("--only-actions", action="store_true", help="only the toolbar button, context menu and shortcuts; implies --quick")
 args = ap.parse_args()
-args.quick = args.quick or args.only_output or args.only_sites or args.only_rules
+args.quick = args.quick or args.only_output or args.only_sites or args.only_rules or args.only_actions
 
 FAILURES: list[str] = []
 
@@ -998,7 +999,7 @@ open(os.path.join(args.fixtures, "std", "master3.m3u8"), "w").write("\n".join([
 print("fixtures:", args.fixtures, f"({sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(args.fixtures) for f in fs) // 1024} kB)")
 BIG_URL = "big/index.m3u8"
 big_dir = os.path.join(args.fixtures, "big")
-if not args.only_sites and not args.only_rules:
+if not args.only_sites and not args.only_rules and not args.only_actions:
     print("generating the big fixture (about 300 MB, deleted at exit) ...", flush=True)
     make_big_fixture(big_dir)
     atexit.register(shutil.rmtree, big_dir, True)
@@ -1245,7 +1246,7 @@ with sync_playwright() as p:
     def listing():
         return sw.evaluate("() => globalThis.__streamdl.list()")
 
-    if args.quick and not args.only_sites and not args.only_rules:
+    if args.quick and not args.only_sites and not args.only_rules and not args.only_actions:
         # Later sections need std and the DRM-marked MPD.
         for name, entry, n in [x for x in SCENARIOS if x[0] in ("std", "dashdrm")]:
             pg = ctx.new_page()
@@ -2565,6 +2566,174 @@ with sync_playwright() as p:
         errors = [l for l in api("logs", 5000) if " - ERROR - " in l]
         check(not errors, "rules: no ERROR lines in the trace log", "\n    " + "\n    ".join(e[:300] for e in errors[:8]))
 
+    def actions_sections():
+        """Toolbar button (quick download), context menu and keyboard shortcuts. Native menus and keys cannot be
+        clicked from Playwright: the test API calls the handlers of the real listeners."""
+        api("clearLogs")
+        denied0 = media_log["denied"]
+        popup_url = f"chrome-extension://{ext_id}/popup.html"
+
+        def list_targets(cdp):
+            return [t_ for t_ in cdp.send("Target.getTargets")["targetInfos"] if t_["url"].startswith(popup_url)]
+
+        def close_lists():
+            # The toolbar popup is not a Playwright page. CDP sees it.
+            helper = ctx.new_page()
+            cdp = ctx.new_cdp_session(helper)
+            try:
+                for t_ in list_targets(cdp):
+                    cdp.send("Target.closeTarget", {"targetId": t_["targetId"]})
+                wait_for(lambda: api("lists") == 0, 5)
+            finally:
+                cdp.detach()
+                helper.close()
+
+        def list_opened(r, tab: int, label: str):
+            # openPopup needs a focused window. Else the list opens as a small window with ?tab=.
+            ok = r in ("popup", "window") and bool(wait_for(lambda: api("lists") > 0, 5))
+            check(ok, f"{label}: the list opens ({r})", f"{r}, {api('lists')} lists connected")
+
+        def det(key: str):
+            pg_ = ctx.new_page()
+            expect = {"plain": {"det/a.mp4"}, "source": {"det/b.mp4"}, "links": {"det/f.mp4", "det/e.mp3"}}[key]
+            tab, got = det_page(pg_, key, expect)
+            return pg_, tab, got
+
+        print("\n=== toolbar button, context menu, keyboard shortcuts: registration and defaults")
+        cfg = api("settings")
+        check(cfg["toolbarClick"] == "popup" and cfg["contextMenu"] is True, "actions: defaults (click opens the list, context menu on)", str(cfg))
+        menus = {m["id"]: m for m in api("menus")}
+        check(list(menus) == ["streamdl-this", "streamdl-all", "streamdl-list"], "menu: three entries registered", str(list(menus)))
+        if len(menus) == 3:
+            check(menus["streamdl-this"]["title"] == "Download this video with StreamDL" and menus["streamdl-this"]["contexts"] == ["video", "audio", "link"],
+                  "menu: 'Download this video with StreamDL' on video, audio and links", str(menus["streamdl-this"]))
+            check(menus["streamdl-all"]["title"] == "Download all videos on this page" and "page" in menus["streamdl-all"]["contexts"],
+                  "menu: 'Download all videos on this page' on the page", str(menus["streamdl-all"]))
+            check(menus["streamdl-list"]["title"] == "Open StreamDL list" and "action" in menus["streamdl-list"]["contexts"],
+                  "menu: 'Open StreamDL list' on the page and on the toolbar button", str(menus["streamdl-list"]))
+        cmds = {c["name"]: c for c in api("commands")}
+        check(set(cmds) == {"_execute_action", "open-list", "download-first", "download-all"}, "commands: four shortcuts declared", str(sorted(cmds)))
+        keys = {n: c.get("shortcut", "") for n, c in cmds.items()}
+        want = {"_execute_action": "Alt+Shift+S", "open-list": "Alt+Shift+L", "download-first": "Alt+Shift+D", "download-all": "Alt+Shift+P"}
+        check(all(keys.get(n) in (k, "") for n, k in want.items()) and any(keys.values()), "commands: default keys Alt+Shift+S/L/D/P", str(keys))
+
+        print("\n=== toolbar button: click opens the list (default)")
+        p1, t1, g1 = det("plain")
+        a = g1.get("det/a.mp4")
+        check(api("popup", t1).endswith("/popup.html") and api("quickItem", t1) is None, "default: the tab has the popup", api("popup", t1))
+        list_opened(api("actionClick", t1), t1, "default click")
+        close_lists()
+        check(a is not None and api("get", a["id"])["state"] == 1, "default click: nothing downloads")
+
+        print("\n=== options: quick download and the context menu switch")
+        op = ctx.new_page()
+        op.on("pageerror", lambda e: FAILURES.append("options page error: " + str(e)))
+        op.goto(f"chrome-extension://{ext_id}/options.html")
+        op.wait_for_selector("#toolbarClick")
+        rows = {r.get_attribute("data-command"): r.locator("code").text_content() for r in op.locator("#shortcuts li").all()}
+        check(set(rows) == set(want), "options: the shortcuts are listed", str(rows))
+        check(op.locator("#shortcutSettings").is_visible(), "options: a button opens the browser's shortcut settings")
+        op.locator("#toolbarClick").select_option("quick")
+        check(bool(wait_for(lambda: api("settings")["toolbarClick"] == "quick", 5)), "options: quick download stored")
+        op.reload()
+        op.wait_for_selector("#toolbarClick")
+        check(op.locator("#toolbarClick").input_value() == "quick", "options: the setting stays after a reload")
+
+        print("\n=== quick download: one item downloads on a click, two items open the list")
+        check(bool(wait_for(lambda: api("popup", t1) == "" and a and api("quickItem", t1) == a["id"], 5)),
+              "quick: a tab with one item has no popup (the click comes to the background)", repr(api("popup", t1)))
+        if a:
+            before = {d["id"] for d in api("downloads")}
+            r = api("actionClick", t1)
+            check(r == f"started {a['id']}", "quick: the click starts the only item", str(r))
+            check(wait_state(a["id"], "COMPLETED", 30_000), "quick: the item downloads with the default choices")
+            new = wait_for(lambda: [d for d in api("downloads") if d["id"] not in before and d["state"] == "complete"], 10) or []
+            check(len(new) == 1, "quick: one file saved", str(new))
+            check(bool(wait_for(lambda: api("popup", t1).endswith("/popup.html"), 5)), "quick: after the start a click opens the list again", api("popup", t1))
+            list_opened(api("actionClick", t1), t1, "quick, finished item")
+            close_lists()
+        p2, t2, g2 = det("links")
+        time.sleep(0.5)
+        check(api("popup", t2).endswith("/popup.html") and api("quickItem", t2) is None, "quick: a tab with two items keeps the popup", api("popup", t2))
+        list_opened(api("actionClick", t2), t2, "quick, two items")
+        close_lists()
+        check(all(i["state"] == 1 for i in g2.values()) and all(api("get", i["id"])["state"] == 1 for i in g2.values()), "quick, two items: nothing downloads")
+
+        print("\n=== context menu: the handler downloads the right item")
+        p1.close()   # tabIdOf finds the first tab with the URL
+        p3, t3, g3 = det("plain")
+        check(bool(wait_for(lambda: api("popup", t3) == "", 5)), "open list: the quick tab has no popup")
+        r = api("menuClick", {"menuItemId": "streamdl-list", "pageUrl": p3.url}, t3)
+        list_opened(r, t3, "menu 'Open StreamDL list' on a quick tab")
+        check(api("popup", t3).endswith("/popup.html"), "open list: the popup is on while the list is open", api("popup", t3))
+        close_lists()
+        check(bool(wait_for(lambda: api("popup", t3) == "", 5)), "open list: the quick download comes back when the list closes", repr(api("popup", t3)))
+        r = api("menuClick", {"menuItemId": "streamdl-all", "pageUrl": p2.url}, t2)
+        ids2 = sorted(i["id"] for i in g2.values())
+        check(r == "started " + ",".join(map(str, ids2)), "menu 'Download all videos on this page': both items start, oldest first", str(r))
+        for i in ids2:
+            check(wait_state(i, "COMPLETED", 30_000), f"menu all: item {i} COMPLETED")
+        p2.close()
+        p4, t4, g4 = det("source")
+        b = g4.get("det/b.mp4")
+        r = api("menuClick", {"menuItemId": "streamdl-this", "srcUrl": M + "det/b.mp4?player=1", "pageUrl": p4.url, "mediaType": "video"}, t4)
+        check(b is not None and r == f"started {b['id']}", "menu 'Download this video' on the <video>: the item of the element starts (query ignored)", str(r))
+        if b:
+            check(wait_state(b["id"], "COMPLETED", 30_000), "menu this (video): COMPLETED")
+        p5, t5, g5 = det("links")
+        f = g5.get("det/f.mp4")
+        r = api("menuClick", {"menuItemId": "streamdl-this", "linkUrl": M + "det/f.mp4", "pageUrl": p5.url}, t5)
+        check(f is not None and r == f"started {f['id']}", "menu this on a media link: the listed item of the link starts", str(r))
+        check(api("get", g5["det/e.mp3"]["id"])["state"] == 1, "menu this on a link: the other item stays")
+        n0 = len(listing())
+        r = api("menuClick", {"menuItemId": "streamdl-this", "linkUrl": M + "det/c.mp4", "pageUrl": p5.url}, t5)
+        pasted = next((i for i in listing() if i["url"] == M + "det/c.mp4" and i["tabId"] == -1), None)
+        check(pasted is not None and pasted["via"] == "paste" and r == f"started {pasted['id']}",
+              "menu this on an unknown link: added by 'Download from URL' and started", f"{r} {pasted}")
+        if pasted:
+            check(wait_state(pasted["id"], "COMPLETED", 30_000), "menu this (unknown link): COMPLETED (the page is the Referer)")
+        r = api("menuClick", {"menuItemId": "streamdl-this", "linkUrl": f"http://127.0.0.1:{page_port}/det.html?k=plain", "pageUrl": p5.url}, t5)
+        check(r == "not media", "menu this on a link to a web page: nothing is added", str(r))
+        check(len(listing()) == n0 + 1, "menu this: only the media link was added")
+
+        print("\n=== keyboard shortcuts: the command handler")
+        p5.close()
+        p6, t6, g6 = det("links")
+        ids6 = sorted(i["id"] for i in g6.values())
+        r = api("command", "download-first", t6)
+        check(r == f"started {ids6[0]}", "command download-first: the first item of the tab starts", str(r))
+        wait_for(lambda: api("get", ids6[0])["state"] != 1, 5)
+        r = api("command", "download-all", t6)
+        check(r == f"started {ids6[1]}", "command download-all: the other ready item starts", str(r))
+        for i in ids6:
+            check(wait_state(i, "COMPLETED", 30_000), f"commands: item {i} COMPLETED")
+        list_opened(api("command", "open-list", t6), t6, "command open-list")
+        close_lists()
+        check(api("command", "download-first", t6) == "none", "command download-first: nothing ready, nothing starts")
+
+        print("\n=== the setting hides the context menu")
+        op.locator("#contextMenu").uncheck()
+        check(bool(wait_for(lambda: api("settings")["contextMenu"] is False and api("menus") == [], 5)), "menu off: no entry registered", str(api("menus")))
+        op.locator("#contextMenu").check()
+        check(bool(wait_for(lambda: len(api("menus")) == 3, 5)), "menu on again: three entries", str(api("menus")))
+        op.locator("#toolbarClick").select_option("popup")
+        check(bool(wait_for(lambda: api("popup", t3).endswith("/popup.html"), 5)), "quick off: the tab gets its popup back", repr(api("popup", t3)))
+        op.close()
+        for pg_ in (p3, p4, p6):
+            pg_.close()
+        check(scratch_empty() == [], "actions: no scratch left", str(api("scratch")))
+        errors = [l for l in api("logs", 5000) if " - ERROR - " in l]
+        check(not errors, "actions: no ERROR lines in the trace log", "\n    " + "\n    ".join(e[:300] for e in errors[:8]))
+        check(media_log["denied"] == denied0, "actions: no request refused by the media origin", str(media_log["denied_urls"][-3:]))
+
+    if args.only_actions:
+        actions_sections()
+        ctx.close()
+        shutil.rmtree(profile, ignore_errors=True)
+        shutil.rmtree(dl_dir, ignore_errors=True)
+        print("\n" + ("ALL PASSED" if not FAILURES else f"{len(FAILURES)} FAILED:\n  - " + "\n  - ".join(FAILURES)))
+        sys.exit(1 if FAILURES else 0)
+
     if args.only_rules:
         rules_sections()
         ctx.close()
@@ -3019,6 +3188,7 @@ with sync_playwright() as p:
     new_sections()
     sites_sections()
     rules_sections()
+    actions_sections()
     ctx.close()
 
 if not args.keep:

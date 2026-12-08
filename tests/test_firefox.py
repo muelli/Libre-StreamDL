@@ -656,6 +656,49 @@ try:
         time.sleep(2)
         chk(sitems() == {"det/c.mp4"}, "spa (Firefox): list stays right", str(sitems()))
 
+        # Toolbar button, context menu, shortcuts (MV2: browserAction, contextMenus, commands). The test API calls the handlers.
+        menus = ok_(api("menus")) or []
+        chk([m["id"] for m in menus] == ["streamdl-this", "streamdl-all", "streamdl-list"] and "browser_action" in menus[-1]["contexts"],
+            "menu (Firefox): three entries, 'Open StreamDL list' also on the toolbar button", str(menus))
+        cmds = {c["name"]: c.get("shortcut") for c in ok_(api("commands")) or []}
+        chk(cmds == {"_execute_browser_action": "Alt+Shift+S", "open-list": "Alt+Shift+L", "download-first": "Alt+Shift+D", "download-all": "Alt+Shift+P"},
+            "commands (Firefox): four shortcuts with the default keys", str(cmds))
+        api("__set", {"toolbarClick": "quick"})
+        drv.get(f"http://127.0.0.1:{PORT}/det.html?k=plain")
+        wait_for(lambda: "[" in drv.title, 15)
+        qtab = ok_(api("tabIdOf", "det.html?k=plain"))
+        qitems = lambda: [i for i in (ok_(api("list")) or []) if i["tabId"] == qtab]
+        wait_for(lambda: len(qitems()) == 1 and qitems()[0]["state"] == 1, 10)
+        q = qitems()
+        # Without a user action, Firefox opens the list as a window. Thus click only when one item is listed.
+        chk(len(q) == 1, "quick (Firefox): one item", str(q))
+        if len(q) == 1:
+            chk(wait_for(lambda: ok_(api("popup", qtab)) == "", 5), "quick (Firefox): the tab with one item has no popup", repr(ok_(api("popup", qtab))))
+            r = ok_(api("actionClick", qtab))
+            chk(r == f"started {q[0]['id']}", "quick (Firefox): the click starts the only item", str(r))
+            chk(state(q[0]["id"], "COMPLETED", 30000), "quick (Firefox): COMPLETED")
+            chk(wait_for(lambda: (ok_(api("popup", qtab)) or "").endswith("/popup.html"), 5), "quick (Firefox): after the start the click opens the list")
+            api("remove", q[0]["id"])
+        drv.get(f"http://127.0.0.1:{PORT}/det.html?k=links")
+        wait_for(lambda: "[" in drv.title, 15)
+        wait_for(lambda: len(qitems()) == 2, 10)
+        time.sleep(1)
+        ids = sorted(i["id"] for i in qitems())
+        chk(len(ids) == 2 and (ok_(api("popup", qtab)) or "").endswith("/popup.html"), "quick (Firefox): a tab with two items keeps the popup", str(ids))
+        if len(ids) == 2:
+            r = ok_(api("command", "download-first", qtab))
+            chk(r == f"started {ids[0]}", "command download-first (Firefox): the first item starts", str(r))
+            wait_for(lambda: (ok_(api("get", ids[0])) or {}).get("state") != 1, 5)
+            r = ok_(api("menuClick", {"menuItemId": "streamdl-all", "pageUrl": drv.current_url}, qtab))
+            chk(r == f"started {ids[1]}", "menu 'Download all videos on this page' (Firefox): the other item starts", str(r))
+            for i in ids:
+                chk(state(i, "COMPLETED", 30000), f"commands/menu (Firefox): item {i} COMPLETED")
+                api("remove", i)
+        api("__set", {"contextMenu": False})
+        chk(wait_for(lambda: ok_(api("menus")) == [], 5), "menu off (Firefox): no entry registered", str(ok_(api("menus"))))
+        api("__set", {"toolbarClick": "popup", "contextMenu": True})
+        chk(wait_for(lambda: len(ok_(api("menus")) or []) == 3, 5), "menu on again (Firefox): three entries")
+
         errs = [l for l in (ok_(api("logs", 3000)) or []) if " - ERROR - " in l]
         chk(not errs, "no ERROR lines in the trace log", "\n".join(errs[:5]))
         print("RESULT:", "OK" if not fails else f"FAILED ({len(fails)}): " + "; ".join(fails))
