@@ -495,6 +495,7 @@ try:
             print(("  ok    " if cond else "  FAIL  ") + what + (f"  [{detail}]" if detail and not cond else ""), flush=True)
             if not cond:
                 fails.append(what + (f" [{detail}]" if detail else ""))
+            return cond
 
         def ok_(r):
             return (r or {}).get("ok")
@@ -524,6 +525,11 @@ try:
 
         def files():
             return sorted(f for f in os.listdir(dls) if not f.endswith(".part"))
+
+        def trace(*keys, n=400):
+            for l in (ok_(api("logs", n)) or [])[-n:]:
+                if not keys or any(k in l for k in keys):
+                    print("    [trace]", l[:300])
 
         total = sum(os.path.getsize(os.path.join(fx, f)) for f in os.listdir(fx) if f.endswith(".ts"))
         tid = ok_(api("tabIdOf", "page.html"))
@@ -694,7 +700,8 @@ try:
         wait_for(lambda: "[" in drv.title, 15)
         stab = ok_(api("tabIdOf", "det.html?k=spa"))
         sitems = lambda: {i["url"][len(pre):] for i in (ok_(api("list")) or []) if i["tabId"] == stab}
-        chk(wait_for(lambda: sitems() == {"det/a.mp4"}, 30), "spa (Firefox): first video listed", str(sitems()))
+        if not chk(wait_for(lambda: sitems() == {"det/a.mp4"}, 30), "spa (Firefox): first video listed", f"{sitems()} tab {stab}"):
+            trace(n=150)
         time.sleep(2.5)   # items younger than the SPA grace stay after a URL change
         drv.execute_script("go()")
         chk(wait_for(lambda: sitems() == {"det/c.mp4"}, 10), "spa (Firefox): pushState drops the old item, lists the new video", str(sitems()))
@@ -720,7 +727,8 @@ try:
         wait_for(lambda: [i["state"] for i in qitems()] == [1], 30)
         q = qitems()
         # Without a user action, Firefox opens the list as a window. Thus click only when one item is listed.
-        chk(len(q) == 1, "quick (Firefox): one item", str(q))
+        if not chk(len(q) == 1, "quick (Firefox): one item", f"{q} tab {qtab}"):
+            trace(n=150)
         if len(q) == 1:
             chk(wait_for(lambda: ok_(api("popup", qtab)) == "", 5), "quick (Firefox): the tab with one item has no popup", repr(ok_(api("popup", qtab))))
             r = ok_(api("actionClick", qtab))
