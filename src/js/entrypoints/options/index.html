@@ -65,6 +65,13 @@
           <p class="hint" data-i18n="optHistoryHint">Stored only in this browser. Off deletes the history.</p>
           <label class="row check" for="liveFromStart"><input id="liveFromStart" name="liveFromStart" type="checkbox" /> <span data-i18n="optLiveFromStart">Record live streams from the start of the time-shift window</span></label>
           <p class="hint" data-i18n="optLiveFromStartHint">Off: a live recording starts at the live edge.</p>
+          <label class="row" for="keepPartialDays"><span data-i18n="optKeepPartialDays">Keep partial downloads (days)</span>
+            <input id="keepPartialDays" name="keepPartialDays" type="number" min="1" max="365" /></label>
+          <label class="row" for="keepPartialMB"><span data-i18n="optKeepPartialMB">Space for partial downloads (MB)</span>
+            <input id="keepPartialMB" name="keepPartialMB" type="number" min="0" max="1048576" /></label>
+          <p class="hint" data-i18n="optKeepPartialHint">After a browser or extension restart, an interrupted download continues from these files. Stored only in this browser.</p>
+          <p class="hint" id="keptRow"><span id="keptInfo"></span>
+            <button type="button" id="clearKept" data-i18n="optClearKept">Delete kept partial downloads</button></p>
         </fieldset>
         <fieldset>
           <legend data-i18n="optDetection">Detection</legend>

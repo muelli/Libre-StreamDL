@@ -32,6 +32,7 @@ import {
   type HideRule, type RuleError, type Rules
 } from "../../hiderules";
 import { has, loadTestSwitch } from "../../caps";
+import { ACTIVE_KEY, loadActive } from "../../history";
 
 const form = document.querySelector<HTMLFormElement>("#settings")!;
 const field = <T extends HTMLElement = HTMLInputElement>(name: string) => form.querySelector<T>(`[name="${name}"]`)!;
@@ -52,6 +53,8 @@ function show(s: Settings) {
   field<HTMLSelectElement>("toolbarClick").value = s.toolbarClick;
   field("contextMenu").checked = s.contextMenu;
   field("thumbnails").checked = s.thumbnails;
+  field("keepPartialDays").value = String(s.keepPartialDays);
+  field("keepPartialMB").value = String(s.keepPartialMB);
   example(s);
   applyTheme(s.theme);
 }
@@ -77,7 +80,9 @@ function read(): Settings {
     avOutput: field<HTMLSelectElement>("avOutput").value,
     toolbarClick: field<HTMLSelectElement>("toolbarClick").value,
     contextMenu: field("contextMenu").checked,
-    thumbnails: field("thumbnails").checked
+    thumbnails: field("thumbnails").checked,
+    keepPartialDays: field("keepPartialDays").value,
+    keepPartialMB: field("keepPartialMB").value
   });
 }
 
@@ -252,6 +257,27 @@ async function wireRules() {
   });
 }
 
+// ---- kept partial downloads (Engine.recover) ------------------------------------------------------------------------
+// The engine stores them with the running downloads. Only the engine deletes them, so the button asks the background.
+
+async function drawKept() {
+  const kept = (await loadActive()).filter(r => r.state === "INTERRUPTED" && r.kept);
+  const mb = kept.reduce((n, r) => n + r.kept!.bytes, 0) / 1e6;
+  $("#keptInfo").textContent = t("optKeptInfo", kept.length, mb.toFixed(1));
+  $<HTMLButtonElement>("#clearKept").disabled = kept.length === 0;
+}
+
+function wireKept() {
+  void drawKept();
+  browser.storage.onChanged.addListener((c: any, area: string) => {
+    if (area === "local" && c[ACTIVE_KEY])
+      void drawKept();
+  });
+  $("#clearKept").addEventListener("click", () => {
+    void browser.runtime.sendMessage({ type: "clearKept" }).catch(e => console.error("clearKept:", e));
+  });
+}
+
 // ---- keyboard shortcuts (manifest "commands") -----------------------------------------------------------------------
 
 const COMMAND_TEXT: Record<string, string> = {
@@ -311,6 +337,7 @@ async function main() {
   // The shortcut list is not awaited: a problem with it must not stop the settings.
   applyCaps();
   await wireRules();
+  wireKept();
   form.addEventListener("change", () => void save());
   form.addEventListener("input", ev => { if ((ev.target as HTMLElement).id === "filenameTemplate" || (ev.target as HTMLElement).id === "subfolder") example(read()); });
   form.addEventListener("submit", ev => { ev.preventDefault(); void save(); });

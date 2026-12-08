@@ -64,7 +64,13 @@ interface Entry {
   hidden?: string;
   /** JPEG data URL from the page, or null. */
   thumb?: string | null;
+  /** Interrupted with kept data: Retry continues it. */
+  kept?: { done: number, total: number, bytes: number } | null;
+  /** Why the last start began from zero: "changed", "live", "gone", or "". */
+  notice?: string;
 }
+
+const NOTICES: Record<string, string> = { changed: "noticeChanged", live: "noticeLive", gone: "noticeGone" };
 
 const S = DownloadStates;
 const ACTIVE = new Set([S.INITIALIZING, S.STARTED, S.PAUSED, S.QUEUED]);
@@ -256,8 +262,11 @@ function draw(el: HTMLElement, e: Entry) {
   el.querySelector<HTMLElement>(".pickers")!.hidden = v.hidden && a.hidden && sub.hidden && fmt.hidden && ao.hidden && av.hidden;
 
   const err = el.querySelector<HTMLElement>(".error")!;
-  err.hidden = !(e.state === S.FAILED && e.error);
-  err.textContent = e.state === S.FAILED ? e.error : "";
+  const resumable = e.state === S.FAILED && !!e.kept && e.error.startsWith("Interrupted, can resume");
+  const notice = e.state !== S.FAILED && e.notice && NOTICES[e.notice] ? t(NOTICES[e.notice]) : "";
+  err.hidden = !(e.state === S.FAILED && e.error) && !notice;
+  err.textContent = resumable ? t("keptResumable", e.kept!.done, e.kept!.total, bytes(e.kept!.bytes)) : e.state === S.FAILED ? e.error : notice;
+  err.classList.toggle("notice", !!notice);
 
   const show = (action: string, on: boolean) => { el.querySelector<HTMLElement>(`[data-action="${action}"]`)!.hidden = !on; };
   const finished = [S.COMPLETED, S.STOPPED].includes(e.state);
@@ -268,6 +277,7 @@ function draw(el: HTMLElement, e: Entry) {
   show("stop", e.live && [S.STARTED, S.PAUSED].includes(e.state) && !saving);
   show("cancel", ACTIVE.has(e.state));
   show("retry", e.state === S.FAILED && e.startable && !e.protected);
+  el.querySelector('[data-action="retry"] span')!.textContent = t(resumable ? "resume" : "retry");
   // Firefox for Android: maybe no downloads.show (docs/ANDROID.md).
   show("show", finished && e.downloadId !== undefined && e.downloadId !== null && has("downloads.show"));
   show("rename", !saving && !finished);

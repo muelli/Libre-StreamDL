@@ -216,6 +216,7 @@ button { font: inherit; color: inherit; }
   font-size: 12px;
   word-break: break-word;
 }
+.error.notice { background: none; color: var(--muted); padding: 0; }
 
 .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin: 6px 0 0 23px; }
 

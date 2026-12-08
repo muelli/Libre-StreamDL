@@ -592,5 +592,32 @@
  },
  "optNoDownloadsApi": {
   "message": "This browser has no downloads API. For each file, StreamDL opens a page with a link that saves it in the download folder of the browser."
+ },
+ "keptResumable": {
+  "message": "Interrupted, can resume ($1 of $2 segments, $3 kept)"
+ },
+ "noticeChanged": {
+  "message": "The playlist changed since the interruption: the download started again from zero."
+ },
+ "noticeLive": {
+  "message": "A live stream cannot continue: the recording started again."
+ },
+ "noticeGone": {
+  "message": "The kept partial data is gone: the download started again from zero."
+ },
+ "optKeepPartialDays": {
+  "message": "Keep partial downloads (days)"
+ },
+ "optKeepPartialMB": {
+  "message": "Space for partial downloads (MB)"
+ },
+ "optKeepPartialHint": {
+  "message": "After a browser or extension restart, an interrupted download continues from these files. They stay only in this browser. The oldest go first when the space is full."
+ },
+ "optClearKept": {
+  "message": "Delete kept partial downloads"
+ },
+ "optKeptInfo": {
+  "message": "Kept partial downloads: $1 ($2 MB)"
  }
 }

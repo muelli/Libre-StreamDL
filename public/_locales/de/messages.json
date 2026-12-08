@@ -592,5 +592,32 @@
  },
  "optNoDownloadsApi": {
   "message": "Dieser Browser hat keine Download-Schnittstelle. Für jede Datei öffnet StreamDL eine Seite mit einem Link, der sie im Download-Ordner des Browsers speichert."
+ },
+ "keptResumable": {
+  "message": "Unterbrochen, kann fortgesetzt werden ($1 von $2 Segmenten, $3 behalten)"
+ },
+ "noticeChanged": {
+  "message": "Die Playlist hat sich seit der Unterbrechung geändert: Der Download begann neu."
+ },
+ "noticeLive": {
+  "message": "Ein Livestream kann nicht fortgesetzt werden: Die Aufnahme begann neu."
+ },
+ "noticeGone": {
+  "message": "Die behaltenen Teildaten sind weg: Der Download begann neu."
+ },
+ "optKeepPartialDays": {
+  "message": "Teil-Downloads behalten (Tage)"
+ },
+ "optKeepPartialMB": {
+  "message": "Platz für Teil-Downloads (MB)"
+ },
+ "optKeepPartialHint": {
+  "message": "Nach einem Neustart des Browsers oder der Erweiterung setzt ein unterbrochener Download mit diesen Dateien fort. Sie bleiben nur in diesem Browser. Ist der Platz voll, gehen die ältesten zuerst."
+ },
+ "optClearKept": {
+  "message": "Behaltene Teil-Downloads löschen"
+ },
+ "optKeptInfo": {
+  "message": "Behaltene Teil-Downloads: $1 ($2 MB)"
  }
 }
