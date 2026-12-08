@@ -389,7 +389,8 @@ function drawProgress(el: HTMLElement, e: Entry) {
     value = Number.isFinite(p.muxPercent) ? p.muxPercent : null;
     line = t("writingFile") + (value !== null ? " " + Math.round(value * 100) + "%" : "");
   } else if (p.phase === "save") {
-    line = t("savingFile");
+    // Without a downloads API the user must tap the link on the save page (docs/ANDROID.md).
+    line = t(has("downloads") ? "savingFile" : "savingFileTab");
     value = null;
   } else if (e.state === S.PAUSED) {
     line = [t("statePaused"), done + (of ? " " + of : "")].join(" · ");

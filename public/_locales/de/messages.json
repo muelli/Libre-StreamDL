@@ -179,6 +179,9 @@
  "savingFile": {
   "message": "Datei wird gespeichert …"
  },
+ "savingFileTab": {
+  "message": "Wartet auf Sie: Öffnen Sie den Tab \"Datei speichern\" und tippen Sie auf \"Datei speichern\"."
+ },
  "recorded": {
   "message": "$1 aufgenommen"
  },

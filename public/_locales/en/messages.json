@@ -179,6 +179,9 @@
  "savingFile": {
   "message": "Saving the file…"
  },
+ "savingFileTab": {
+  "message": "Waiting for you: open the tab \"Save the file\" and tap \"Save file\"."
+ },
  "recorded": {
   "message": "$1 recorded"
  },

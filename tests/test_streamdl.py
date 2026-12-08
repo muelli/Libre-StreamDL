@@ -3627,6 +3627,14 @@ with sync_playwright() as p:
             sp = pinfo.value
             check("/save.html?s=" in sp.url, "stub: the save page opens instead of a download that never ends", sp.url)
             sp.locator("#saveLink").wait_for(state="visible", timeout=10_000)
+            # Only pages with "stubdl" in the address get the stub, so later sections stay untouched.
+            ctx.add_init_script("if (location.search.includes('stubdl')) chrome.downloads.search = () => Promise.reject(new Error('Not implemented'));")
+            pp = mobile_page(f"chrome-extension://{ext_id}/popup.html?tab={m_tab}&stubdl=1")
+            pp.wait_for_selector(".entry")
+            pt = pp.locator(f'.entry[data-id="{me["id"]}"] .progress-text')
+            check(bool(wait_for(lambda: "Save the file" in pt.inner_text(), 5)),
+                  "stub: the popup tells the user to open the save tab", pt.inner_text())
+            pp.close()
             sp.close()
             check(wait_state(me["id"], "FAILED", 10_000), "stub: tab closed without a tap -> FAILED")
         sw.evaluate("() => { chrome.downloads.search = globalThis.__realSearch; }")
