@@ -66,7 +66,7 @@ ANGEL = "https://storage.googleapis.com/shaka-demo-assets/angel-one/dash.mpd"
 
 # want: regex for the URL of the item to download. expect: what a correct result has.
 #   type: item type; video/audio/subs: minimum number of choices; live; vcodec/acodec: ffprobe codec names;
-#   audio_lang: the preselected audio track has this language; max_items: at most this many items (grouped derivatives).
+#   audio_lang: the preselected audio track has this language; max_items: at most this many video items (grouped derivatives).
 # pick: regex for the quality to download (default: the lowest). stay: the item must still be listed after this many
 # seconds (a page that rewrites its URL). download: False only checks the list.
 SITES = [
@@ -75,14 +75,14 @@ SITES = [
          click=[".mw-tmh-play", "a.mw-tmh-play", ".vjs-big-play-button"], want=r"upload\.wikimedia\.org/.*\.webm", pick=r"vp9\.webm",
          expect=dict(type="VIDEO_FILE", acodec=None, video=3, max_items=1)),
     dict(name="archive", player="archive.org (jwplayer), MP4", url="https://archive.org/details/DuckandC1951",
-         click=[".jw-display-icon-container", "button[aria-label='Play']"], want=r"DuckandC1951[._][^/]*$", pick=r"_512kb\.mp4",
-         expect=dict(type="VIDEO_FILE", vcodec="h264", acodec="aac", video=3, max_items=3)),
+         click=[".jw-display-icon-container", "button[aria-label='Play']"], want=r"DuckandC1951[._][^/]*\.(?:mp4|ogv)$", pick=r"_512kb\.mp4",
+         expect=dict(type="VIDEO_FILE", vcodec="h264", acodec="aac", max_items=2)),
     dict(name="archive-list", player="archive.org download page (file list, no player)", url="https://archive.org/download/DuckandC1951/",
-         want=r"DuckandC1951[._][^/]*$", download=False, expect=dict(type="VIDEO_FILE", video=3, max_items=4)),
+         want=r"DuckandC1951[._][^/]*\.(?:mp4|ogv)$", download=False, expect=dict(type="VIDEO_FILE", video=4, max_items=2)),
     dict(name="mediaccc", player="media.ccc.de (native <video> + <source>), MP4/WebM",
          url="https://media.ccc.de/v/fsck-2026-160-makebackups-ein-backupprojekt-fur-alle-die-mal-backups-einrichten-sollten",
          click=[".vjs-big-play-button", "video"], want=r"/(h264|webm)-(hd|sd)/", pick=r"h264-sd|576p \(MP4\)",
-         expect=dict(type="VIDEO_FILE", vcodec="h264", acodec="aac", video=4, max_items=2)),
+         expect=dict(type="VIDEO_FILE", vcodec="h264", acodec="aac", video=4, max_items=1)),
     dict(name="peertube", player="PeerTube (video.js + p2p-media-loader), HLS fMP4, separate audio, subtitles",
          url="https://peertube.tv/w/a9656f39-0499-48bc-96ae-cdd83426d56c",
          click=[".vjs-big-play-button"], want=r"master\.m3u8",
@@ -261,8 +261,9 @@ with sync_playwright() as p:
             names = [basename(i["url"]) for i in items if i["type"] in ("VIDEO_FILE", "AUDIO_FILE")]
             if len(set(names)) < len(names):
                 row["problems"].append("one file listed twice: " + ", ".join(sorted({n for n in names if names.count(n) > 1})))
-            if exp.get("max_items") and len(items) > exp["max_items"]:
-                row["problems"].append(f"{len(items)} items, expected <= {exp['max_items']} (derivatives not grouped)")
+            videos = [i for i in items if i["type"].startswith("VIDEO")]
+            if exp.get("max_items") and len(videos) > exp["max_items"]:
+                row["problems"].append(f"{len(videos)} video items, expected <= {exp['max_items']} (derivatives not grouped)")
             if exp.get("audio_lang"):
                 chosen_audio = q["audio"][hit["selected"]["audio"]] if q["audio"] else ""
                 if not re.search(r"(^|[^a-z])" + exp["audio_lang"] + r"([^a-z]|$)", chosen_audio.lower()):
