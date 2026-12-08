@@ -50,6 +50,8 @@ saves a video as a single MP4 or MKV file, or only its sound.
 - Rename, copy or open the media URL (e.g. for yt-dlp or ffmpeg), download all, parallel downloads queue.
 - Options: sub-folder, ask where to save, file name template, output format, number of parallel downloads, minimum
   file size.
+- Thumbnails (from what the page already loaded, never fetched again) and a short preview of the chosen quality in
+  the popup.
 - Context menu, keyboard shortcuts (Alt+Shift+S/L/D/P) and an optional quick download: a click on the toolbar
   button downloads the only video of the tab.
 - Light and dark theme; English and German.
@@ -91,6 +93,8 @@ Symbolleiste. Ein Klick speichert ein Video als eine MP4- oder MKV-Datei oder nu
 - Umbenennen, Medien-URL kopieren oder öffnen (z. B. für yt-dlp oder ffmpeg), alle herunterladen, Warteschlange.
 - Einstellungen: Unterordner, Speicherort erfragen, Dateinamen-Vorlage, Ausgabeformat, parallele Downloads,
   Mindestgröße.
+- Vorschaubilder (aus dem, was die Seite schon geladen hat, nie neu abgerufen) und eine kurze Vorschau der gewählten
+  Qualität im Popup.
 - Kontextmenü, Tastenkürzel (Alt+Umschalt+S/L/D/P) und ein optionaler Schnell-Download: ein Klick auf die
   Schaltfläche lädt das einzige Video des Tabs herunter.
 - Helles und dunkles Design; Deutsch und Englisch.

@@ -24,6 +24,12 @@ The manifest declares `data_collection_permissions: { required: ["none"] }`.
   goes when the download ends or is removed.
 - **Temporary download files** (segments, MP4 pieces) in the extension's private origin storage (OPFS); deleted when a
   download completes, is cancelled, fails or is removed, and at start-up.
+- **Thumbnails** (option "Show thumbnails", on by default): a small JPEG for each found item, in memory only, never
+  written to `storage.local` or the history; gone with the item. It is made from the video poster or `og:image` only
+  when the page has already loaded it (read from the browser cache, no request), else from one frame of the playing
+  video.
+- **Previews**: the MP4 of a preview is made in memory and played from a Blob URL that is revoked when the preview or
+  the popup closes. No temporary file is written.
 - **Downloaded files** in your download folder, through the browser's download manager (they appear in the browser's
   download history like any other download).
 
@@ -39,6 +45,7 @@ has itself referenced or loaded, or to an address that you typed in "Download fr
 | Re-reading a playlist/manifest the page loaded (`.m3u8` master and its variant playlists, `.mpd`, DASH `sidx` index range) to list qualities, audio tracks and subtitles | automatically, when the page loads such a playlist | the same media server the page used |
 | `HEAD` request for the size of a media file found in the page (`<video>`, `<source>`, `<a href="...mp4">`) when the size is not yet known (small files are not listed) | automatically, for media referenced by the page | the server of that media URL |
 | Segments, keys (`EXT-X-KEY` AES-128 key URLs from the playlist), subtitles, whole files | only when you start a download (Download / Download all / Retry / Resume) | the media server(s) named in the playlist/manifest |
+| Preview: the first segment of the chosen quality (DASH: init and first segment; a file: its first 2 MB with a Range request), and its AES-128 key | only when you click "Preview"; stopped when you close the preview or the popup | the media server named in the playlist/manifest |
 | Live playlists re-read every few seconds | only while you record a live stream | the media server |
 | "Download from URL": a `HEAD` request (else the first byte) for the type of an address without a media extension, then the same requests as above | only for the http/https addresses that you type or paste, or the link or element that you right-click with "Download this video with StreamDL" when the page has no item for it | the server of that address, with the Referer that you give (or none; from the context menu: the page) |
 

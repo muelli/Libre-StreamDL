@@ -73,6 +73,10 @@ that passes unattended; a step is not done before that.
   StreamDL list" (setting to hide it, new permission `contextMenus`), shortcuts Alt+Shift+S/L/D/P. A notification
   when a download completes is out of scope (no `notifications` permission). Tests: `tests/test_streamdl.py
   --only-actions`, `tests/test_firefox.py --fmt control`. (2026-12-08)
+- [x] Thumbnails and preview (Video DownloadHelper parity): poster or `og:image` only from the browser cache, else a
+  frame of the playing video, in memory only, option "Show thumbnails"; "Preview" plays the first segment of the
+  chosen quality (MP4 of at most 10 s, 8 MB) inline. No new permission, no request except to the media servers.
+  Tests: `tests/test_streamdl.py --only-preview`, `tests/test_firefox.py --fmt control|detect`. (2026-12-08)
 - [ ] List pages that link to video pages (not to media files) offer nothing: following those links is crawling.
 - [x] History that survives restarts (storage.local, at most 200, popup view "History" with show/open/download
   again/remove/clear, option "keep history"). Tests: `tests/test_streamdl.py` (history). (2026-12-05)

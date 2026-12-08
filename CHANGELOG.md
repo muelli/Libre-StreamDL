@@ -68,6 +68,12 @@ the media you download.
   videos, audio and links; an unknown link goes the "Download from URL" way), "Download all videos on this page",
   "Open StreamDL list" (also on the toolbar button), can be switched off; shortcuts Alt+Shift+S (toolbar button),
   Alt+Shift+L (list), Alt+Shift+D (first item), Alt+Shift+P (all items), listed in the options page.
+- Thumbnails and preview (Video DownloadHelper parity): a 64x36 picture left of each title, from the video poster
+  or `og:image` only when the page already loaded it (read from the browser cache, never fetched again), else one
+  frame of the playing video; JPEG of at most 20 KB, in memory only (not in the history), option "Show thumbnails".
+  "Preview" button: the first segment of the chosen quality (DASH: init and first segment; a file: its first 2 MB)
+  remuxed to an MP4 of at most 10 s and 8 MB in memory, plays muted inline; AES-128 decrypted; no preview for DRM;
+  a codec that the browser cannot play shows a message. Closing the popup stops the requests.
 - Chromium (MV3) build with an offscreen document (not published on AMO).
 - The test control API (`globalThis.__streamdl`) is only in test builds (`STREAMDL_TEST=1`); `pnpm release-check`
   fails on a build that has it.
