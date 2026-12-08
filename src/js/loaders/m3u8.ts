@@ -37,7 +37,7 @@
 
 import { Manifest, Parser } from "m3u8-parser";
 
-import { Loader, Segment, Track } from "./Loader";
+import { LIVE_EDGE_SEGMENTS, Loader, Segment, Track, liveFromStart } from "./Loader";
 import { Log, LogType, safeFetch } from "../common";
 import { hooks } from "../engine/hooks";
 
@@ -342,8 +342,8 @@ export class M3U8Loader extends Loader {
       throw new Error("master playlist: none of the variant playlists could be loaded");
 
     // Audio tracks: renditions first, then audio-only layers, then "None".
-    const audioSources: { name: string, url: string, info: MediaInfo & { lastMap: string }, group?: string, isDefault?: boolean, bandwidth?: number }[] = [
-      ...renditions.filter(has).map(r => ({ name: r.name, url: r.url, info: r.info!, group: r.group, isDefault: r.isDefault })),
+    const audioSources: { name: string, url: string, info: MediaInfo & { lastMap: string }, group?: string, isDefault?: boolean, bandwidth?: number, lang?: string }[] = [
+      ...renditions.filter(has).map(r => ({ name: r.name, url: r.url, info: r.info!, group: r.group, isDefault: r.isDefault, lang: r.language })),
       ...audioLayers.map(l => ({ name: "Audio " + l.name, url: l.url, info: l.info!, bandwidth: l.bandwidth || undefined }))
     ];
 
@@ -358,8 +358,9 @@ export class M3U8Loader extends Loader {
     });
     for (const a of audioSources) {
       const id = this.addAudioTrack(a.name);
-      this.attach(this.muxTracks.audioTracks[id], a.url, a.info);
-      this.muxTracks.audioTracks[id].bandwidth = a.bandwidth;
+      const t = this.muxTracks.audioTracks[id];
+      this.attach(t, a.url, a.info);
+      Object.assign(t, { bandwidth: a.bandwidth, lang: a.lang, group: a.group, isDefault: a.isDefault });
     }
     const noneId = this.addAudioTrack("None");
 
@@ -395,9 +396,43 @@ export class M3U8Loader extends Loader {
       this.interruptDownload("The chosen track is DRM-protected (SAMPLE-AES or a DRM key format); StreamDL does not download protected streams.");
       return;
     }
+    if (this.liveSources().length > 0) {
+      try {
+        await this.liveWindow(await liveFromStart());
+      } catch (e: any) {
+        this.interruptDownload("Could not read the playlist: " + (e?.message ?? e));
+        return;
+      }
+    }
     await super.start();
     if (this.isOpen())
       this.schedule();
+  }
+
+  /**
+   * Reads the live playlists of the selected tracks again: the window moved since the listing.
+   * The recording starts LIVE_EDGE_SEGMENTS before the live edge, or at the start of the window (`fromStart`).
+   */
+  private async liveWindow(fromStart: boolean) {
+    this.liveEnded = false;
+    for (const track of [this.videoTrack, this.audioTrack]) {
+      const src = track && this.sources.get(track);
+      if (!src || !src.live)
+        continue;
+      const manifest = parse(await this.fetchText(src.url));
+      let info = this.mediaInfo(manifest, src.url);
+      const media = info.segments.filter(s => s.seq !== undefined);
+      if (!fromStart && info.live && media.length > LIVE_EDGE_SEGMENTS)
+        info = this.mediaInfo(manifest, src.url, media[media.length - LIVE_EDGE_SEGMENTS - 1].seq!);
+      const kept = info.segments.filter(s => s.seq !== undefined);
+      Log(LogType.TRACE, "#m3u8", `live: the recording starts ${fromStart ? "at the start of the window" : "at the live edge"} (${kept.length} of ${media.length} segments)`);
+      track.segments = info.segments;
+      Object.assign(src, {
+        ended: !info.live, lastSeq: kept.at(-1)?.seq ?? src.lastSeq, lastMap: info.lastMap,
+        seconds: kept.reduce((t, s) => t + (s.duration ?? 0), 0), targetDuration: info.targetDuration
+      });
+    }
+    this.updateSize();
   }
 
   private liveSources(): Source[] {

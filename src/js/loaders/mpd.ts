@@ -21,7 +21,7 @@
  * @format
  */
 
-import { Loader, Segment, Track } from "./Loader";
+import { LIVE_EDGE_SEGMENTS, Loader, Segment, Track, liveFromStart } from "./Loader";
 import { Log, LogType, safeFetch } from "../common";
 import { hooks } from "../engine/hooks";
 import { mergeWebVtt, ttmlToVtt } from "./webvtt";
@@ -286,6 +286,10 @@ export class MPDLoader extends Loader {
   private liveEnded = false;
   private liveSeconds = 0;
   private lastNew = 0;
+  /** SegmentTemplate@duration live: how far back the window starts (seconds). More when the user records from the start. */
+  private liveBack = LIVE_BACK_SECONDS;
+  /** The current recording starts at the start of the window, not at the live edge. */
+  private fromStart = false;
   private refreshErrors = 0;
 
   constructor(source: string, referer: string | undefined) {
@@ -311,6 +315,8 @@ export class MPDLoader extends Loader {
       this.liveSeconds = 0;
       this.refreshErrors = 0;
       this.lastNew = Date.now();
+      this.fromStart = await liveFromStart();
+      this.liveBack = this.fromStart ? LIVE_MAX_SECONDS : LIVE_BACK_SECONDS;
       try {
         await this.refresh(true);
       } catch (e: any) {
@@ -524,7 +530,7 @@ export class MPDLoader extends Loader {
         else if (clock) {
           // Segments complete at the live edge, at most LIVE_BACK_SECONDS (or the time-shift window) back.
           count = Math.max(0, Math.floor((edge - pto) / d + 1e-9));
-          const back = Math.min(clock.depth ?? LIVE_BACK_SECONDS, LIVE_BACK_SECONDS) * timescale;
+          const back = Math.min(clock.depth ?? LIVE_BACK_SECONDS, this.liveBack) * timescale;
           first = Math.max(0, count - Math.max(1, Math.ceil(back / d)));
         } else
           throw new Error("SegmentTemplate@duration with an unknown period duration");
@@ -651,7 +657,7 @@ export class MPDLoader extends Loader {
     if (best < 0)
       best = 0;
     const add = (list: Track[], t: TrackInfo) => {
-      const track: Track = { name: t.name, segments: t.segments, bandwidth: t.rep.bandwidth || undefined };
+      const track: Track = { name: t.name, segments: t.segments, bandwidth: t.rep.bandwidth || undefined, lang: t.rep.lang || undefined, isDefault: t.rep.main };
       list.push(track);
       this.repOf.set(track, t.rep);
       if (t.isProtected)
@@ -749,7 +755,18 @@ export class MPDLoader extends Loader {
         this.liveTracks.set(track, state);
         track.segments = [];
       }
-      const fresh = segments.filter(s => !state!.seen.has(keyOf(s)));
+      let fresh = segments.filter(s => !state!.seen.has(keyOf(s)));
+      const media = fresh.filter(s => s.duration !== undefined);
+      if (initial && !this.fromStart && dynamic && media.length > LIVE_EDGE_SEGMENTS) {
+        // Start at the live edge. The init segment before the first kept segment stays.
+        const cut = fresh.indexOf(media[media.length - LIVE_EDGE_SEGMENTS]);
+        const init = fresh.slice(0, cut).filter(s => s.duration === undefined).at(-1);
+        for (const s of fresh.slice(0, cut))
+          state.seen.add(keyOf(s));
+        fresh = [...(init ? [init] : []), ...fresh.slice(cut)];
+      }
+      if (initial)
+        Log(LogType.TRACE, "#mpd", `live: the recording starts ${this.fromStart ? "at the start of the window" : "at the live edge"} (${fresh.filter(s => s.duration !== undefined).length} of ${media.length} segments)`);
       const firstMedia = fresh.find(s => s.duration !== undefined);
       if (firstMedia && state.period !== undefined) {
         const period = this.periodOf.get(firstMedia) ?? 0;

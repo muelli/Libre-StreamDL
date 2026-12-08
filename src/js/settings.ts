@@ -42,6 +42,8 @@ export interface Settings {
   keepHistory: boolean;
   /** Container of remuxed streams. The popup can change it for each item (output.ts). */
   outputFormat: "mp4" | "mkv";
+  /** Live streams: record from the start of the time-shift (DVR) window, not from the live edge. */
+  liveFromStart: boolean;
 }
 
 export const DEFAULTS: Settings = {
@@ -54,7 +56,8 @@ export const DEFAULTS: Settings = {
   links: true,
   theme: "auto",
   keepHistory: true,
-  outputFormat: "mp4"
+  outputFormat: "mp4",
+  liveFromStart: false
 };
 
 const clamp = (v: unknown, lo: number, hi: number, d: number) => {
@@ -74,7 +77,8 @@ export function normalize(raw: Record<string, any>): Settings {
     links: raw.links === undefined ? DEFAULTS.links : !!raw.links,
     theme: ["light", "dark"].includes(raw.theme) ? raw.theme : "auto",
     keepHistory: raw.keepHistory === undefined ? DEFAULTS.keepHistory : !!raw.keepHistory,
-    outputFormat: raw.outputFormat === "mkv" ? "mkv" : "mp4"
+    outputFormat: raw.outputFormat === "mkv" ? "mkv" : "mp4",
+    liveFromStart: !!raw.liveFromStart
   };
 }
 
