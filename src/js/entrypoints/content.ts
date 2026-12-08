@@ -183,7 +183,8 @@ export default defineContentScript({
       browser.runtime.onMessage.addListener((m: any, _sender: any, reply: (r: any) => void) => {
         if (m?.type !== "streamdl-same-media")
           return;
-        reply({ same: before.some(([el, src]) => el.isConnected && srcOf(el) === src) });
+        const plays = ([el, src]: [HTMLMediaElement, string]) => el.isConnected && srcOf(el) === src;
+        reply({ same: before.some(plays), gone: before.filter(m => !plays(m)).map(([, src]) => src) });
       });
       setInterval(() => {
         const now = location.href.split("#")[0];

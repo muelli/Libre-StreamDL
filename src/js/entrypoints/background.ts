@@ -291,10 +291,11 @@ function onContent(m: any, sender: any) {
       .catch(e => Log(LogType.ERROR, "#SW", "langs failed: " + errStr(e)));
   if (top && (m.title !== undefined || m.ogTitle !== undefined))
     Tabs.set(tabId, { title: m.title || undefined, ogTitle: m.ogTitle || undefined, ruleTitle: m.ruleTitle || undefined, rule: m.rule || undefined, lang: m.lang || undefined });
+  // Also in the forward chain: a page change that waits there must not clear these marks of the new page.
   if (m.mse)
-    engineCall({ op: "mse", tabId }).catch(e => Log(LogType.ERROR, "#SW", "mse failed: " + errStr(e)));
+    forwardChain = forwardChain.then(() => engineCall({ op: "mse", tabId })).catch(e => Log(LogType.ERROR, "#SW", "mse failed: " + errStr(e)));
   if (m.drm)
-    engineCall({ op: "drm", tabId }).catch(e => Log(LogType.ERROR, "#SW", "drm failed: " + errStr(e)));
+    forwardChain = forwardChain.then(() => engineCall({ op: "drm", tabId })).catch(e => Log(LogType.ERROR, "#SW", "drm failed: " + errStr(e)));
   for (const it of (m.media ?? []) as { url: string, tag: string, group?: string, label?: string }[]) {
     if (!/^https?:/i.test(it.url))
       continue;
@@ -436,12 +437,13 @@ async function addUrls(lines: string[], refererText: string): Promise<{ added: s
 // ---- single-page apps -------------------------------------------------------------------------------------------
 
 /** Asks the content script of the top frame: does a media element of the old URL still play the same source? */
-async function sameMedia(tabId: number): Promise<boolean> {
+/** Asks the top frame if the media of the old URL still plays, and which old sources stopped. */
+async function sameMedia(tabId: number): Promise<{ same: boolean, gone: string[] }> {
   try {
     const r: any = await browser.tabs.sendMessage(tabId, { type: "streamdl-same-media" }, { frameId: 0 });
-    return r?.same === true;
+    return { same: r?.same === true, gone: Array.isArray(r?.gone) ? r.gone.map(String) : [] };
   } catch {
-    return false;   // no content script (yet): a new page
+    return { same: false, gone: [] };   // no content script (yet): a new page
   }
 }
 
@@ -640,12 +642,13 @@ export default defineBackground(() => {
     mainNav.set(tabId, url);
     // A player that rewrites the query (replaceState) keeps its media element and its source: the same page.
     forwardChain = forwardChain.then(async () => {
-      if (await sameMedia(tabId)) {
+      const media = await sameMedia(tabId);
+      if (media.same) {
         Log(LogType.TRACE, "#SW", "URL change in tab " + tabId + ", the same media plays (KEEP items): " + last + " -> " + url);
         return;
       }
       Log(LogType.TRACE, "#SW", "SPA navigation in tab " + tabId + ": " + last + " -> " + url);
-      await engineCall({ op: "clearTab", tabId, spa: true });
+      await engineCall({ op: "clearTab", tabId, spa: true, gone: media.gone });
     }).catch(e => Log(LogType.ERROR, "#SW", "clearTab failed: " + errStr(e)));
   });
 

@@ -423,14 +423,15 @@ export class Engine {
 
   /**
    * The tab loaded a new page. Forgets its page state and removes its items that were not downloaded.
-   * `spa`: only the URL changed (pushState/replaceState). Then items of the last SPA_GRACE_MS stay.
+   * `spa`: only the URL changed (pushState/replaceState). Then items of the last SPA_GRACE_MS stay,
+   * but not the sources of media elements that the old page removed (`gone`).
    */
-  private clearTab(tabId: number, spa = false) {
+  private clearTab(tabId: number, spa = false, gone: string[] = []) {
     this.mseTabs.delete(tabId);
     this.drmTabs.delete(tabId);
     for (const d of this.Downloadables)
       if (d && d.tabId === tabId && this.inactive(d) && !d.interrupted) {
-        if (spa && Date.now() - d.foundAt < SPA_GRACE_MS) {
+        if (spa && Date.now() - d.foundAt < SPA_GRACE_MS && !gone.some(u => norm(u) === norm(d.source) || d.aliases.has(norm(u)))) {
           Log(LogType.TRACE, "#" + d.id, "KEEP (found just before the URL change) " + d.source);
           continue;
         }
@@ -580,7 +581,7 @@ export class Engine {
       case "cancel": return this.cancel(this.item(id!));
       case "redownload": return this.redownload(cmd.entry);
       case "remove": this.remove(id!); return;
-      case "clearTab": return this.queued(() => this.clearTab(Number(cmd.tabId), !!cmd.spa));
+      case "clearTab": return this.queued(() => this.clearTab(Number(cmd.tabId), !!cmd.spa, (cmd.gone ?? []).map(String)));
       case "mse": return this.queued(() => this.mse(Number(cmd.tabId)));
       case "langs": return this.queued(() => this.langs(Number(cmd.tabId), (cmd.langs ?? []).map(String)));
       case "drm": return this.queued(() => this.drm(Number(cmd.tabId)));
