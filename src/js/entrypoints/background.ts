@@ -76,7 +76,7 @@ interface iReq {
 }
 
 /** Page data from the top frame of a tab (content script). Cleared when the tab navigates. */
-interface TabInfo { title?: string, ogTitle?: string, ruleTitle?: string, rule?: string, lang?: string }
+interface TabInfo { title?: string, ogTitle?: string, ruleTitle?: string, rule?: string, lang?: string, at?: number }
 const Tabs = new Map<number, TabInfo>();
 /** For each tab: the last main_frame URL (no fragment), and the last URL that the tab showed (SPA navigation). */
 const mainNav = new Map<number, string>();
@@ -601,7 +601,7 @@ function onContent(m: any, sender: any) {
     forwardChain = forwardChain.then(() => engineCall({ op: "langs", tabId, langs: [m.lang, uiLanguage()] }))
       .catch(e => Log(LogType.ERROR, "#SW", "langs failed: " + errStr(e)));
   if (top && (m.title !== undefined || m.ogTitle !== undefined))
-    Tabs.set(tabId, { title: m.title || undefined, ogTitle: m.ogTitle || undefined, ruleTitle: m.ruleTitle || undefined, rule: m.rule || undefined, lang: m.lang || undefined });
+    Tabs.set(tabId, { title: m.title || undefined, ogTitle: m.ogTitle || undefined, ruleTitle: m.ruleTitle || undefined, rule: m.rule || undefined, lang: m.lang || undefined, at: Date.now() });
   // Also in the forward chain: a page change that waits there must not clear these marks of the new page.
   if (m.mse)
     forwardChain = forwardChain.then(() => engineCall({ op: "mse", tabId })).catch(e => Log(LogType.ERROR, "#SW", "mse failed: " + errStr(e)));
@@ -648,6 +648,19 @@ function responseSize(details: any): number | undefined {
 }
 
 // ---- detection ------------------------------------------------------------------------------------------------
+
+/**
+ * A new page in the tab starts with an empty list. `since`: start time of its main_frame request.
+ * Firefox can send that event after tabs.onUpdated and after the new page reported its media.
+ * Thus remove only what came before the start.
+ */
+function pageStarted(tabId: number, since: number) {
+  Log(LogType.TRACE, "#SW", "new page in tab " + tabId + " since " + since);
+  if ((Tabs.get(tabId)?.at ?? 0) < since)
+    Tabs.delete(tabId);
+  forwardChain = forwardChain.then(() => engineCall({ op: "clearTab", tabId, before: since }))
+    .catch(e => Log(LogType.ERROR, "#SW", "clearTab failed: " + errStr(e)));
+}
 
 async function forward(req: DetectedReq) {
   await engineCall({ op: "detected", req });
@@ -933,11 +946,8 @@ export default defineBackground(() => {
     // A new page in the tab starts with an empty list.
     if (details.type === "main_frame" && details.tabId >= 0)
       mainNav.set(details.tabId, noHash(details.url));   // also after redirects (each hop has a new onBeforeRequest)
-    if (details.type === "main_frame" && details.tabId >= 0 && !Requests.has(details.requestId)) {
-      Tabs.delete(details.tabId);
-      const tabId = details.tabId;
-      forwardChain = forwardChain.then(() => engineCall({ op: "clearTab", tabId })).catch(e => Log(LogType.ERROR, "#SW", "clearTab failed: " + errStr(e)));
-    }
+    if (details.type === "main_frame" && details.tabId >= 0 && !Requests.has(details.requestId))
+      pageStarted(details.tabId, details.timeStamp);
     // After a redirect the request comes again with the same id. Keep its first URL.
     const prev = Requests.get(details.requestId);
     Requests.set(details.requestId, {
@@ -1025,6 +1035,7 @@ export default defineBackground(() => {
     if (last === undefined || last === url || mainNav.get(tabId) === url)
       return;
     mainNav.set(tabId, url);
+    const at = Date.now();
     // A player that rewrites the query (replaceState) keeps its media element and its source: the same page.
     forwardChain = forwardChain.then(async () => {
       const media = await sameMedia(tabId);
@@ -1033,7 +1044,7 @@ export default defineBackground(() => {
         return;
       }
       Log(LogType.TRACE, "#SW", "SPA navigation in tab " + tabId + ": " + last + " -> " + url);
-      await engineCall({ op: "clearTab", tabId, spa: true, gone: media.gone });
+      await engineCall({ op: "clearTab", tabId, spa: true, gone: media.gone, before: at });
     }).catch(e => Log(LogType.ERROR, "#SW", "clearTab failed: " + errStr(e)));
   });
 
@@ -1098,6 +1109,8 @@ export default defineBackground(() => {
     badge: (tabId: number) => ((browser as any).action ?? (browser as any).browserAction).getBadgeText({ tabId }),
     /** Id of the first tab whose URL contains `part` (tests). */
     tabIdOf: async (part: string) => (await browser.tabs.query({})).find(t => t.url?.includes(part))?.id ?? -1,
+    /** As a main_frame request of tab `tabId` that started at `since` (ms), also a late one. */
+    pageStarted: async (tabId: number, since: number) => { pageStarted(tabId, since); await forwardChain; },
     /** Context menu entries as created (contextMenus has no getter). */
     menus: () => menuState.map(m => ({ ...m })),
     /** Calls the handlers of the real listeners. `info` as contextMenus.onClicked gives it. */

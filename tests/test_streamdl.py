@@ -4018,6 +4018,13 @@ with sync_playwright() as p:
     pg.evaluate("location.hash = 't=5'")
     time.sleep(2.5)
     check(set(tab_items(spa_tab)) == {"det/c.mp4"}, "spa: a fragment change is not a new page", str(sorted(tab_items(spa_tab))))
+    # Firefox can send the main_frame event after the new page reported its media (test_firefox control 'quick').
+    t0 = sw.evaluate("Date.now()")
+    plain_tab, _ = det_page(pg, "plain", {"det/a.mp4"})
+    api("pageStarted", plain_tab, t0)
+    check(set(tab_items(plain_tab)) == {"det/a.mp4"}, "navigation: a late main_frame event keeps the items of its own page", str(sorted(tab_items(plain_tab))))
+    api("pageStarted", plain_tab, sw.evaluate("Date.now()"))
+    check(tab_items(plain_tab) == {}, "navigation: a later page start removes them", str(sorted(tab_items(plain_tab))))
     pg.close()
     ctl.close()
 

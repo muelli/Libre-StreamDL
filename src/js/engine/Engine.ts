@@ -118,9 +118,9 @@ export class Engine {
   /** Playlists and segments of a listed item (url -> item id). They must not show as items again. */
   private claimed = new Map<string, number>();
   /** Tabs that play through MediaSource (blob: src). Files that scripts fetch there are segments. */
-  private mseTabs = new Set<number>();
+  private mseTabs = new Map<number, number>();
   /** Tabs that use EME (MediaKeys attached). Their streams are marked as possibly DRM-protected. */
-  private drmTabs = new Set<number>();
+  private drmTabs = new Map<number, number>();
   private queue: Promise<unknown> = Promise.resolve();
   /** Thumbnails that wait for their item (tab -> list). Memory only. */
   private thumbsWaiting = new Map<number, { urls: string[], data: string, kind: string, at: number }[]>();
@@ -502,13 +502,24 @@ export class Engine {
    * The tab loaded a new page. Forgets its page state and removes its items that were not downloaded.
    * `spa`: only the URL changed (pushState/replaceState). Then items of the last SPA_GRACE_MS stay,
    * but not the sources of media elements that the old page removed (`gone`).
+   * `before`: start time of the change. What came at or after it is of the new page and stays.
    */
-  private clearTab(tabId: number, spa = false, gone: string[] = []) {
-    this.mseTabs.delete(tabId);
-    this.drmTabs.delete(tabId);
-    this.thumbsWaiting.delete(tabId);
+  private clearTab(tabId: number, spa = false, gone: string[] = [], before = Infinity) {
+    if ((this.mseTabs.get(tabId) ?? -Infinity) < before)
+      this.mseTabs.delete(tabId);
+    if ((this.drmTabs.get(tabId) ?? -Infinity) < before)
+      this.drmTabs.delete(tabId);
+    const thumbs = (this.thumbsWaiting.get(tabId) ?? []).filter(w => w.at >= before);
+    if (thumbs.length)
+      this.thumbsWaiting.set(tabId, thumbs);
+    else
+      this.thumbsWaiting.delete(tabId);
     for (const d of this.Downloadables)
       if (d && d.tabId === tabId && this.inactive(d) && !d.interrupted) {
+        if (d.foundAt >= before) {
+          Log(LogType.TRACE, "#" + d.id, "KEEP (found after the page change started) " + d.source);
+          continue;
+        }
         if (spa && Date.now() - d.foundAt < SPA_GRACE_MS && !gone.some(u => norm(u) === norm(d.source) || d.aliases.has(norm(u)))) {
           Log(LogType.TRACE, "#" + d.id, "KEEP (found just before the URL change) " + d.source);
           continue;
@@ -532,7 +543,7 @@ export class Engine {
 
   /** The page plays a MediaSource (blob:) stream. Files that scripts of this tab fetch are its segments. */
   private mse(tabId: number) {
-    this.mseTabs.add(tabId);
+    this.mseTabs.set(tabId, Date.now());
     for (const d of this.Downloadables)
       if (d && d.tabId === tabId && d.via == "xhr" && FILE_TYPES.has(d.type) && this.inactive(d)) {
         Log(LogType.TRACE, "#" + d.id, "REMOVE (segment of a MediaSource player) " + d.source);
@@ -542,7 +553,7 @@ export class Engine {
 
   /** The page attached MediaKeys (EME). Marks its streams. Nothing is decrypted or bypassed. */
   private drm(tabId: number) {
-    this.drmTabs.add(tabId);
+    this.drmTabs.set(tabId, Date.now());
     for (const d of this.Downloadables)
       if (d && d.tabId === tabId && STREAM_TYPES.has(d.type) && !d.drmPage) {
         d.drmPage = true;
@@ -779,11 +790,12 @@ export class Engine {
       case "cancel": return this.cancel(this.item(id!));
       case "redownload": return this.redownload(cmd.entry);
       case "remove": this.remove(id!); return;
-      case "clearTab": return this.queued(() => this.clearTab(Number(cmd.tabId), !!cmd.spa, (cmd.gone ?? []).map(String)));
+      case "clearTab": return this.queued(() => this.clearTab(Number(cmd.tabId), !!cmd.spa, (cmd.gone ?? []).map(String),
+        cmd.before === undefined ? Infinity : Number(cmd.before)));
       case "mse": return this.queued(() => this.mse(Number(cmd.tabId)));
       case "langs": return this.queued(() => this.langs(Number(cmd.tabId), (cmd.langs ?? []).map(String)));
       case "drm": return this.queued(() => this.drm(Number(cmd.tabId)));
-      case "tabs": return { mse: [...this.mseTabs], drm: [...this.drmTabs] };
+      case "tabs": return { mse: [...this.mseTabs.keys()], drm: [...this.drmTabs.keys()] };
       case "thumb": return this.queued(() => this.thumb(Number(cmd.tabId), (cmd.urls ?? []).map(String), String(cmd.data), String(cmd.kind)));
       case "clearThumbs": return this.queued(() => this.clearThumbs());
       case "preview": {
