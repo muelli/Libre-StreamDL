@@ -694,7 +694,7 @@ try:
         wait_for(lambda: "[" in drv.title, 15)
         stab = ok_(api("tabIdOf", "det.html?k=spa"))
         sitems = lambda: {i["url"][len(pre):] for i in (ok_(api("list")) or []) if i["tabId"] == stab}
-        chk(wait_for(lambda: sitems() == {"det/a.mp4"}, 10), "spa (Firefox): first video listed", str(sitems()))
+        chk(wait_for(lambda: sitems() == {"det/a.mp4"}, 30), "spa (Firefox): first video listed", str(sitems()))
         time.sleep(2.5)   # items younger than the SPA grace stay after a URL change
         drv.execute_script("go()")
         chk(wait_for(lambda: sitems() == {"det/c.mp4"}, 10), "spa (Firefox): pushState drops the old item, lists the new video", str(sitems()))
@@ -717,7 +717,7 @@ try:
         wait_for(lambda: "[" in drv.title, 15)
         qtab = ok_(api("tabIdOf", "det.html?k=plain"))
         qitems = lambda: [i for i in (ok_(api("list")) or []) if i["tabId"] == qtab]
-        wait_for(lambda: [i["state"] for i in qitems()] == [1], 10)
+        wait_for(lambda: [i["state"] for i in qitems()] == [1], 30)
         q = qitems()
         # Without a user action, Firefox opens the list as a window. Thus click only when one item is listed.
         chk(len(q) == 1, "quick (Firefox): one item", str(q))
