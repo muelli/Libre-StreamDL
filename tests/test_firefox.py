@@ -432,6 +432,30 @@ try:
                 # A downloaded item stays after navigation.
                 api("remove", iid)
                 got.pop("det/d.mp4", None)
+        # Hide rules and sites without detection (src/js/hiderules.ts).
+        pre = f"http://127.0.0.1:{PORT}/"
+
+        def plain_items(rules, key):
+            api("setRules", rules)
+            time.sleep(0.8)
+            # Another page each time: a reload of the same URL can report its media before the navigation clears the tab.
+            drv.get(f"http://127.0.0.1:{PORT}/det.html?k={key}")
+            t0 = time.time()
+            while time.time() - t0 < 15 and "[" not in drv.title:
+                time.sleep(0.2)
+            tid = api("tabIdOf", "det.html?k=" + key).get("ok")
+            listed = lambda: {i["url"][len(pre):]: i for i in (api("list").get("ok") or []) if i["tabId"] == tid}
+            t0 = time.time()
+            while time.time() - t0 < 8 and set(listed()) != {"plain": set(), "dynamic": {"det/c.mp4"}}[key]:
+                time.sleep(0.3)
+            time.sleep(2.5)
+            return listed(), api("badge", tid).get("ok")
+        got, badge = plain_items({"blocked": ["127.0.0.1"], "hide": [], "presetOff": []}, "plain")
+        chk(not got and badge == "", "blocked site: det plain lists nothing, no badge", f"{sorted(got)} {badge!r}")
+        got, badge = plain_items({"blocked": [], "hide": [{"type": "glob", "pattern": "*/det/c.*", "minSize": 0, "enabled": True}], "presetOff": []}, "dynamic")
+        chk(set(got) == {"det/c.mp4"} and got["det/c.mp4"].get("hidden") == "*/det/c.*" and badge == "", "glob hide rule: det/c.mp4 listed hidden, no badge",
+            f"{got} {badge!r} " + "\n".join(l[:200] for l in (api("logs", 400).get("ok") or [])[-15:]))
+        api("setRules", {"blocked": [], "hide": [], "presetOff": []})
         errs = [l for l in (api("logs", 2000).get("ok") or []) if " - ERROR - " in l]
         chk(not errs, "no ERROR lines in the trace log", "\n".join(errs[:5]))
         print("RESULT:", "OK" if not fails else f"FAILED ({len(fails)}): " + "; ".join(fails))

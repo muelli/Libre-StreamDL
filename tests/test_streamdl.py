@@ -40,8 +40,9 @@ ap.add_argument("--only-new", action="store_true", help="with --quick: only the 
 ap.add_argument("--only-output", action="store_true", help="only the output format section (MKV, audio only); implies --quick")
 ap.add_argument("--only-sites", action="store_true",
                 help="only the site rules, grouping, audio language, URL change, live edge, download from URL and batch section; implies --quick")
+ap.add_argument("--only-rules", action="store_true", help="only the hide rules and sites without detection; implies --quick")
 args = ap.parse_args()
-args.quick = args.quick or args.only_output or args.only_sites
+args.quick = args.quick or args.only_output or args.only_sites or args.only_rules
 
 FAILURES: list[str] = []
 
@@ -997,7 +998,7 @@ open(os.path.join(args.fixtures, "std", "master3.m3u8"), "w").write("\n".join([
 print("fixtures:", args.fixtures, f"({sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(args.fixtures) for f in fs) // 1024} kB)")
 BIG_URL = "big/index.m3u8"
 big_dir = os.path.join(args.fixtures, "big")
-if not args.only_sites:
+if not args.only_sites and not args.only_rules:
     print("generating the big fixture (about 300 MB, deleted at exit) ...", flush=True)
     make_big_fixture(big_dir)
     atexit.register(shutil.rmtree, big_dir, True)
@@ -1244,7 +1245,7 @@ with sync_playwright() as p:
     def listing():
         return sw.evaluate("() => globalThis.__streamdl.list()")
 
-    if args.quick and not args.only_sites:
+    if args.quick and not args.only_sites and not args.only_rules:
         # Later sections need std and the DRM-marked MPD.
         for name, entry, n in [x for x in SCENARIOS if x[0] in ("std", "dashdrm")]:
             pg = ctx.new_page()
@@ -2322,6 +2323,256 @@ with sync_playwright() as p:
         check(not errors, "sites: no ERROR lines in the trace log", "\n    " + "\n    ".join(e[:300] for e in errors[:8]))
         check(media_log["denied"] == denied_s, "sites: no request refused by the media origin", str(media_log["denied_urls"][-3:]))
 
+    def rules_sections():
+        """Sites without detection, hide rules (text, glob, regex, size, shipped list), import/export, restart."""
+        global sw, ctx
+        api("clearLogs")
+        api("setRules", {"blocked": [], "hide": [], "presetOff": []})
+        plain_size = os.path.getsize(os.path.join(args.fixtures, "plain.mp4"))
+
+        def set_rules(r: dict):
+            api("setRules", r)
+            want = {"blocked": r.get("blocked", []), "presetOff": r.get("presetOff", []),
+                    "hide": [(h["type"], h["pattern"], h.get("minSize", 0), h.get("enabled", True)) for h in r.get("hide", [])]}
+            got = lambda: (lambda s: {"blocked": s["blocked"], "presetOff": s["presetOff"],
+                                      "hide": [(h["type"], h["pattern"], h["minSize"], h["enabled"]) for h in s["hide"]]})(api("rules"))
+            check(wait_for(lambda: got() == want, 5), "rules stored", str(api("rules")))
+            time.sleep(0.5)   # the background applies the change
+
+        def badge(tab: int) -> str:
+            return api("badge", tab)
+
+        print("\n=== sites without detection: popup button, options list")
+        bp = ctx.new_page()
+        b_tab, got = det_page(bp, "plain", {"det/a.mp4"})
+        pp = popup(b_tab)
+        btn = pp.locator("#blockSite")
+        check(btn.is_visible() and btn.get_attribute("aria-pressed") == "false" and "127.0.0.1" in (btn.get_attribute("title") or ""),
+              "block: the popup offers 'do not detect on 127.0.0.1'", str(btn.get_attribute("title")))
+        btn.click()
+        check(bool(wait_for(lambda: api("rules")["blocked"] == ["127.0.0.1"], 5)), "block: the popup button stores the site", str(api("rules")))
+        check(bool(wait_for(lambda: not tab_items(b_tab) and badge(b_tab) == "", 5)), "block: the items of the tab are removed, no badge",
+              f"{sorted(tab_items(b_tab))} badge={badge(b_tab)!r}")
+        check(bool(wait_for(lambda: btn.get_attribute("aria-pressed") == "true", 3)), "block: the button shows the site as off")
+        check("127.0.0.1" in (pp.locator("#empty").text_content() or ""), "block: the popup says that detection is off", pp.locator("#empty").text_content())
+        pp.close()
+        paths0, denied0 = len(media_log["paths"]), media_log["denied"]
+        for key in ("plain", "links", "dynamic"):
+            bp.goto(f"http://127.0.0.1:{page_port}/det.html?k={key}")
+            bp.wait_for_function("document.title.includes('[')", timeout=15_000)
+            time.sleep(2.5)
+            check(not tab_items(b_tab) and badge(b_tab) == "", f"block: det {key} lists nothing, no badge", f"{sorted(tab_items(b_tab))} {badge(b_tab)!r}")
+        check(len(media_log["paths"]) == paths0 and media_log["denied"] == denied0, "block: no request of ours to the media server (no size check)",
+              str(media_log["paths"][paths0:][:5]))
+        op = ctx.new_page()
+        op.on("pageerror", lambda e: FAILURES.append("options page error: " + str(e)))
+        op.goto(f"chrome-extension://{ext_id}/options.html")
+        op.wait_for_selector("#blockedList")
+        row = op.locator("#blockedList li", has_text="127.0.0.1")
+        check(row.count() == 1, "block: the options page lists the site")
+        row.locator("button.remove").click()
+        check(bool(wait_for(lambda: api("rules")["blocked"] == [], 5)), "block: 'remove' in the options page switches detection on again", str(api("rules")))
+        op.locator("#siteInput").fill("https://www.Example.ORG/watch?v=1")
+        op.locator("#addSite button").click()
+        check(bool(wait_for(lambda: api("rules")["blocked"] == ["example.org"], 5)), "block: the options page adds a site by URL (host, no www.)", str(api("rules")))
+        op.locator("#siteInput").fill("not a site!")
+        op.locator("#addSite button").click()
+        time.sleep(0.3)
+        check(api("rules")["blocked"] == ["example.org"] and "bad" in (op.locator("#rulesStatus").get_attribute("class") or ""),
+              "block: a bad site name is refused", op.locator("#rulesStatus").text_content())
+        det_page(bp, "plain", {"det/a.mp4"}, b_tab)
+        # Subdomains are covered. A blocked host "localhost" blocks the page, not the media origin.
+        set_rules({"blocked": ["localhost"]})
+        paths0 = len(media_log["paths"])
+        lp = ctx.new_page()
+        lp.goto(f"http://localhost:{page_port}/det.html?k=links")
+        lp.wait_for_function("document.title.includes('[')", timeout=15_000)
+        l_tab = api("tabIdOf", f"localhost:{page_port}/det.html?k=links")
+        time.sleep(3)
+        check(not tab_items(l_tab) and badge(l_tab) == "" and len(media_log["paths"]) == paths0,
+              "block: the content script reports nothing on a blocked site (links page: no item, no badge, no request)", str(sorted(tab_items(l_tab))))
+        lp.close()
+        set_rules({})
+
+        print("\n=== hide rules: glob, regex, size, the shipped list, 'show hidden'")
+        set_rules({"hide": [{"type": "glob", "pattern": "*/det/c.*", "minSize": 0, "enabled": True},
+                            {"type": "regex", "pattern": r"/det/e\.mp3$", "minSize": 0, "enabled": True}]})
+        hp = ctx.new_page()
+        hp.goto(f"http://127.0.0.1:{page_port}/det.html?k=dynamic")
+        hp.wait_for_function("document.title.includes('[')", timeout=15_000)
+        h_tab = api("tabIdOf", "det.html?k=dynamic")
+        c = wait_for(lambda: tab_items(h_tab).get("det/c.mp4"), 10)
+        check(bool(c) and c.get("hidden") == "*/det/c.*", "glob rule: the item is listed as hidden by the rule", str(c and c.get("hidden")))
+        check(badge(h_tab) == "", "glob rule: a hidden item does not count in the badge", repr(badge(h_tab)))
+        pp = popup(h_tab)
+        check(pp.locator(".entry:visible").count() == 0, "popup: the hidden item does not show")
+        tog = pp.locator("#showHidden")
+        check(tog.is_visible() and "(1)" in (tog.text_content() or ""), "popup: 'show hidden items (1)'", tog.text_content())
+        tog.click()
+        e = pp.locator(".entry:visible")
+        check(e.count() == 1 and e.locator(".tag-hidden").count() == 1 and tog.get_attribute("aria-pressed") == "true",
+              "popup: the toggle shows the hidden item with the tag 'Hidden'")
+        tog.click()
+        check(pp.locator(".entry:visible").count() == 0, "popup: the toggle hides it again")
+        pp.close()
+        hp.close()
+        ap_ = ctx.new_page()
+        ap_.goto(f"http://127.0.0.1:{page_port}/det.html?k=audio")
+        ap_.wait_for_function("document.title.includes('[')", timeout=15_000)
+        a_tab = api("tabIdOf", "det.html?k=audio")
+        e3 = wait_for(lambda: tab_items(a_tab).get("det/e.mp3"), 10)
+        check(bool(e3) and e3.get("hidden") == r"/det/e\.mp3$" and badge(a_tab) == "", "regex rule: the mp3 is hidden, no badge", str(e3 and e3.get("hidden")))
+        ap_.close()
+        # Size rule: hide /det/a.mp4 only when smaller than its size + 1 (the size comes from the size check).
+        set_rules({"hide": [{"type": "text", "pattern": "/DET/a.mp4", "minSize": plain_size + 1, "enabled": True}]})
+        bp.goto(f"http://127.0.0.1:{page_port}/det.html?k=plain")
+        a = wait_for(lambda: (lambda x: x if x and x.get("hidden") else None)(tab_items(b_tab).get("det/a.mp4")), 10)
+        check(bool(a) and badge(b_tab) == "", "size rule: a file smaller than the rule size is hidden (text match ignores case)", str(tab_items(b_tab)))
+        set_rules({"hide": [{"type": "text", "pattern": "/det/a.mp4", "minSize": plain_size, "enabled": True}]})
+        a = wait_for(lambda: (lambda x: x if x and not x.get("hidden") else None)(tab_items(b_tab).get("det/a.mp4")), 5)
+        check(bool(a) and wait_for(lambda: badge(b_tab) == "1", 3), "size rule: the same file is not smaller than its own size: it shows again (badge 1)",
+              f"{tab_items(b_tab)} {badge(b_tab)!r}")
+        set_rules({"hide": [{"type": "text", "pattern": "/det/a.mp4", "minSize": 0, "enabled": False}]})
+        check(not tab_items(b_tab).get("det/a.mp4", {}).get("hidden"), "a rule that is switched off hides nothing")
+        # Tracking pixels: with no minimum size the shipped list hides them.
+        op.locator("#minFileSizeKiB").fill("0")
+        op.locator("#minFileSizeKiB").press("Tab")
+        check(bool(wait_for(lambda: api("settings")["minFileSize"] == 0, 3)), "options: minimum size 0")
+        tp = ctx.new_page()
+        tp.goto(f"http://127.0.0.1:{page_port}/det.html?k=tracking")
+        tp.wait_for_function("document.title.includes('[')", timeout=15_000)
+        t_tab = api("tabIdOf", "det.html?k=tracking")
+        px = wait_for(lambda: (lambda d: d if len(d) == 2 else None)(tab_items(t_tab)), 10) or {}
+        check(set(px) == {"det/pixel.mp4", "det/pixel2.mp4"} and all(i.get("hidden") for i in px.values()) and badge(t_tab) == "",
+              "shipped list: tracking pixels are listed hidden, no badge", str({k: v.get("hidden") for k, v in px.items()}))
+        preset = op.locator('#presetList li[data-id="preset:pixel"] input[type=checkbox]')
+        check(preset.is_checked(), "options: the shipped pixel rule is on")
+        preset.uncheck()
+        check(bool(wait_for(lambda: api("rules")["presetOff"] == ["preset:pixel"], 3)), "options: a shipped rule can be switched off")
+        check(bool(wait_for(lambda: all(not i.get("hidden") for i in tab_items(t_tab).values()) and badge(t_tab) == "2", 5)),
+              "shipped rule off: the pixels show (badge 2)", f"{badge(t_tab)!r}")
+        preset.check()
+        wait_for(lambda: api("rules")["presetOff"] == [], 3)
+        tp.close()
+        op.locator("#minFileSizeKiB").fill("64")
+        op.locator("#minFileSizeKiB").press("Tab")
+        wait_for(lambda: api("settings")["minFileSize"] == 65536, 3)
+
+        print("\n=== rule form, export and import (strict), unsafe regular expressions")
+        set_rules({})
+        op.locator("#ruleType").select_option("regex")
+        op.locator("#rulePattern").fill("(a|ab)*c")
+        op.locator("#addRule button").click()
+        time.sleep(0.3)
+        check(api("rules")["hide"] == [] and bool(op.locator("#ruleError").text_content()), "form: an unsafe regex (a|ab)*c is refused", op.locator("#ruleError").text_content())
+        op.locator("#rulePattern").fill(".*.*x")
+        op.locator("#addRule button").click()
+        time.sleep(0.3)
+        check(api("rules")["hide"] == [], "form: an unsafe regex .*.*x is refused")
+        op.locator("#rulePattern").fill(r"\.ads\.example\.com/.*\.mp4")
+        op.locator("#ruleMinSize").fill("100")
+        op.locator("#addRule button").click()
+        check(bool(wait_for(lambda: [(h["type"], h["minSize"]) for h in api("rules")["hide"]] == [("regex", 102400)], 3)), "form: a safe regex with a size is added",
+              str(api("rules")))
+        op.locator("#ruleType").select_option("glob")
+        op.locator("#rulePattern").fill("*://cdn.example.net/*")
+        op.locator("#addRule button").click()
+        wait_for(lambda: len(api("rules")["hide"]) == 2, 3)
+        op.locator('#hideList li').nth(1).locator("input[type=checkbox]").uncheck()
+        check(bool(wait_for(lambda: [h["enabled"] for h in api("rules")["hide"]] == [True, False], 3)), "form: a rule can be switched off")
+        set_blocked = api("rules")
+        set_blocked["blocked"] = ["example.org"]
+        api("setRules", set_blocked)
+        wait_for(lambda: op.locator("#blockedList li", has_text="example.org").count() == 1, 3)
+        before = {d["id"] for d in api("downloads")}
+        op.locator("#exportRules").click()
+        exp = wait_for(lambda: [d for d in api("downloads") if d["id"] not in before and d["state"] == "complete"], 10) or []
+        exported = None
+        if check(len(exp) == 1, "export: one file through the downloads API", str([d.get("filename") for d in exp])):
+            try:
+                exported = json.load(open(exp[0]["filename"]))
+            except Exception as e:
+                check(False, "export: the file is JSON", str(e))
+        if exported:
+            check(exported.get("format") == "libre-streamdl-rules" and exported.get("blocked") == ["example.org"]
+                  and [(h["type"], h["pattern"], h["enabled"]) for h in exported.get("hide", [])]
+                  == [("regex", r"\.ads\.example\.com/.*\.mp4", True), ("glob", "*://cdn.example.net/*", False)],
+                  "export: sites and rules in the file (no ids)", json.dumps(exported)[:300])
+        tmpd = tempfile.mkdtemp(prefix="streamdl-test-rules-")
+
+        def imp(name: str, content: str | bytes):
+            p = os.path.join(tmpd, name)
+            open(p, "wb").write(content.encode() if isinstance(content, str) else content)
+            op.locator("#importRules").set_input_files(p)
+            time.sleep(0.6)
+            return op.locator("#rulesStatus").text_content() or "", "bad" in (op.locator("#rulesStatus").get_attribute("class") or "")
+
+        good = {"format": "libre-streamdl-rules", "version": 1, "blocked": ["video.example.com", "www.Tracker.Example"],
+                "hide": [{"type": "glob", "pattern": "*/det/c.*", "minSize": 0, "enabled": True}], "presetOff": ["preset:beacon"]}
+        msg, bad = imp("good.json", json.dumps(good))
+        r = api("rules")
+        check(not bad and r["blocked"] == ["video.example.com", "tracker.example"] and [h["pattern"] for h in r["hide"]] == ["*/det/c.*"]
+              and r["presetOff"] == ["preset:beacon"], "import: a good file replaces the rules", f"{msg} {r}")
+        snapshot = api("rules")
+        for name, content, what in (
+                ("bad.json", "{not json", "not JSON"),
+                ("extra.json", json.dumps({**good, "script": "alert(1)"}), "an unknown key"),
+                ("format.json", json.dumps({**good, "format": "other"}), "another format"),
+                ("rulekey.json", json.dumps({**good, "hide": [{"type": "glob", "pattern": "*x*", "run": True}]}), "an unknown rule key"),
+                ("type.json", json.dumps({**good, "hide": [{"type": "js", "pattern": "x"}]}), "an unknown rule type"),
+                ("domain.json", json.dumps({**good, "blocked": ["exa mple.org"]}), "a bad site name"),
+                ("size.json", json.dumps({**good, "hide": [{"type": "text", "pattern": "x", "minSize": -1}]}), "a negative size"),
+                ("long.json", json.dumps({**good, "hide": [{"type": "regex", "pattern": "a" * 201}]}), "a pattern longer than 200"),
+                ("nested.json", json.dumps({**good, "hide": [{"type": "regex", "pattern": "^(a+)+$"}]}), "the unsafe regex ^(a+)+$"),
+                ("backref.json", json.dumps({**good, "hide": [{"type": "regex", "pattern": "(a)\\1"}]}), "a back reference"),
+                ("many.json", json.dumps({**good, "hide": [{"type": "text", "pattern": f"x{i}"} for i in range(201)]}), "201 rules"),
+                ("big.json", json.dumps({**good, "pad": "x" * 70_000}), "a file over 64 KiB"),
+                ("preset.json", json.dumps({**good, "presetOff": ["preset:nope"]}), "an unknown shipped rule")):
+            msg, bad = imp(name, content)
+            check(bad and api("rules") == snapshot, f"import: refused, rules unchanged: {what}", msg)
+        check("(a+)+" in imp("nested.json", json.dumps({**good, "hide": [{"type": "regex", "pattern": "^(a+)+$"}]}))[0],
+              "import: the message names the refused pattern")
+        shutil.rmtree(tmpd, ignore_errors=True)
+        op.close()
+
+        print("\n=== rules after a browser restart")
+        set_rules({"blocked": ["localhost"], "hide": [{"type": "glob", "pattern": "*/det/c.*", "minSize": 0, "enabled": True}], "presetOff": ["preset:beacon"]})
+        stored = api("rules")
+        hist = api("history")
+        bp.close()
+        ctx.close()
+        ctx = pw.chromium.launch_persistent_context(
+            profile, channel="chromium", headless=not args.headed,
+            args=[f"--disable-extensions-except={args.ext}", f"--load-extension={args.ext}"],
+            ignore_default_args=["--disable-extensions"], downloads_path=dl_dir, accept_downloads=True)
+        sw = next((w for w in ctx.service_workers if w.url.startswith("chrome-extension://")), None) \
+            or ctx.wait_for_event("serviceworker", timeout=15_000)
+        check(api("rules") == stored, "restart: the rules are still there", str(api("rules")))
+        check(api("history") == hist, "restart: the history is not changed by the rules (own storage key)")
+        hp = ctx.new_page()
+        hp.goto(f"http://127.0.0.1:{page_port}/det.html?k=dynamic")
+        hp.wait_for_function("document.title.includes('[')", timeout=15_000)
+        h_tab = api("tabIdOf", "det.html?k=dynamic")
+        c = wait_for(lambda: tab_items(h_tab).get("det/c.mp4"), 10)
+        check(bool(c) and c.get("hidden") == "*/det/c.*", "restart: the hide rule still applies", str(c))
+        paths0 = len(media_log["paths"])
+        hp.goto(f"http://localhost:{page_port}/det.html?k=links")
+        hp.wait_for_function("document.title.includes('[')", timeout=15_000)
+        time.sleep(3)
+        check(not tab_items(h_tab) and len(media_log["paths"]) == paths0, "restart: the blocked site is still blocked", str(sorted(tab_items(h_tab))))
+        hp.close()
+        api("setRules", {"blocked": [], "hide": [], "presetOff": []})
+        errors = [l for l in api("logs", 5000) if " - ERROR - " in l]
+        check(not errors, "rules: no ERROR lines in the trace log", "\n    " + "\n    ".join(e[:300] for e in errors[:8]))
+
+    if args.only_rules:
+        rules_sections()
+        ctx.close()
+        shutil.rmtree(profile, ignore_errors=True)
+        shutil.rmtree(dl_dir, ignore_errors=True)
+        print("\n" + ("ALL PASSED" if not FAILURES else f"{len(FAILURES)} FAILED:\n  - " + "\n  - ".join(FAILURES)))
+        sys.exit(1 if FAILURES else 0)
+
     if args.only_sites:
         sites_sections()
         ctx.close()
@@ -2767,6 +3018,7 @@ with sync_playwright() as p:
     output_sections()
     new_sections()
     sites_sections()
+    rules_sections()
     ctx.close()
 
 if not args.keep:
