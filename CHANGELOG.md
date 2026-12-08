@@ -59,6 +59,10 @@ the media you download.
   Referer.
 - Batch: select items and download or remove the selected ones; "Download all videos on this page" from the links
   that the page shows.
+- Sites without detection (eye button in the popup, list in the options): no items, no badge and no requests on
+  these sites. Hide rules (text, wildcard or regular expression, optional size, each can be switched off) and a
+  shipped "ads and trackers" list; hidden items show with "Show hidden items (N)". Export and import of the rules
+  as JSON (strict check, unsafe regular expressions refused).
 - Chromium (MV3) build with an offscreen document (not published on AMO).
 - The test control API (`globalThis.__streamdl`) is only in test builds (`STREAMDL_TEST=1`); `pnpm release-check`
   fails on a build that has it.

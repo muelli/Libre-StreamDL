@@ -27,6 +27,7 @@ Homepage, repository and issue tracker: https://github.com/muelli/Libre-StreamDL
 | Files | MP4/WebM/MKV/MOV, MP3/M4A/AAC/OGG/Opus/FLAC/WAV; size from the server; tiny files (< 64 KiB) ignored |
 | Detection | network requests plus `<video>`/`<audio>`/`<source>` in all frames (also added later), media links, single-page-app navigation (a player that only rewrites the query keeps its items); per-tab list with badge; names from `og:title` / page title; the `<source>` list of one video is one item with a quality for each file; one file seen as a link and as a redirected request is listed once; default audio track in the page language, else the browser language |
 | Site rules | declarative rules in `src/sites.ts` (no code, never fetched): title, Referer, URL patterns to list or ignore, derivative files of one video as qualities, more links on list pages. Shipped for Wikimedia Commons, archive.org, media.ccc.de, PeerTube; how to add one: [docs/SITERULES.md](docs/SITERULES.md) |
+| Hide and block | "do not detect on this site" (eye button in the popup; list in the options): no items, no badge, no requests there; hide rules by text, wildcard or regular expression with an optional size, a shipped ads/trackers list, each rule can be switched off; hidden items can be shown in the popup; rules export/import as JSON |
 | Download from URL | paste one or more `.m3u8`, `.mpd` or media file addresses (http/https only), with an optional Referer; the same quality, audio and subtitle choices as a found item |
 | Output | streams as MP4 (default) or MKV (Matroska: any codec, for example VP9/AV1/Opus/Vorbis), set in the options and for each item; audio only: AAC as `.m4a`, MP3 as `.mp3`, other codecs as `.mka` (a separate audio track is downloaded alone, without the video); always a remux (no re-encoding) in bounded memory: temporary files in the extension's private storage, remuxed in pieces; plain files keep their format |
 | Popup | this tab / all / downloads; quality, audio and subtitle choice; output format and audio only (the name shows the final extension); progress in bytes and time with speed and time left; pause, resume, cancel, remove, retry with the error cause; rename; copy/open URL; select items and download or remove the selected ones; "download all videos on this page" (only the links that the page shows, no crawling); clear; light/dark; English, German |
@@ -82,6 +83,7 @@ tests/test_firefox.py --fmt ts --segments 6                    # Firefox (geckod
 tests/test_firefox.py --fmt control --segments 20              # Firefox: pause/resume/cancel/remove, popup, options
 tests/test_streamdl.py --only-output                           # Chromium: only the output formats (MKV, audio only)
 tests/test_streamdl.py --only-sites                            # Chromium: site rules, groups, language, live edge, URL paste, batch
+tests/test_streamdl.py --only-rules                            # Chromium: hide rules, sites without detection, import/export
 tests/test_firefox.py --fmt av --output mkv                    # Firefox: MKV (also --output audio: audio only)
 ```
 

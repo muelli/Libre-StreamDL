@@ -65,6 +65,9 @@ that passes unattended; a step is not done before that.
   errors, popup, options, spa), `tests/test_firefox.py --fmt control`. (2026-12-04)
 - [x] "Download from URL" (popup, http/https only, optional Referer), batch selection (download/remove selected),
   "download all videos on this page" from the page's own links. Tests: `--only-sites`. (2026-12-07)
+- [x] Hide and block rules (Video DownloadHelper parity): sites without detection (popup button, options list), hide
+  rules (text, wildcard, regex with a safety check, size), shipped ads/trackers list, "show hidden" in the popup,
+  JSON export/import with a strict check. Tests: `tests/test_streamdl.py --only-rules`, `tests/test_firefox.py --fmt detect`. (2026-12-07)
 - [ ] List pages that link to video pages (not to media files) offer nothing: following those links is crawling.
 - [x] History that survives restarts (storage.local, at most 200, popup view "History" with show/open/download
   again/remove/clear, option "keep history"). Tests: `tests/test_streamdl.py` (history). (2026-12-05)

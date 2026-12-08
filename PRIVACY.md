@@ -9,6 +9,9 @@ The manifest declares `data_collection_permissions: { required: ["none"] }`.
 ## What stays on your computer
 
 - **Settings** (options page) in the extension's `storage.local`.
+- **Hide rules and sites without detection** (options page, popup eye button, imported files) in `storage.local`
+  under their own key. They stay in this browser: no list is fetched or sent anywhere, the shipped "ads and trackers"
+  list is part of the extension. Export writes them to a file in your download folder only when you click "Export".
 - **The list of found media** per tab and a short trace log: in memory only, gone when the browser (or the extension)
   restarts.
 - **Download history** (option "Keep a download history", on by default): for each finished, failed or cancelled
