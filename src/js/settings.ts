@@ -52,6 +52,9 @@ export interface Settings {
   contextMenu: boolean;
   /** Thumbnails in the popup from pixels that the page already has (poster, video frame). Never a new request. */
   thumbnails: boolean;
+  /** Scratch data of interrupted downloads: kept this many days, and at most this many MB (the oldest go first). */
+  keepPartialDays: number;
+  keepPartialMB: number;
 }
 
 export const DEFAULTS: Settings = {
@@ -69,7 +72,9 @@ export const DEFAULTS: Settings = {
   liveFromStart: false,
   toolbarClick: "popup",
   contextMenu: true,
-  thumbnails: true
+  thumbnails: true,
+  keepPartialDays: 7,
+  keepPartialMB: 2048
 };
 
 const clamp = (v: unknown, lo: number, hi: number, d: number) => {
@@ -94,7 +99,9 @@ export function normalize(raw: Record<string, any>): Settings {
     liveFromStart: !!raw.liveFromStart,
     toolbarClick: raw.toolbarClick === "quick" ? "quick" : "popup",
     contextMenu: raw.contextMenu === undefined ? DEFAULTS.contextMenu : !!raw.contextMenu,
-    thumbnails: raw.thumbnails === undefined ? DEFAULTS.thumbnails : !!raw.thumbnails
+    thumbnails: raw.thumbnails === undefined ? DEFAULTS.thumbnails : !!raw.thumbnails,
+    keepPartialDays: clamp(raw.keepPartialDays, 1, 365, DEFAULTS.keepPartialDays),
+    keepPartialMB: clamp(raw.keepPartialMB, 0, 1 << 20, DEFAULTS.keepPartialMB)
   };
 }
 

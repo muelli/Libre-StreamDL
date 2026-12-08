@@ -39,7 +39,8 @@ import { EventEmitter } from "eventemitter3";
 import WorkerModule from "./SegmentWorker?worker";
 import { Log, LogType, errorText, safeFetch, safeFilename } from "../common";
 import { hooks } from "../engine/hooks";
-import { concatSource, newScratch, removeScratch, scratchDir } from "./Scratch";
+import { concatSource, newScratch, removeScratch, scratchDir, scratchFiles } from "./Scratch";
+import type { KeptState, KeptTrack } from "../history";
 import { mergeWebVtt } from "./webvtt";
 import { TextTrack, fragmentedTextTrack, parseVttCues, topBoxes, trailingTextTrack } from "./mp4text";
 import { DEFAULT_TEMPLATE, fileNameFrom } from "../filename";
@@ -71,6 +72,10 @@ export interface Segment {
   /** Bytes received for this segment until now (progress), and its size when complete. */
   got?: number,
   bytes?: number,
+  /** Size of the scratch file of a complete segment (after decryption or ID3 removal). */
+  fileBytes?: number,
+  /** Bytes of the scratch file from an earlier engine. The worker continues after them. */
+  resumeAt?: number,
   /** Failed fetches of this segment in the current download. The loader tries again a few times. */
   attempts?: number,
   /** DASH: presentation time (seconds) of a media segment. The live refresh finds gaps with it. */
@@ -295,6 +300,10 @@ export class Loader {
               if (segment) {
                 segment.done = true;
                 segment.bytes = segment.got = e.data.data?.raw ?? segment.got;
+                segment.fileBytes = e.data.data?.size;
+                this.keptAt = Date.now();
+                // The file is closed, so the stored state can count the segment.
+                this.emit("kept");
                 this.startWorkers();
               }
               break;
@@ -421,7 +430,8 @@ export class Loader {
       const worker = this.workers.find(w => !w.active);
       if (!worker)
         break;
-      source.id = ++this.segmentIds;
+      // A part file of an earlier engine keeps its id (restoreKept).
+      source.id ??= ++this.segmentIds;
       this.byId.set(source.id, source);
       worker.worker.postMessage({
         message: "start",
@@ -433,8 +443,10 @@ export class Loader {
         file: source.id + ".seg",
         // Each HLS audio segment has an ID3 timestamp tag. The worker drops it. Plain files keep their tags.
         strip: this.remux && /\.(aac|mp3)(\?|#|$)/i.test(source.url),
-        key: source.key
+        key: source.key,
+        offset: source.resumeAt
       });
+      source.resumeAt = undefined;
       source.alotted = true;
       worker.active = true;
       this.emit("started");
@@ -475,6 +487,7 @@ export class Loader {
       segment.alotted = false;
       segment.got = 0;
       segment.id = undefined;
+      segment.resumeAt = undefined;
       setTimeout(() => this.startWorkers(), 1000 * segment.attempts);
       this.startWorkers();   // other segments continue
       return;
@@ -496,6 +509,114 @@ export class Loader {
   /** More segments can come (a live playlist is recorded), so it is not complete. */
   isOpen(): boolean {
     return false;
+  }
+
+  /** restoreKept set up the download. The next start continues it as after a pause. */
+  restored = false;
+  /** Time of the last complete segment. The cleanup of kept data removes the oldest first. */
+  private keptAt = 0;
+
+  /** Scratch directory of the current download, if any. */
+  get scratchName(): string | undefined {
+    return this.scratch;
+  }
+
+  /** A live stream: a new engine cannot continue it. */
+  isLive(): boolean {
+    return this.isOpen() || !!this.getVideoStreamNames()[this.videoTrackSelected]?.includes("[LIVE]");
+  }
+
+  /** Plain files: the part file and the validators (file.ts). */
+  protected keptFile(): KeptState["file"] {
+    return undefined;
+  }
+
+  /** Plain files: true when the server still has the same file (file.ts). */
+  protected sameFile(_k: NonNullable<KeptState["file"]>): boolean {
+    return false;
+  }
+
+  /** The state that a new engine needs to continue this download. Undefined when there is nothing to keep. */
+  keptState(): KeptState | undefined {
+    if (!this.scratch || this.finished || this.aborted || this.isLive())
+      return undefined;
+    let bytes = 0;
+    const tracks: KeptTrack[] = this.fetchTracks().map(t => {
+      const done: KeptTrack["done"] = [];
+      (t?.segments ?? []).forEach((s, i) => {
+        if (s.done && s.id !== undefined && s.fileBytes !== undefined) {
+          done.push([i, s.id, s.fileBytes, s.bytes ?? s.fileBytes]);
+          bytes += s.fileBytes;
+        }
+      });
+      return { count: t?.segments.length ?? 0, sig: trackSig(t), done };
+    });
+    const file = this.keptFile();
+    if (file)
+      bytes += this.videoTrack.segments[0].got ?? 0;
+    return { scratch: this.scratch, at: this.keptAt || Date.now(), tracks, file, bytes };
+  }
+
+  /**
+   * Sets up a download from the scratch data of an earlier engine, as a paused download: resume() continues it.
+   * Complete segments whose file has the stored size stay. Others are fetched again.
+   * Returns "" when this is done, else why the download must start from zero ("live", "changed", "gone").
+   */
+  async restoreKept(k: KeptState): Promise<string> {
+    if (this.isLive())
+      return "live";
+    const tracks = this.fetchTracks();
+    if (tracks.length !== k.tracks.length || tracks.some((t, i) => (t?.segments.length ?? 0) !== k.tracks[i].count || trackSig(t) !== k.tracks[i].sig))
+      return "changed";
+    const files = await scratchFiles(k.scratch);
+    if (!files)
+      return "gone";
+    this.resetSegments();
+    this.byId.clear();
+    let kept = 0, missing = 0;
+    tracks.forEach((t, ti) => {
+      for (const [i, id, size, raw] of k.tracks[ti].done) {
+        const s = t?.segments[i];
+        if (!s)
+          continue;
+        if (files.get(id + ".seg") !== size) {
+          missing++;
+          continue;
+        }
+        Object.assign(s, { done: true, alotted: true, id, fileBytes: size, bytes: raw, got: raw });
+        this.byId.set(id, s);
+        kept++;
+      }
+    });
+    const part = k.file && this.videoTrack.segments[0];
+    const partBytes = k.file ? files.get(k.file.id + ".seg") ?? 0 : 0;
+    if (k.file && part && !part.done && !part.range && partBytes > 0 && this.sameFile(k.file))
+      Object.assign(part, { id: k.file.id, resumeAt: partBytes, got: partBytes });
+    else if (k.file)
+      Log(LogType.TRACE, "#loader", "plain file: the server has another file or no validator, it starts again");
+    Log(LogType.TRACE, "#loader", `continue: ${kept} segments kept, ${missing} fetched again (size differs)` + (part?.resumeAt ? `, file continues at ${partBytes} bytes` : ""));
+    // New files must not get the name of a kept file.
+    this.segmentIds = Math.max(this.segmentIds, ...[...files.keys()].map(f => parseInt(f, 10)).filter(n => Number.isFinite(n)));
+    try {
+      await this.ensureWorkers();
+      await hooks.host.setReferer(this.requestUrls(), this.referer);
+    } catch (e: any) {
+      Log(LogType.WARN, "#loader", "continue: setup failed: " + (e?.message ?? e));
+      return "gone";
+    }
+    this.scratch = k.scratch;
+    this.paused = true;
+    this.restored = true;
+    this.finished = this.aborted = false;
+    this.error = "";
+    this.downloadId = undefined;
+    this.savedNames = undefined;
+    this.samples = [];
+    this.progress.phase = "download";
+    this.progress.muxPercent = NaN;
+    this.progress.timeElapsed = 0;
+    this.computeProgress();
+    return "";
   }
 
   /** Stops the workers and aborts their requests. Data that they wrote stays. */
@@ -542,6 +663,7 @@ export class Loader {
   }
 
   resume() {
+    this.restored = false;
     this.progress.startTime = Date.now();
     this.samples = [];
     this.paused = false;
@@ -602,6 +724,8 @@ export class Loader {
       for (const s of t.segments) {
         s.got = 0;
         s.bytes = undefined;
+        s.fileBytes = undefined;
+        s.resumeAt = undefined;
         s.attempts = 0;
         if (!s.persistent) {
           s.alotted = false;
@@ -615,6 +739,7 @@ export class Loader {
   async release() {
     const name = this.scratch;
     this.scratch = undefined;
+    this.restored = false;
     this.byId.clear();
     this.resetSegments();
 
@@ -1294,6 +1419,18 @@ export class Loader {
       return;
     }
   }
+}
+
+/** Hash (FNV-1a) of the segment list of a track. Query strings are left out: sites sign URLs again. */
+function trackSig(t: Track | undefined): string {
+  let h = 0x811c9dc5;
+  for (const s of t?.segments ?? []) {
+    let u = s.inline !== undefined ? "inline:" + s.inline.length : s.url.replace(/[?#].*$/, "");
+    u += "|" + (s.range ? s.range.start + "-" + s.range.end : "") + "|" + (s.seq ?? "") + "|" + (s.key?.uri.replace(/[?#].*$/, "") ?? "") + "\n";
+    for (let i = 0; i < u.length; i++)
+      h = Math.imul(h ^ u.charCodeAt(i), 0x01000193) >>> 0;
+  }
+  return h.toString(16);
 }
 
 /** ISO 639-2 codes that playlists use, as ISO 639-1. */

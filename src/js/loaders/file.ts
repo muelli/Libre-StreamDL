@@ -37,6 +37,7 @@
 
 import { Log, LogType, safeFetch } from "../common";
 import { Loader } from "./Loader";
+import type { KeptState } from "../history";
 
 /** Extension of a URL path, lower case, or "". */
 function extOf(url: string): string {
@@ -56,6 +57,9 @@ export class FileLoader extends Loader {
   private sizes: number[] = [];
   /** URL after redirects (HEAD). The engine uses it to find the same file twice. */
   finalUrl = "";
+  /** Validators from the HEAD request. A part file continues only when they did not change. */
+  private etag = "";
+  private lastModified = "";
 
   constructor(source: string, referer: string | undefined, ext?: string) {
     super(source, referer, ext);
@@ -106,6 +110,23 @@ export class FileLoader extends Loader {
     this.updateSize();
   }
 
+  protected keptFile(): KeptState["file"] {
+    const s = this.videoTrack.segments[0];
+    if (s.done || s.id === undefined || (!this.etag && !this.lastModified))
+      return undefined;
+    return { id: s.id, etag: this.etag, lastModified: this.lastModified, size: this.progress.totalBytes };
+  }
+
+  /** Weak ETags (W/) do not promise the same bytes, so only a strong ETag or Last-Modified counts. */
+  protected sameFile(k: NonNullable<KeptState["file"]>): boolean {
+    const strong = (e: string) => e && !e.startsWith("W/") ? e : "";
+    if (k.size !== this.progress.totalBytes || k.size <= 0)
+      return false;
+    if (strong(k.etag) || strong(this.etag))
+      return strong(k.etag) === strong(this.etag);
+    return !!k.lastModified && k.lastModified === this.lastModified;
+  }
+
   async fetch(tabTitle?: string) {
     try {
       const response = await safeFetch(this.videoTrack.segments[0].url, this.referer, { method: "HEAD" });
@@ -114,6 +135,8 @@ export class FileLoader extends Loader {
       if (/^(text\/html|application\/xhtml)/i.test(type))
         throw new Error("not a media file: the server sends a web page (" + type + ")");
       this.finalUrl = response.url || "";
+      this.etag = response.headers.get("ETag") ?? "";
+      this.lastModified = response.headers.get("Last-Modified") ?? "";
 
       if (response.headers.has("Content-Length"))
         this.progress.totalBytes = Number(response.headers.get("Content-Length"));

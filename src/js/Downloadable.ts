@@ -45,6 +45,7 @@ import { JSONDASH } from "./loaders/jsondash";
 import { MPDLoader } from "./loaders/mpd";
 import { Log, LogType, errorText } from "./common";
 import { outputInfo, outputNames } from "./output";
+import type { KeptState } from "./history";
 
 function extOf(url: string, known: string[]): string | undefined {
   try {
@@ -82,8 +83,14 @@ export class Downloadable {
   tabTitle?: string;
   /** Start time of the current download. Not set when no download ran since the last history entry. */
   startedAt?: number;
-  /** An earlier engine ran this download and stopped. The data is gone, so it must start again. */
+  /** An earlier engine ran this download and stopped. */
   interrupted = false;
+  /** Scratch data of the interrupted download. The next start continues it. Undefined: it starts from zero. */
+  kept?: KeptState;
+  /** Complete segments of `kept` that are in the scratch directory, and their total. */
+  keptCount?: { done: number, total: number };
+  /** Why the last start did not continue the kept data: "changed", "live" or "gone" (the popup translates it). */
+  notice?: string;
   /** The loader has no playlist data yet (recovered or from the history). Engine.prepare gets it. */
   needsFetch = false;
   /** Small JPEG data URL from the page (poster or video frame), and its rank (Engine.thumb). Memory only. */
@@ -228,7 +235,8 @@ export class Downloadable {
     this.state = DownloadStates.INITIALIZING;
     this.interrupted = false;
 
-    if (state == DownloadStates.PAUSED) {
+    // Kept data of an earlier engine continues on the path of an in-session pause.
+    if (state == DownloadStates.PAUSED || this.loader.restored) {
       this.loader.resume();
     } else {
       this.startedAt = Date.now();
@@ -250,7 +258,7 @@ export class Downloadable {
 
   /** Stops the download and deletes the downloaded data. The state goes back to IDLE. */
   async cancelDownload() {
-    if (this.state == DownloadStates.QUEUED) {
+    if (this.state == DownloadStates.QUEUED && !this.loader.restored) {
       this.state = DownloadStates.IDLE;
       return;
     }
@@ -283,6 +291,9 @@ export class Downloadable {
       startable: this.type !== FileTypes.ENC1_SOURCE && this.type !== FileTypes.ENC1_REF,
       fetched: this.loader.fetched,
       error: this.loader.error,
+      /** Interrupted with kept data: complete segments, all segments, bytes kept. Retry continues it. */
+      kept: this.kept && this.keptCount ? { ...this.keptCount, bytes: this.kept.bytes } : null,
+      notice: this.notice ?? "",
       downloadId: this.loader.downloadId,
       thumb: this.thumb ?? null,
       /** Size in bytes (estimated or exact), null when unknown. Duration is in seconds. */

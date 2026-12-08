@@ -823,6 +823,11 @@ export default defineBackground(() => {
       onThumb(signal, _sender);
       return;
     }
+    // Options page: delete the kept data of interrupted downloads. Only pages of this extension send it.
+    if (signal.type == "clearKept" && _sender?.id === browser.runtime.id && String(_sender?.url ?? "").startsWith(location.origin)) {
+      engineCall({ op: "clearKept" }).then(n => sendResponse({ ok: true, result: n }), e => sendResponse({ ok: false, error: errStr(e) }));
+      return true;
+    }
     // From the offscreen engine.
     if (signal.target !== "sw")
       return;
@@ -1042,6 +1047,11 @@ export default defineBackground(() => {
     clearLogs: async () => { Logs.length = 0; await engineCall({ op: "clearLogs" }); },
     /** Scratch directories (OPFS) that the engine still has. Empty when no download runs. */
     scratch: () => engineCall({ op: "scratch" }),
+    /** Files of a scratch directory with their sizes, and a cut file (as after a crash during a write). */
+    scratchFiles: (name: string) => engineCall({ op: "scratchFiles", name }),
+    scratchCut: (name: string, file: string, bytes: number) => engineCall({ op: "scratchCut", name, file, bytes }),
+    /** Deletes the kept data of interrupted downloads (as the options page does). */
+    clearKept: () => engineCall({ op: "clearKept" }),
     /** All items found until now, as the popup sees them (`hidden`: pattern of the hide rule). */
     list: () => annotatedList(),
     /** Hide rules and sites without detection (hiderules.ts), as stored. */

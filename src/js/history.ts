@@ -20,7 +20,7 @@
  */
 
 // Download history and the list of running downloads, in browser.storage.local.
-// The history must survive a browser restart. The running list lets a new engine show downloads that it lost.
+// The history must survive a browser restart. The running list lets a new engine continue downloads that it lost.
 // Only the background writes these keys. The popup reads them and sends changes to the background.
 
 import { FileTypes } from "./FileTypes";
@@ -59,6 +59,34 @@ export interface ActiveRecord {
   via: string;
   /** State name at the save. "INTERRUPTED" for an item that an earlier engine recovered. */
   state: string;
+  /** Start of the run (ms). The history gets one entry when the run ends, also after a restart. */
+  startedAt?: number;
+  /** A live recording. It cannot continue, it records again. */
+  live?: boolean;
+  /** What a new engine needs to continue the download (Loader.restoreKept). */
+  kept?: KeptState;
+}
+
+/** One fetched track of a kept download. */
+export interface KeptTrack {
+  /** Number of segments and a hash of their URLs. A different value means a changed playlist. */
+  count: number;
+  sig: string;
+  /** Complete segments: [segment index, scratch file id, file bytes, bytes from the server]. File "<id>.seg". */
+  done: [number, number, number, number][];
+}
+
+/** Scratch data of a download that a restart interrupted. */
+export interface KeptState {
+  /** Scratch directory (OPFS). */
+  scratch: string;
+  /** Time of the last change (ms). The cleanup removes old ones first. */
+  at: number;
+  tracks: KeptTrack[];
+  /** Plain file: the part file and the validators of the server. A Range request continues it. */
+  file?: { id: number, etag: string, lastModified: string, size: number };
+  /** Bytes in the scratch files. */
+  bytes: number;
 }
 
 export const HISTORY_KEY = "history";

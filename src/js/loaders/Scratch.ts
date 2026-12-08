@@ -33,23 +33,58 @@ async function rootDir(): Promise<any> {
   return (await navigator.storage.getDirectory()).getDirectoryHandle(ROOT, { create: true });
 }
 
-/** Removes directories of an earlier document once, before the first new scratch. Their downloads are gone. */
-const staleRemoved: Promise<void> = (async () => {
+let pruned!: () => void;
+/** Resolves when pruneScratch ran. A new scratch must not get a name that the cleanup removes. */
+const prunedOnce = new Promise<void>(r => { pruned = r; });
+
+/** File names and sizes in a scratch directory. Undefined when the directory is gone. */
+export async function scratchFiles(name: string): Promise<Map<string, number> | undefined> {
+  try {
+    const dir = await scratchDir(name);
+    const files = new Map<string, number>();
+    for await (const [file, handle] of dir.entries())
+      if (handle.kind === "file")
+        files.set(file, (await handle.getFile()).size);
+    return files;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Cleanup of an earlier document, once at engine start. It keeps only the directories in `keep` (newest first),
+ * while their total stays at or below `maxBytes`. Returns the files of the kept directories.
+ */
+export async function pruneScratch(keep: string[], maxBytes: number): Promise<Map<string, Map<string, number>>> {
+  const kept = new Map<string, Map<string, number>>();
   try {
     const root = await rootDir();
     const names: string[] = [];
     for await (const name of root.keys())
       names.push(name);
+    let total = 0;
+    for (const name of keep.filter(n => names.includes(n))) {
+      const files = await scratchFiles(name);
+      const size = [...(files?.values() ?? [])].reduce((a, b) => a + b, 0);
+      if (files && total + size <= maxBytes) {
+        kept.set(name, files);
+        total += size;
+      }
+    }
     for (const name of names)
-      await root.removeEntry(name, { recursive: true });
+      if (!kept.has(name))
+        await root.removeEntry(name, { recursive: true });
   } catch (e: any) {
     Log(LogType.WARN, "#scratch", "could not remove stale scratch: " + (e?.message ?? e));
+  } finally {
+    pruned();
   }
-})();
+  return kept;
+}
 
 /** Makes a new, empty scratch directory and returns its name. */
 export async function newScratch(): Promise<string> {
-  await staleRemoved;
+  await prunedOnce;
   const name = Date.now().toString(36) + "-" + (counter++).toString(36);
   await (await rootDir()).getDirectoryHandle(name, { create: true });
   return name;
@@ -57,6 +92,17 @@ export async function newScratch(): Promise<string> {
 
 export async function scratchDir(name: string): Promise<any> {
   return (await rootDir()).getDirectoryHandle(name);
+}
+
+/** Deletes some files of a scratch directory. */
+export async function removeFiles(name: string, files: string[]): Promise<void> {
+  try {
+    const dir = await scratchDir(name);
+    for (const f of files)
+      await dir.removeEntry(f).catch(() => { });
+  } catch (e: any) {
+    Log(LogType.WARN, "#scratch", "could not remove files of " + name + ": " + (e?.message ?? e));
+  }
 }
 
 /** Deletes a scratch directory and its contents. It tries again for a short time, because a file can still be closing. */

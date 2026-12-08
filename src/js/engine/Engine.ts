@@ -39,12 +39,14 @@ import { Downloadable } from "../Downloadable";
 import { FileTypes } from "../FileTypes";
 import { DownloadStates } from "../DownloadStates";
 import { Log, LogType, safeFilename } from "../common";
-import { listScratch } from "../loaders/Scratch";
+import { listScratch, pruneScratch, removeFiles, removeScratch, scratchFiles } from "../loaders/Scratch";
 import { setOutput } from "../output";
 import { FileLoader } from "../loaders/file";
 import { makePreview, PreviewError, toBase64 } from "../loaders/preview";
 import { EngineHost, hooks } from "./hooks";
-import type { ActiveRecord, HistoryEntry } from "../history";
+import type { ActiveRecord, HistoryEntry, KeptState } from "../history";
+
+declare const __STREAMDL_TEST__: boolean;
 
 /** A response that the background detection marks as downloadable. */
 export interface DetectedReq {
@@ -73,6 +75,8 @@ const ACTIVE = new Set([DownloadStates.INITIALIZING, DownloadStates.STARTED]);
 /** These states have data that a new engine cannot get back. Engine.persist stores them. */
 const RUNNING = new Set([DownloadStates.INITIALIZING, DownloadStates.STARTED, DownloadStates.PAUSED, DownloadStates.QUEUED]);
 export const INTERRUPTED_ERROR = "Interrupted: the download engine stopped (browser or extension restart). Retry to download again.";
+const INTERRUPTED_LIVE = "Interrupted: the download engine stopped during a live recording. Retry records it again.";
+const DAY_MS = 86_400_000;
 const FILE_TYPES = new Set([FileTypes.VIDEO_FILE, FileTypes.AUDIO_FILE]);
 const STREAM_TYPES = new Set([FileTypes.VIDEO_M3U8_REMOTE, FileTypes.VIDEO_M3U8_INLINE, FileTypes.VIDEO_DASH_XML, FileTypes.VIDEO_DASH_JSON]);
 /** Smaller media files are tracking pixels, ad beacons, UI sounds or probes (settings: minFileSize). */
@@ -150,16 +154,26 @@ export class Engine {
       else if (state === DownloadStates.FAILED)
         this.record(d, "failed");
     });
+    d.loader.emitter.on("kept", () => this.persist(200));
     return d;
   }
 
   /**
    * The previous engine (offscreen document or background page) stopped while downloads ran.
-   * Their OPFS files are gone: Scratch.ts removes stale directories at start.
-   * Each download comes back as a FAILED item with Retry. Thus no download vanishes or stays RUNNING.
+   * Each download comes back as a FAILED item. If its scratch data is kept, Retry continues it (Engine.start).
+   * Scratch of other items, and data over the age or size limit, is removed. No history entry yet: it comes at the end.
    */
   private async recover() {
     const list = await hooks.host.loadActive();
+    let days = 7, maxMB = 2048;
+    try {
+      const st = await hooks.host.getSettings();
+      days = st.keepPartialDays ?? days;
+      maxMB = st.keepPartialMB ?? maxMB;
+    } catch { }
+    const now = Date.now();
+    const keep = list.filter(r => r.kept && now - r.kept.at < days * DAY_MS).sort((a, b) => b.kept!.at - a.kept!.at).map(r => r.kept!.scratch);
+    const files = await pruneScratch(keep, maxMB * 1024 * 1024);
     for (const rec of list) {
       let d: Downloadable;
       try {
@@ -174,23 +188,67 @@ export class Engine {
       d.interrupted = true;
       d.restore = { fileName: rec.fileName, selected: rec.selected };
       d.loader.fileName = rec.fileName || d.loader.fileName;
-      d.loader.error = INTERRUPTED_ERROR;
-      // Only the first engine that finds the download adds it to the history.
-      if (rec.state !== "INTERRUPTED")
-        d.startedAt = Date.now();
+      const f = rec.kept && files.get(rec.kept.scratch);
+      if (rec.kept && f)
+        this.setKept(d, rec.kept, f);
+      else
+        d.loader.error = rec.live ? INTERRUPTED_LIVE : INTERRUPTED_ERROR;
       this.Downloadables.push(d);
       d.announced = true;
       d.state = DownloadStates.FAILED;
+      // After the FAILED state: the history gets the run when it ends, not now.
+      d.startedAt = rec.startedAt ?? now;
       hooks.host.emit({ type: "entryAdded", data: { downloadId: d.id, entry: d.serialize() } });
-      Log(LogType.WARN, "#" + d.id, "RECOVERED as interrupted (was " + rec.state + "): " + rec.source);
+      Log(LogType.WARN, "#" + d.id, "RECOVERED as interrupted (was " + rec.state + (d.kept ? ", can continue" : "") + "): " + rec.source);
     }
     this.persist();
   }
 
+  /**
+   * Notes the kept data of an interrupted item, with the counts of the files that are still there.
+   * Other files (segments in flight, remux pieces) are of no use, so they go.
+   */
+  private setKept(d: Downloadable, k: KeptState, files: Map<string, number>) {
+    let done = 0, total = 0, bytes = 0;
+    const used = new Set<string>();
+    for (const t of k.tracks) {
+      total += t.count;
+      for (const [, id, size] of t.done)
+        if (files.get(id + ".seg") === size) {
+          done++;
+          bytes += size;
+          used.add(id + ".seg");
+        }
+    }
+    if (k.file) {
+      bytes += files.get(k.file.id + ".seg") ?? 0;
+      used.add(k.file.id + ".seg");
+    }
+    void removeFiles(k.scratch, [...files.keys()].filter(f => !used.has(f)));
+    d.kept = { ...k, bytes };
+    d.keptCount = { done, total };
+    d.loader.error = `Interrupted, can resume (${done} of ${total} segments, ${(bytes / 1e6).toFixed(1)} MB kept)`;
+  }
+
+  /** Deletes the kept data of an item. Its next start is from zero. */
+  private async dropKept(d: Downloadable) {
+    const k = d.kept;
+    if (!k)
+      return;
+    d.kept = d.keptCount = undefined;
+    if (d.state === DownloadStates.FAILED && d.interrupted)
+      d.loader.error = INTERRUPTED_ERROR;
+    d.update();
+    await removeScratch(k.scratch);
+  }
+
   private persistChain: Promise<unknown> = Promise.resolve();
   private persistTimer?: ReturnType<typeof setTimeout>;
-  /** Stores the running and interrupted downloads. One write for a group of changes, in sequence. */
-  private persist() {
+  /**
+   * Stores the running and interrupted downloads. One write for a group of changes, in sequence.
+   * `delay`: a complete segment waits a little, so a fast download does not write for each segment.
+   */
+  private persist(delay = 0) {
     this.persistTimer ??= setTimeout(() => {
       this.persistTimer = undefined;
       const list: ActiveRecord[] = this.Downloadables.filter(d => d && d.announced && (RUNNING.has(d.state) || d.interrupted)).map(d => ({
@@ -200,11 +258,13 @@ export class Engine {
           video: d.loader.videoTrackSelected, audio: d.loader.audioTrackSelected, subtitle: d.loader.subtitleSelected,
           format: d.loader.output.container, audioOnly: d.loader.output.audioOnly, separate: d.loader.output.separate
         },
-        via: d.via, state: d.interrupted ? "INTERRUPTED" : DownloadStates[d.state]
+        via: d.via, state: d.interrupted ? "INTERRUPTED" : DownloadStates[d.state],
+        startedAt: d.startedAt, live: d.loader.isLive() || undefined,
+        kept: d.kept ?? d.loader.keptState()
       }));
       this.persistChain = this.persistChain.then(() => hooks.host.saveActive(list))
         .catch(e => Log(LogType.WARN, "#ENGINE", "could not store the running downloads: " + errStr(e)));
-    }, 0);
+    }, delay);
   }
 
   /** Adds the end of a download to the history. Only downloads that ran, one entry for each run. */
@@ -411,8 +471,9 @@ export class Engine {
     const d = this.Downloadables[id];
     if (!d)
       return;
-    if (RUNNING.has(d.state))
+    if (RUNNING.has(d.state) || d.interrupted)
       this.record(d, "cancelled");
+    void this.dropKept(d);
     this.stopPreviews(id);
     d.destroy();
     delete this.Downloadables[id];
@@ -425,8 +486,10 @@ export class Engine {
 
   /** Stops a download and deletes its data (back to IDLE). */
   private async cancel(d: Downloadable) {
-    if (RUNNING.has(d.state))
+    if (RUNNING.has(d.state) || d.interrupted)
       this.record(d, "cancelled");
+    await this.dropKept(d);
+    d.interrupted = false;
     await d.cancelDownload();
     this.persist();
   }
@@ -599,12 +662,41 @@ export class Engine {
       return;
     if (ACTIVE.has(d.state) || d.state == DownloadStates.FETCHING || d.state == DownloadStates.QUEUED)
       return;
+    if (d.kept && !await this.restoreKept(d))
+      return;
     if (d.state != DownloadStates.PAUSED && this.activeCount() >= await this.maxDownloads()) {
       Log(LogType.TRACE, "#" + d.id, "QUEUED (maximum number of downloads running)");
       d.queue();
       return;
     }
     d.startDownload();
+  }
+
+  /**
+   * Gives the kept data of an interrupted item to its loader, which continues it as after a pause.
+   * A changed playlist, a live stream or missing data: the download starts from zero, and `notice` tells why.
+   * False when the item changed state in the meantime.
+   */
+  private async restoreKept(d: Downloadable): Promise<boolean> {
+    const k = d.kept!;
+    d.kept = d.keptCount = undefined;
+    d.notice = undefined;
+    const why = await d.loader.restoreKept(k);
+    if (why) {
+      d.notice = why;
+      Log(LogType.WARN, "#" + d.id, "cannot continue (" + why + "): the download starts from zero");
+      await removeScratch(k.scratch);
+    }
+    return d.state !== DownloadStates.FETCHING && !ACTIVE.has(d.state) && d.state !== DownloadStates.QUEUED;
+  }
+
+  /** Options page: deletes the kept data of all interrupted downloads. Returns the number of items. */
+  private async clearKept(): Promise<number> {
+    const items = this.Downloadables.filter(d => d?.kept);
+    for (const d of items)
+      await this.dropKept(d);
+    this.persist();
+    return items.length;
   }
 
   private pumpTimer?: ReturnType<typeof setTimeout>;
@@ -666,6 +758,15 @@ export class Engine {
     });
   }
 
+  private async cutScratch(name: string, file: string, bytes: number) {
+    if (!__STREAMDL_TEST__)
+      throw new Error("test builds only");
+    const dir = await (await (await navigator.storage.getDirectory()).getDirectoryHandle("streamdl")).getDirectoryHandle(name);
+    const w = await (await dir.getFileHandle(file)).createWritable({ keepExistingData: true });
+    await w.truncate(bytes);
+    await w.close();
+  }
+
   /** One entry point for popup commands and the test/control API. */
   async handle(cmd: any): Promise<any> {
     await this.ready;
@@ -720,6 +821,10 @@ export class Engine {
       case "logs": return ((globalThis as any).__streamdlLogs ?? []).slice(-(cmd.n ?? 200));
       case "clearLogs": ((globalThis as any).__streamdlLogs ?? []).length = 0; return;
       case "scratch": return listScratch();
+      case "clearKept": return this.clearKept();
+      // Tests: the files of a scratch directory, and a cut file (a crash during a write).
+      case "scratchFiles": return Object.fromEntries((await scratchFiles(String(cmd.name))) ?? []);
+      case "scratchCut": return this.cutScratch(String(cmd.name), String(cmd.file), Number(cmd.bytes));
       default: throw new Error("unknown engine command: " + cmd.op);
     }
   }

@@ -50,6 +50,8 @@ let strip = false;
 /** AES-128 (HLS EXT-X-KEY METHOD=AES-128): key URL and 16-byte IV of the current segment. */
 let keyInfo: { uri: string, iv: Uint8Array } | undefined;
 let paused: boolean = false;
+/** Bytes of the file that an earlier engine wrote. The fetch continues after them (Range). */
+let resumeAt = 0;
 /** A segment is assigned and not yet complete or cleared. */
 let inFlight = false;
 /** Increments at each pause, clear and new segment. A download loop that sees a different value stops. */
@@ -157,7 +159,7 @@ function closeAccess() {
     access = undefined;
 }
 
-function set(index: number, urlSet: string, refererSet: string, rangeSet: { start: number, end?: number } | undefined, dir: string, file: string, stripSet: boolean, keySet?: { uri: string, iv: Uint8Array }) {
+function set(index: number, urlSet: string, refererSet: string, rangeSet: { start: number, end?: number } | undefined, dir: string, file: string, stripSet: boolean, keySet?: { uri: string, iv: Uint8Array }, offset = 0) {
     keyInfo = keySet;
     identifier = index;
     url = urlSet;
@@ -172,6 +174,7 @@ function set(index: number, urlSet: string, refererSet: string, rangeSet: { star
     abortRequest();
     closeAccess();   // abandon a segment that is still open from before
     resetProgress(strip);
+    resumeAt = offset;
     begin(true);
 }
 
@@ -186,8 +189,11 @@ async function begin(fresh: boolean) {
                 throw null;
             }
         }
-        if (fresh)
-            access.truncate(0);
+        if (fresh) {
+            access.truncate(resumeAt);
+            raw = written = resumeAt;
+            resumeAt = 0;
+        }
         if (keyInfo && !decryptor) {
             const key = await loadKey(keyInfo.uri);
             if (gen !== generation)
@@ -293,7 +299,7 @@ async function begin(fresh: boolean) {
 
 onmessage = (e) => {
     if (e.data.message == "start") {
-        set(e.data.index, e.data.url, e.data.referer, e.data.range, e.data.dir, e.data.file, !!e.data.strip, e.data.key);
+        set(e.data.index, e.data.url, e.data.referer, e.data.range, e.data.dir, e.data.file, !!e.data.strip, e.data.key, Number(e.data.offset) || 0);
     }
     else if (e.data.message == "pause") {
         paused = true;
