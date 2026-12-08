@@ -103,10 +103,20 @@ export default defineConfig({
             "webRequest",
             "downloads",
             "storage",
+            "contextMenus",
             // Chromium: the engine runs in an offscreen document. declarativeNetRequest sets Referer and Origin on our requests.
             ...(browser === "firefox" ? [] : ["offscreen", "declarativeNetRequest", "declarativeNetRequestWithHostAccess"])
         ],
         host_permissions: ["<all_urls>"],
+        // Alt+Shift keys: the browsers use few of them (README). Chromium accepts at most 4 suggested keys.
+        commands: {
+            [browser === "firefox" ? "_execute_browser_action" : "_execute_action"]: {
+                suggested_key: { default: "Alt+Shift+S" }
+            },
+            "open-list": { suggested_key: { default: "Alt+Shift+L" }, description: "__MSG_cmdOpenList__" },
+            "download-first": { suggested_key: { default: "Alt+Shift+D" }, description: "__MSG_cmdDownloadFirst__" },
+            "download-all": { suggested_key: { default: "Alt+Shift+P" }, description: "__MSG_cmdDownloadAll__" }
+        },
         browser_specific_settings: {
             gecko: {
                 id: GECKO_ID,

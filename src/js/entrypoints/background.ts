@@ -36,6 +36,8 @@
  */
 
 import { FileTypes } from "../FileTypes";
+import { DownloadStates } from "../DownloadStates";
+import { t } from "../i18n";
 import { Log, LogType } from "../common";
 import { rules } from "../../siterules";
 import { groupKey, matchesAny, qualityLabel, ruleFor, type SiteRule } from "../../sites";
@@ -43,7 +45,7 @@ import type { DetectedReq } from "../engine/Engine";
 // Only Chromium builds use chrome.* (no @types/chrome here).
 declare const chrome: any;
 import type { EngineHost } from "../engine/hooks";
-import { loadSettings } from "../settings";
+import { loadSettings, type Settings } from "../settings";
 import { addHistory, clearHistory, loadActive, loadHistory, removeHistory, saveActive, type HistoryEntry } from "../history";
 import { EMPTY_RULES, isBlocked, loadRules as loadHideRules, Matcher, RULES_KEY, saveRules, type Rules } from "../hiderules";
 // Vite sets this (wxt.config.ts). It is true only in test builds (build-chrome.sh, tests/test_firefox.py).
@@ -262,7 +264,7 @@ async function applyRules() {
     }
   await forwardChain.catch(() => { });
   const list = await annotatedList();
-  list.forEach(e => wasHidden.set(e.id, !!e.hidden));
+  list.forEach(e => wasHidden.set(e.id, (e.hidden ? "h" : "") + e.state));
   for (const p of ports)
     try { p.postMessage({ type: "list", data: list }); } catch { ports.delete(p); }
   for (const tabId of new Set(list.map(e => e.tabId)))
@@ -281,11 +283,11 @@ function refreshBadge(tabId: number) {
   badgeTimers.set(tabId, setTimeout(async () => {
     badgeTimers.delete(tabId);
     try {
-      const off = blocked((await browser.tabs.get(tabId)).url);
-      const n = off ? 0 : (await annotatedList()).filter(i => i.tabId === tabId && !i.hidden).length;
-      const action = (browser as any).action ?? (browser as any).browserAction;
-      await action.setBadgeText({ tabId, text: n > 0 ? String(n) : "" });
-      await action.setBadgeBackgroundColor?.({ tabId, color: "#3273dc" });
+      const items = await tabItems(tabId);
+      const n = items.length;
+      await action().setBadgeText({ tabId, text: n > 0 ? String(n) : "" });
+      await action().setBadgeBackgroundColor?.({ tabId, color: "#3273dc" });
+      await setQuick(tabId, items);
     } catch { /* tab gone */ }
   }, 100));
 }
@@ -297,16 +299,18 @@ function onEngineSignal(signal: any) {
   for (const p of ports)
     try { p.postMessage(signal); } catch { ports.delete(p); }
   const e = signal?.data?.entry;
-  if (signal?.type === "entryAdded" || (signal?.type === "entryUpdated" && wasHidden.get(e?.id) !== !!e?.hidden)) {
-    // A size can become known later. Then a size rule hides the item, and the badge changes.
-    wasHidden.set(e?.id, !!e?.hidden);
+  // A size can become known later. Then a size rule hides the item, and the badge changes.
+  // A state change can start or stop the quick download of the tab.
+  const mark = (x: any) => (x?.hidden ? "h" : "") + x?.state;
+  if (signal?.type === "entryAdded" || (signal?.type === "entryUpdated" && wasHidden.get(e?.id) !== mark(e))) {
+    wasHidden.set(e?.id, mark(e));
     refreshBadge(e?.tabId);
   } else if (signal?.type === "entryRemoved") {
     wasHidden.delete(signal.data?.downloadId);
     refreshBadge(signal.data?.tabId);
   }
 }
-const wasHidden = new Map<number, boolean>();
+const wasHidden = new Map<number, string>();
 
 /** Host in the same context, for Firefox, where the engine runs in this page. */
 const localHost: EngineHost = {
@@ -314,6 +318,188 @@ const localHost: EngineHost = {
   saveBlob, setReferer, getSettings, saveActive, loadActive,
   addHistory: addToHistory
 };
+
+// ---- toolbar button, context menu, keyboard shortcuts --------------------------------------------------------------
+
+const action = () => (browser as any).action ?? (browser as any).browserAction;
+const MENU_THIS = "streamdl-this", MENU_ALL = "streamdl-all", MENU_LIST = "streamdl-list";
+let prefs: Pick<Settings, "toolbarClick" | "contextMenu"> = { toolbarClick: "popup", contextMenu: true };
+let prefsReady: Promise<void> = Promise.resolve();
+/** Tabs where a click on the button downloads: the id of the only item. */
+const quickItem = new Map<number, number>();
+/** Tabs whose popup we changed. */
+const touched = new Set<number>();
+/** Tabs where "open the list" set the popup again until the list closes. */
+const forced = new Set<number>();
+/** What contextMenus.create accepted. There is no API to read the menu back. */
+let menuState: any[] = [];
+let menuChain: Promise<void> = Promise.resolve();
+
+function popupPath(): string {
+  const m: any = browser.runtime.getManifest();
+  return (m.action ?? m.browser_action)?.default_popup ?? "popup.html";
+}
+
+/** An item that can start with the default choices. */
+const ready = (e: any) => e?.state === DownloadStates.IDLE && e.startable && !e.protected;
+
+/** The items of a tab that the popup shows (not hidden), oldest first. */
+async function tabItems(tabId: number): Promise<any[]> {
+  try {
+    if (blocked((await browser.tabs.get(tabId)).url))
+      return [];
+  } catch {
+    return [];
+  }
+  return (await annotatedList()).filter(i => i.tabId === tabId && !i.hidden).sort((a, b) => a.id - b.id);
+}
+
+/** Without a popup, a click on the button sends onClicked. Thus only a tab with one ready item loses its popup. */
+async function setQuick(tabId: number, items: any[]) {
+  const id: number | undefined = prefs.toolbarClick === "quick" && items.length === 1 && ready(items[0]) ? items[0].id : undefined;
+  if (id === undefined)
+    quickItem.delete(tabId);
+  else
+    quickItem.set(tabId, id);
+  if ((id === undefined && !touched.has(tabId)) || forced.has(tabId))
+    return;
+  if (id === undefined)
+    touched.delete(tabId);
+  else
+    touched.add(tabId);
+  await action().setPopup({ tabId, popup: id === undefined ? popupPath() : "" });
+}
+
+function loadPrefs(): Promise<void> {
+  return prefsReady = loadSettings().then(s => { prefs = { toolbarClick: s.toolbarClick, contextMenu: s.contextMenu }; })
+    .catch(e => Log(LogType.ERROR, "#SW", "could not read the settings: " + errStr(e)));
+}
+
+async function refreshAllTabs() {
+  for (const tab of await browser.tabs.query({}))
+    if (tab.id !== undefined)
+      refreshBadge(tab.id);
+}
+
+/** Makes the menu again. Menus stay when a service worker stops, thus removeAll first. */
+function setupMenus(): Promise<void> {
+  return menuChain = menuChain.then(async () => {
+    const menus = (browser as any).contextMenus;
+    if (!menus)
+      return;
+    await menus.removeAll();
+    menuState = [];
+    if (!prefs.contextMenu)
+      return;
+    const page = ["page", "frame", "video", "audio", "link"];
+    const items = [
+      { id: MENU_THIS, title: t("menuDownloadThis"), contexts: ["video", "audio", "link"] },
+      { id: MENU_ALL, title: t("menuDownloadAll"), contexts: page },
+      // Also on the button: with quick download, a click does not always open the list.
+      { id: MENU_LIST, title: t("menuOpenList"), contexts: [...page, import.meta.env.CHROME ? "action" : "browser_action"] }
+    ];
+    for (const it of items)
+      await new Promise<void>(resolve => menus.create(it, () => {
+        const err = (globalThis as any).chrome?.runtime?.lastError ?? browser.runtime.lastError;
+        if (err)
+          Log(LogType.ERROR, "#SW", "contextMenus.create " + it.id + ": " + (err.message ?? err));
+        else
+          menuState.push(it);
+        resolve();
+      }));
+  }).catch(e => Log(LogType.ERROR, "#SW", "context menu failed: " + errStr(e)));
+}
+
+/** Opens the list of a tab. Call it before any await: Firefox opens a popup only during a user action. */
+function openList(tabId: number): Promise<string> {
+  if (tabId >= 0 && touched.has(tabId)) {
+    forced.add(tabId);
+    void action().setPopup({ tabId, popup: popupPath() });
+  }
+  let opening: Promise<unknown>;
+  try {
+    opening = Promise.resolve(action().openPopup());
+  } catch (e) {
+    opening = Promise.reject(e);
+  }
+  return opening.then(() => "popup", () => {
+    // No user action or no focused window: the list in a small window.
+    const url = browser.runtime.getURL("/popup.html" as any) + (tabId >= 0 ? "?tab=" + tabId : "");
+    return browser.windows.create({ url, type: "popup", width: 480, height: 640 }).then(() => "window");
+  });
+}
+
+/** Starts an item with its default choices. A playlist that still loads gets time to finish. */
+async function startItem(id: number): Promise<string> {
+  let e = await engineCall({ op: "get", id });
+  if (e?.state === DownloadStates.FETCHING)
+    e = await engineCall({ op: "waitFor", id, state: "IDLE", timeoutMs: 20000 }).catch(() => e);
+  if (!e || !e.startable || e.protected)
+    return "refused";
+  await engineCall({ op: "start", id });
+  return "started " + id;
+}
+
+async function downloadAll(tabId: number): Promise<string> {
+  const items = (await tabItems(tabId)).filter(ready);
+  for (const e of items)
+    await engineCall({ op: "start", id: e.id });
+  return "started " + items.map(e => e.id).join(",");
+}
+
+async function downloadFirst(tabId: number): Promise<string> {
+  const e = (await tabItems(tabId)).find(ready);
+  return e ? startItem(e.id) : "none";
+}
+
+/** The item of the element or link. An unknown URL goes the way of "Download from URL". */
+async function downloadThis(tabId: number, info: any): Promise<string> {
+  await rulesReady;
+  const url = validWebUrl(String(info.srcUrl || info.linkUrl || ""));
+  // A MediaSource player has a blob: URL. Its stream is an item of the tab.
+  if (!url)
+    return downloadFirst(tabId);
+  const found = await engineCall({ op: "find", tabId, url });
+  if (found !== null)
+    return startItem(found);
+  const page = [info.frameUrl, info.pageUrl].map(u => u && validWebUrl(String(u))).find(Boolean) ?? "";
+  const r = await addUrls([url], page);
+  const added = r.added.length ? await engineCall({ op: "find", tabId: -1, url }) : null;
+  return added !== null ? startItem(added) : "not media";
+}
+
+async function currentTab(tab: any): Promise<number> {
+  return tab?.id ?? (await browser.tabs.query({ active: true, currentWindow: true }))[0]?.id ?? -1;
+}
+
+function onActionClick(tab: any): Promise<string> {
+  const tabId = tab?.id ?? -1;
+  // Firefox keeps the background page, thus its map is correct. A new service worker must ask the engine.
+  if (!quickItem.has(tabId) && !import.meta.env.CHROME)
+    return openList(tabId);
+  return (async () => {
+    await prefsReady;
+    const items = await tabItems(tabId);
+    const one = prefs.toolbarClick === "quick" && items.length === 1 && ready(items[0]) ? items[0] : undefined;
+    const r = one ? await startItem(one.id) : await openList(tabId);
+    refreshBadge(tabId);
+    return r;
+  })().catch(e => { Log(LogType.ERROR, "#SW", "toolbar button failed: " + errStr(e)); return "failed"; });
+}
+
+function onMenu(info: any, tab: any): Promise<string> {
+  const tabId = tab?.id ?? -1;
+  const run = info.menuItemId === MENU_LIST ? openList(tabId)
+    : info.menuItemId === MENU_ALL ? downloadAll(tabId)
+    : info.menuItemId === MENU_THIS ? downloadThis(tabId, info) : Promise.resolve("none");
+  return run.catch(e => { Log(LogType.ERROR, "#SW", "context menu " + info.menuItemId + " failed: " + errStr(e)); return "failed"; });
+}
+
+function onCommand(name: string, tab?: any): Promise<string> {
+  const run = name === "open-list" ? openList(tab?.id ?? -1)
+    : currentTab(tab).then(tabId => name === "download-first" ? downloadFirst(tabId) : name === "download-all" ? downloadAll(tabId) : "none");
+  return run.catch(e => { Log(LogType.ERROR, "#SW", "command " + name + " failed: " + errStr(e)); return "failed"; });
+}
 
 // ---- page-side detection (content script) -------------------------------------------------------------------------
 
@@ -514,6 +700,11 @@ export default defineBackground(() => {
   (self as any).addEventListener("unhandledrejection", (e: any) => Log(LogType.ERROR, "#SW", "unhandled rejection: " + errStr(e.reason)));
   Log(LogType.TRACE, "#SW", "background started");
   void reloadRules();
+  void loadPrefs().then(setupMenus);
+  // Listeners at the top level: a service worker that an event wakes must have them at once.
+  action().onClicked.addListener((tab: any) => void onActionClick(tab));
+  (browser as any).contextMenus?.onClicked.addListener((info: any, tab: any) => void onMenu(info, tab));
+  browser.commands?.onCommand.addListener((name: string, tab?: any) => void onCommand(name, tab));
 
   if (import.meta.env.CHROME) {
     engineCall = async (cmd: any) => {
@@ -605,7 +796,14 @@ export default defineBackground(() => {
       engineCall(cmd).catch(e => Log(LogType.ERROR, "#SW", signal.type + " failed: " + errStr(e)));
     });
 
-    port.onDisconnect.addListener(() => ports.delete(port));
+    port.onDisconnect.addListener(() => {
+      ports.delete(port);
+      // The list closed: give the quick download back to the tabs.
+      for (const tabId of forced) {
+        forced.delete(tabId);
+        refreshBadge(tabId);
+      }
+    });
   });
 
   // Listen for new streams.
@@ -688,9 +886,15 @@ export default defineBackground(() => {
       clearHistory().catch(e => Log(LogType.ERROR, "#SW", "history clear failed: " + errStr(e)));
     if (area === "local" && changes[RULES_KEY])
       applyRules().catch(e => Log(LogType.ERROR, "#SW", "applying the hide rules failed: " + errStr(e)));
+    if (area === "local" && (changes.toolbarClick || changes.contextMenu))
+      loadPrefs().then(() => Promise.all([changes.contextMenu && setupMenus(), changes.toolbarClick && refreshAllTabs()]))
+        .catch(e => Log(LogType.ERROR, "#SW", "applying the settings failed: " + errStr(e)));
   });
 
-  browser.tabs.onRemoved.addListener((tabId: number) => { Tabs.delete(tabId); mainNav.delete(tabId); pageUrl.delete(tabId); });
+  browser.tabs.onRemoved.addListener((tabId: number) => {
+    Tabs.delete(tabId); mainNav.delete(tabId); pageUrl.delete(tabId);
+    quickItem.delete(tabId); touched.delete(tabId); forced.delete(tabId);
+  });
 
   // Single-page apps change the URL with history.pushState. There is no request, but the page has new media.
   // tabs.onUpdated reports the URL change, so webNavigation is not necessary.
@@ -772,6 +976,18 @@ export default defineBackground(() => {
     badge: (tabId: number) => ((browser as any).action ?? (browser as any).browserAction).getBadgeText({ tabId }),
     /** Id of the first tab whose URL contains `part` (tests). */
     tabIdOf: async (part: string) => (await browser.tabs.query({})).find(t => t.url?.includes(part))?.id ?? -1,
+    /** Context menu entries as created (contextMenus has no getter). */
+    menus: () => menuState.map(m => ({ ...m })),
+    /** Calls the handlers of the real listeners. `info` as contextMenus.onClicked gives it. */
+    menuClick: (info: any, tabId: number) => onMenu(info, { id: tabId }),
+    command: (name: string, tabId: number) => onCommand(name, { id: tabId }),
+    actionClick: (tabId: number) => onActionClick({ id: tabId }),
+    /** Popup of a tab: "" when a click downloads at once. */
+    popup: (tabId: number) => action().getPopup({ tabId }),
+    quickItem: (tabId: number) => quickItem.get(tabId) ?? null,
+    /** Open popups and list windows (connected ports). */
+    lists: () => ports.size,
+    commands: () => browser.commands.getAll(),
     /** Files the browser downloaded (chrome.downloads), for tests. */
     downloads: () => browser.downloads.search({}),
     /** Stored download history, newest first. */

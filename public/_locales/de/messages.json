@@ -472,5 +472,56 @@
  },
  "importTooMany": {
   "message": "Zu viele Einträge (höchstens $1)."
+ },
+ "menuDownloadThis": {
+  "message": "Dieses Video mit StreamDL herunterladen"
+ },
+ "menuDownloadAll": {
+  "message": "Alle Videos dieser Seite herunterladen"
+ },
+ "menuOpenList": {
+  "message": "StreamDL-Liste öffnen"
+ },
+ "cmdExecute": {
+  "message": "Wie ein Klick auf die Schaltfläche in der Symbolleiste"
+ },
+ "cmdOpenList": {
+  "message": "Die StreamDL-Liste öffnen"
+ },
+ "cmdDownloadFirst": {
+  "message": "Das erste Element dieses Tabs herunterladen"
+ },
+ "cmdDownloadAll": {
+  "message": "Alle Elemente dieses Tabs herunterladen"
+ },
+ "optToolbar": {
+  "message": "Symbolleiste, Kontextmenü und Tastenkürzel"
+ },
+ "optToolbarClick": {
+  "message": "Ein Klick auf die Schaltfläche in der Symbolleiste"
+ },
+ "toolbarPopup": {
+  "message": "Öffnet die Liste"
+ },
+ "toolbarQuick": {
+  "message": "Lädt das einzige Element des Tabs herunter"
+ },
+ "optToolbarHint": {
+  "message": "Schnell-Download: Hat der Tab genau ein Element, lädt ein Klick es mit der Standardauswahl herunter. Bei mehr Elementen öffnet ein Klick die Liste. Das Kontextmenü und Alt+Umschalt+L öffnen immer die Liste."
+ },
+ "optContextMenu": {
+  "message": "StreamDL im Kontextmenü zeigen"
+ },
+ "optShortcuts": {
+  "message": "Tastenkürzel"
+ },
+ "optShortcutsChange": {
+  "message": "Tastenkürzel ändern"
+ },
+ "optShortcutsFirefox": {
+  "message": "Zum Ändern: about:addons, das Zahnrad, Erweiterungen-Tastenkombinationen verwalten."
+ },
+ "shortcutNone": {
+  "message": "nicht gesetzt"
  }
 }

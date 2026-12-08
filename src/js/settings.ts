@@ -44,6 +44,10 @@ export interface Settings {
   outputFormat: "mp4" | "mkv";
   /** Live streams: record from the start of the time-shift (DVR) window, not from the live edge. */
   liveFromStart: boolean;
+  /** Click on the toolbar button: "popup" opens the list. "quick" downloads the only item of the tab, else opens the list. */
+  toolbarClick: "popup" | "quick";
+  /** Entries in the context menu of pages, media elements and links. */
+  contextMenu: boolean;
 }
 
 export const DEFAULTS: Settings = {
@@ -57,7 +61,9 @@ export const DEFAULTS: Settings = {
   theme: "auto",
   keepHistory: true,
   outputFormat: "mp4",
-  liveFromStart: false
+  liveFromStart: false,
+  toolbarClick: "popup",
+  contextMenu: true
 };
 
 const clamp = (v: unknown, lo: number, hi: number, d: number) => {
@@ -78,7 +84,9 @@ export function normalize(raw: Record<string, any>): Settings {
     theme: ["light", "dark"].includes(raw.theme) ? raw.theme : "auto",
     keepHistory: raw.keepHistory === undefined ? DEFAULTS.keepHistory : !!raw.keepHistory,
     outputFormat: raw.outputFormat === "mkv" ? "mkv" : "mp4",
-    liveFromStart: !!raw.liveFromStart
+    liveFromStart: !!raw.liveFromStart,
+    toolbarClick: raw.toolbarClick === "quick" ? "quick" : "popup",
+    contextMenu: raw.contextMenu === undefined ? DEFAULTS.contextMenu : !!raw.contextMenu
   };
 }
 

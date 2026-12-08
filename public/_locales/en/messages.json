@@ -472,5 +472,56 @@
  },
  "importTooMany": {
   "message": "Too many entries (at most $1)."
+ },
+ "menuDownloadThis": {
+  "message": "Download this video with StreamDL"
+ },
+ "menuDownloadAll": {
+  "message": "Download all videos on this page"
+ },
+ "menuOpenList": {
+  "message": "Open StreamDL list"
+ },
+ "cmdExecute": {
+  "message": "Same as a click on the toolbar button"
+ },
+ "cmdOpenList": {
+  "message": "Open the StreamDL list"
+ },
+ "cmdDownloadFirst": {
+  "message": "Download the first item of this tab"
+ },
+ "cmdDownloadAll": {
+  "message": "Download all items of this tab"
+ },
+ "optToolbar": {
+  "message": "Toolbar button, context menu and shortcuts"
+ },
+ "optToolbarClick": {
+  "message": "A click on the toolbar button"
+ },
+ "toolbarPopup": {
+  "message": "Opens the list"
+ },
+ "toolbarQuick": {
+  "message": "Downloads the only item of the tab"
+ },
+ "optToolbarHint": {
+  "message": "Quick download: when the tab has exactly one item, a click downloads it with the default choices. With more items, a click opens the list. The context menu and Alt+Shift+L always open the list."
+ },
+ "optContextMenu": {
+  "message": "Show StreamDL in the context menu"
+ },
+ "optShortcuts": {
+  "message": "Keyboard shortcuts"
+ },
+ "optShortcutsChange": {
+  "message": "Change shortcuts"
+ },
+ "optShortcutsFirefox": {
+  "message": "To change them: about:addons, the gear button, Manage Extension Shortcuts."
+ },
+ "shortcutNone": {
+  "message": "not set"
  }
 }

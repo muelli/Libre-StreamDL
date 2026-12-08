@@ -603,6 +603,8 @@ export class Engine {
         return;
       case "list": return this.Downloadables.filter(d => d?.announced).map(d => d.serialize());
       case "get": return this.Downloadables[id!]?.serialize() ?? null;
+      // The context menu gives only the URL of the element or link.
+      case "find": return this.listed(Number(cmd.tabId), [norm(String(cmd.url))])?.id ?? null;
       case "waitFor": return this.waitFor(id!, cmd.state, cmd.timeoutMs);
       case "logs": return ((globalThis as any).__streamdlLogs ?? []).slice(-(cmd.n ?? 200));
       case "clearLogs": ((globalThis as any).__streamdlLogs ?? []).length = 0; return;
