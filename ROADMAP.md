@@ -87,6 +87,10 @@ that passes unattended; a step is not done before that.
 - [x] Output formats: MKV (option and per item; any codec, subtitles as S_TEXT/UTF8) and "audio only" per item (.m4a,
   .mp3, .mka; a separate audio track is fetched without the video), remux only, same bounded memory. Tests:
   `tests/test_streamdl.py --only-output`, `tests/test_firefox.py --output mkv|audio`. (2026-12-07)
+- [x] Merge options (Video DownloadHelper parity): separate video and audio tracks "Merge into one file" (default) or
+  "Keep separate" (two files, `<name>.video.<ext>` and `<name>.audio.<ext>`), option and per item, disabled for
+  muxed sources; one download with two outputs (history lists both, "show file" shows the video). Tests:
+  `tests/test_streamdl.py --only-separate`, `tests/test_firefox.py --fmt av|dash --output separate`. (2026-12-08)
 
 ## 6. Other browsers and release
 - [x] Firefox build tested with the same harness (`tests/test_firefox.py`, geckodriver; fmts ts/fmp4/av/dash/dashsb/aes/detect/control). (2026-12-04)

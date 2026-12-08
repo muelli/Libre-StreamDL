@@ -31,6 +31,11 @@ the media you download.
   MP3 as `.mp3`, other codecs as `.mka`; a separate audio track is downloaded without the video, a muxed stream is
   downloaded whole and the video is removed. Popup and history show the final file name. Plain files keep their
   format. No re-encoding in any case.
+- Separate video and audio tracks (HLS audio renditions, DASH AdaptationSets): "Merge into one file" (default) or
+  "Keep separate" (option "Separate video and audio tracks", and for each item in the popup). Keep separate saves
+  `<name>.video.<ext>` (video only, subtitles embedded) and `<name>.audio.m4a` (or `.mp3`, `.mka`), one after the
+  other, so memory stays bounded. One download with two files: progress, pause, cancel, retry and the history entry
+  (both names) treat it as one. Disabled when sound and picture are in one track.
 - Always remuxed (mediabunny), in pieces of 8 segments with temporary files in OPFS, so memory stays bounded
   for long videos (tested 40 x 10 s 720p and more, Chromium and Firefox).
 - Detection in the page: `<video>`/`<audio>`/`<source>` (also in iframes and inserted later), media links, SPA

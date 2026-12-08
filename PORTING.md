@@ -442,3 +442,20 @@ memory, a thumbnail that comes before its item waits up to 60 s). Preview: `src/
 | Preview: HLS first segment (ts and fMP4 with its init), DASH init and first media segment, a file its first 2 MB (Range; a server without Range is cut at 2 MB); AES-128 decrypted; same Referer and cookies as a download; mediabunny remux to an MP4 of at most 10 s in memory; more than 8 MB is refused; DRM refused | works (tested Chromium: hls ts, hls fmp4, dash, aes, plain mp4 play in the popup from a Blob URL; size cap; DRM item has no button; Firefox: hls ts in the API and the plain file in the popup) |
 | Closing the preview or the popup aborts the requests and the remux (port disconnect), the Blob URL is revoked; no scratch is written | works (tested Chromium with a throttled item: no request after close, no scratch; Firefox: nothing left running) |
 | A codec that the browser cannot play: the `<video>` error shows "This browser cannot play this format. The download works all the same." | done, not tested automatically (no fixture with such a codec) |
+
+## Video and audio kept separate (2026-12-08)
+
+No new permission. `output.ts` (`OutputChoice.separate`, `splitAv`, `partName`, `outputNames`), `Loader.save`
+(one output file after the other: `writeOutput("video")`, then `writeOutput("audio")`), setting `avOutput`
+(`merge` default, `separate`), engine op `output` and `select` with `separate`, popup `select.q-av`.
+
+| Feature | State |
+|---|---|
+| "Keep separate" with a separate audio track (HLS rendition or audio variant, DASH AdaptationSet): `<name>.video.<ext>` (the container choice, the audio in the video track is discarded with `audio: { discard: true }`) and `<name>.audio.<ext>` (the audio-only path: `.m4a`, `.mp3` or `.mka` from the codec). Both are remuxed only | works (tested Chromium: akamai TS + ADTS, MKV video file, std2 fMP4, dashsubs 10 x 1 s, bigav 40 + 20 segments; ffprobe: one video stream and no audio, one audio stream and no video, durations within 0.5 s, decode without errors. Firefox: `--fmt av` and `--fmt dash --segments 12` with `--output separate`) |
+| Subtitles go into the video file (tx3g or S_TEXT/UTF8); a `.vtt` next to the video file only when embedding fails | works (dashsubs: cues in the video file, no subtitle in the audio file) |
+| Bounded memory: the two files are written one after the other; each output file is deleted from the scratch directory after the browser has it, and segment files go after their piece as before | works (bigav peak growth 68 to 83 MB for 285 MB output; merged: 212 to 216 MB in the same run) |
+| One download with two outputs: one progress (the remux percent covers both files), pause/resume/cancel/retry as before; the item and the history entry list both names (`fileNames`), `downloadId` is the video file ("show file") | works (tested Chromium: cancel mid-way leaves no scratch and no request, failure then retry saves both files, history and popup history show both names) |
+| Option "Separate video and audio tracks" applies to new items; the popup choice overrides it for the item (stored with the item, in `activeDownloads` and the history) | works (tested Chromium) |
+| Muxed source (one track with sound and picture, plain files): the choice is disabled with a tooltip and the save makes one file | works (tested Chromium: hlssubs) |
+| Not done | splitting a muxed source into two files (it would need a second remux of the same data); audio only and keep separate together (audio only wins) |
+
