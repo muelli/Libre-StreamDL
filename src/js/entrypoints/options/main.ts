@@ -27,6 +27,10 @@ import "./style.css";
 import { DEFAULTS, loadSettings, normalize, type Settings } from "../../settings";
 import { fileNameFrom } from "../../filename";
 import { applyTheme, localize, t } from "../../i18n";
+import {
+  checkRule, exportRules, LIMITS, loadRules, newRuleId, normDomain, parseRulesFile, PRESET, RULES_KEY, saveRules,
+  type HideRule, type RuleError, type Rules
+} from "../../hiderules";
 
 const form = document.querySelector<HTMLFormElement>("#settings")!;
 const field = <T extends HTMLElement = HTMLInputElement>(name: string) => form.querySelector<T>(`[name="${name}"]`)!;
@@ -80,9 +84,166 @@ async function save() {
   statusTimer = setTimeout(() => { status.textContent = ""; }, 1500);
 }
 
+// ---- hide rules and sites without detection (hiderules.ts) --------------------------------------------------------
+// This page only edits the stored rules. The background applies them.
+
+const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
+let rules: Rules = { blocked: [], hide: [], presetOff: [] };
+
+const errText = (e: RuleError) => t(e.key, e.detail);
+
+function rulesStatus(text: string, bad = false) {
+  const s = $("#rulesStatus");
+  s.textContent = text;
+  s.classList.toggle("bad", bad);
+}
+
+async function storeRules(r: Rules) {
+  rules = r;
+  await saveRules(r);
+  drawRules();
+}
+
+function li(label: Node[], on: boolean | undefined, onToggle: ((v: boolean) => void) | undefined, onRemove: (() => void) | undefined): HTMLLIElement {
+  const item = document.createElement("li");
+  const lab = document.createElement("label");
+  if (onToggle) {
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = !!on;
+    box.setAttribute("aria-label", t("optRuleOn"));
+    box.addEventListener("change", () => onToggle(box.checked));
+    lab.append(box);
+  }
+  lab.append(...label);
+  item.append(lab);
+  if (onRemove) {
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "remove";
+    del.textContent = t("optRemove");
+    del.addEventListener("click", onRemove);
+    item.append(del);
+  }
+  return item;
+}
+
+function ruleLabel(r: HideRule): Node[] {
+  const code = document.createElement("code");
+  code.textContent = r.pattern;
+  code.title = r.pattern;
+  const what = document.createElement("span");
+  what.className = "what";
+  const type = { text: "ruleTypeText", glob: "ruleTypeGlob", regex: "ruleTypeRegex" }[r.type];
+  what.textContent = [t(type), r.minSize > 0 ? t("ruleSmaller", Math.round(r.minSize / 1024)) : ""].filter(Boolean).join(", ");
+  return [code, what];
+}
+
+function none(key: string): HTMLLIElement {
+  const item = document.createElement("li");
+  item.className = "none";
+  item.textContent = t(key);
+  return item;
+}
+
+function drawRules() {
+  $("#blockedList").replaceChildren(...rules.blocked.map(d => {
+    const code = document.createElement("code");
+    code.textContent = d;
+    return li([code], undefined, undefined, () => void storeRules({ ...rules, blocked: rules.blocked.filter(x => x !== d) }));
+  }));
+  if (!rules.blocked.length)
+    $("#blockedList").append(none("optNoSites"));
+  $("#hideList").replaceChildren(...rules.hide.map(r => li(ruleLabel(r), r.enabled,
+    on => void storeRules({ ...rules, hide: rules.hide.map(x => x.id === r.id ? { ...x, enabled: on } : x) }),
+    () => void storeRules({ ...rules, hide: rules.hide.filter(x => x.id !== r.id) }))));
+  if (!rules.hide.length)
+    $("#hideList").append(none("optNoRules"));
+  $("#presetList").replaceChildren(...PRESET.map(r => li(ruleLabel(r), !rules.presetOff.includes(r.id),
+    on => void storeRules({ ...rules, presetOff: on ? rules.presetOff.filter(x => x !== r.id) : [...rules.presetOff, r.id] }), undefined)));
+  for (const [ul, ids] of [["#hideList", rules.hide.map(r => r.id)], ["#presetList", PRESET.map(r => r.id)]] as const)
+    [...$(ul).children].forEach((el, i) => { if (ids[i]) (el as HTMLElement).dataset.id = ids[i]; });
+}
+
+/** Export through the downloads API: a JSON file in the download folder. */
+async function exportFile() {
+  const url = URL.createObjectURL(new Blob([exportRules(rules)], { type: "application/json" }));
+  try {
+    await browser.downloads.download({ url, filename: "libre-streamdl-rules.json", conflictAction: "uniquify" });
+    rulesStatus(t("optExported"));
+  } catch (e: any) {
+    rulesStatus(String(e?.message ?? e), true);
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  }
+}
+
+async function importFile(file: File) {
+  // Do not read a big file into memory.
+  if (file.size > LIMITS.fileBytes) {
+    rulesStatus(t("importTooBig", LIMITS.fileBytes / 1024), true);
+    return;
+  }
+  const r = parseRulesFile(await file.text());
+  if (r.error) {
+    rulesStatus(errText(r.error), true);
+    return;
+  }
+  await storeRules(r.rules!);
+  rulesStatus(t("optImported", r.rules!.blocked.length, r.rules!.hide.length));
+}
+
+async function wireRules() {
+  rules = await loadRules();
+  drawRules();
+  browser.storage.onChanged.addListener(async (c: any, area: string) => {
+    if (area === "local" && c[RULES_KEY]) {
+      rules = await loadRules();
+      drawRules();
+    }
+  });
+  $("#addSite").addEventListener("submit", ev => {
+    ev.preventDefault();
+    const input = $<HTMLInputElement>("#siteInput");
+    const d = normDomain(input.value);
+    if (!d) {
+      rulesStatus(t("domainBad", input.value), true);
+      return;
+    }
+    input.value = "";
+    rulesStatus("");
+    if (!rules.blocked.includes(d))
+      void storeRules({ ...rules, blocked: [...rules.blocked, d] });
+  });
+  $("#addRule").addEventListener("submit", ev => {
+    ev.preventDefault();
+    const kib = $<HTMLInputElement>("#ruleMinSize").value.trim();
+    const rule: HideRule = {
+      id: newRuleId(), type: $<HTMLSelectElement>("#ruleType").value as HideRule["type"],
+      pattern: $<HTMLInputElement>("#rulePattern").value.trim(), minSize: kib ? Math.round(Number(kib) * 1024) : 0, enabled: true
+    };
+    const err = checkRule(rule) ?? (rules.hide.length >= LIMITS.rules ? { key: "importTooMany", detail: String(LIMITS.rules) } : null);
+    $("#ruleError").textContent = err ? errText(err) : "";
+    if (err)
+      return;
+    $<HTMLInputElement>("#rulePattern").value = "";
+    $<HTMLInputElement>("#ruleMinSize").value = "";
+    void storeRules({ ...rules, hide: [...rules.hide, rule] });
+  });
+  $("#exportRules").addEventListener("click", () => void exportFile());
+  const input = $<HTMLInputElement>("#importRules");
+  input.addEventListener("change", () => {
+    const f = input.files?.[0];
+    input.value = "";
+    if (f)
+      void importFile(f);
+  });
+}
+
 async function main() {
   localize();
   show(await loadSettings());
+  await wireRules();
   form.addEventListener("change", () => void save());
   form.addEventListener("input", ev => { if ((ev.target as HTMLElement).id === "filenameTemplate" || (ev.target as HTMLElement).id === "subfolder") example(read()); });
   form.addEventListener("submit", ev => { ev.preventDefault(); void save(); });

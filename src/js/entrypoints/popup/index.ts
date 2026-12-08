@@ -46,6 +46,7 @@ import { FileTypes } from "../../FileTypes";
 import { DownloadStates } from "../../DownloadStates";
 import { applyTheme, localize, t } from "../../i18n";
 import { HISTORY_KEY, loadHistory, type HistoryEntry } from "../../history";
+import { isBlocked, loadRules, normDomain, RULES_KEY, saveRules } from "../../hiderules";
 
 type View = "tab" | "all" | "downloads" | "history";
 interface Entry {
@@ -55,6 +56,8 @@ interface Entry {
   qualities: { video: string[], audio: string[], subtitles: string[] };
   selected: { video: number, audio: number, subtitle: number };
   output?: { format: string, audioOnly: boolean, formats: boolean, audioOnlyOffered: boolean, audioSeparate: boolean };
+  /** Pattern of the hide rule that hides the item (the background sets it). */
+  hidden?: string;
 }
 
 const S = DownloadStates;
@@ -72,6 +75,11 @@ let activeTabId: number | undefined;
 let port: Browser.runtime.Port;
 /** Items that the user selected for a batch action (checkboxes). */
 const picked = new Set<number>();
+/** Also show the items that a hide rule hides. */
+let showHidden = false;
+/** URL of the active tab, and whether detection is off on its site. */
+let tabUrl: string | undefined;
+let siteOff = false;
 
 // ---- formatting --------------------------------------------------------------------------------------------------
 
@@ -157,6 +165,7 @@ function draw(el: HTMLElement, e: Entry) {
   el.dataset.tab = String(e.tabId);
   el.dataset.state = S[e.state];
   el.dataset.category = kind.category;
+  el.classList.toggle("is-hidden", !!e.hidden);
   el.querySelector(".type")!.className = "type fas " + kind.icon;
   const name = el.querySelector<HTMLElement>(".name")!;
   name.textContent = e.fileName;
@@ -164,6 +173,8 @@ function draw(el: HTMLElement, e: Entry) {
 
   // tags: DRM, LIVE, state
   const tags: [string, string, string][] = [];
+  if (e.hidden)
+    tags.push(["tag-hidden", t("tagHidden"), t("hiddenBy", e.hidden)]);
   if (e.drm)
     tags.push(["tag-drm", "DRM", t(e.protected ? "drmProtectedHint" : "drmPageHint")]);
   if (e.live)
@@ -282,7 +293,7 @@ function drawProgress(el: HTMLElement, e: Entry) {
   text.textContent = line;
 }
 
-function visible(e: Entry): boolean {
+function inView(e: Entry): boolean {
   if (view === "tab")
     return e.tabId === activeTabId;
   if (view === "downloads")
@@ -290,9 +301,18 @@ function visible(e: Entry): boolean {
   return true;
 }
 
+function visible(e: Entry): boolean {
+  return inView(e) && (!e.hidden || showHidden);
+}
+
 function refreshView() {
   const counts: Record<View, number> = { tab: 0, all: 0, downloads: 0, history: history.length };
+  let hiddenHere = 0;
   for (const e of entries.values()) {
+    if (e.hidden && view !== "history" && inView(e))
+      hiddenHere++;
+    if (e.hidden && !showHidden)
+      continue;
     counts.all++;
     if (e.tabId === activeTabId) counts.tab++;
     if (e.state !== S.IDLE && e.state !== S.FETCHING) counts.downloads++;
@@ -303,6 +323,11 @@ function refreshView() {
     b.tabIndex = v === view ? 0 : -1;
     b.querySelector(".count")!.textContent = counts[v] ? String(counts[v]) : "";
   }
+  const hiddenBar = document.querySelector<HTMLElement>("#hiddenBar")!;
+  hiddenBar.hidden = hiddenHere === 0;
+  const toggle = document.querySelector<HTMLElement>("#showHidden")!;
+  toggle.setAttribute("aria-pressed", String(showHidden));
+  toggle.querySelector(".label")!.textContent = t(showHidden ? "hideHiddenItems" : "showHiddenItems", hiddenHere);
   const inHistory = view === "history";
   panel.hidden = inHistory;
   historyPanel.hidden = !inHistory;
@@ -328,7 +353,7 @@ function refreshView() {
   }
   const empty = document.querySelector<HTMLElement>("#empty")!;
   empty.hidden = shown > 0;
-  empty.textContent = view === "tab" ? t("emptyTab") : view === "downloads" ? t("emptyDownloads") : t("emptyAll");
+  empty.textContent = view === "tab" ? (siteOff ? t("emptySiteOff", siteName()) : t("emptyTab")) : view === "downloads" ? t("emptyDownloads") : t("emptyAll");
   document.querySelector<HTMLElement>("#downloadAll")!.hidden = idle < 2;
   drawBatch(shown, idle);
 }
@@ -363,8 +388,10 @@ function setView(v: View, picked = true) {
 
 /** At open: this tab if it has items, else all items. A view that the user selected stays. */
 function defaultView() {
+  // Only for the first list: a rule change sends the list again, and the view must stay.
   if (viewPicked)
     return;
+  viewPicked = true;
   const inTab = [...entries.values()].some(e => e.tabId === activeTabId);
   setView(inTab || entries.size === 0 ? "tab" : "all", false);
 }
@@ -660,6 +687,11 @@ async function main() {
     clearPicked();
   });
   wireAddUrls();
+  document.querySelector("#showHidden")!.addEventListener("click", () => {
+    showHidden = !showHidden;
+    refreshView();
+  });
+  await wireBlockSite();
   document.querySelector("#clearHistory")!.addEventListener("click", () => {
     send("historyClear");
     history = [];
@@ -683,6 +715,44 @@ async function main() {
   });
   drawHistory();
   connect();
+}
+
+// ---- detection off on a site (hiderules.ts) ------------------------------------------------------------------------
+
+function siteName(): string {
+  try { return normDomain(new URL(tabUrl!).hostname) ?? ""; } catch { return ""; }
+}
+
+function drawBlockSite() {
+  const b = document.querySelector<HTMLButtonElement>("#blockSite")!;
+  const name = siteName();
+  b.hidden = !name || !/^https?:/i.test(tabUrl ?? "");
+  b.setAttribute("aria-pressed", String(siteOff));
+  b.title = t(siteOff ? "siteOn" : "siteOff", name);
+  b.setAttribute("aria-label", b.title);
+  b.querySelector("i")!.className = "fas " + (siteOff ? "fa-eye" : "fa-eye-slash");
+  refreshView();
+}
+
+/** The button switches detection off or on for the site of the active tab. The background applies the change. */
+async function wireBlockSite() {
+  try { tabUrl = activeTabId !== undefined ? (await browser.tabs.get(activeTabId)).url : undefined; } catch { }
+  const update = async () => {
+    siteOff = isBlocked(await loadRules(), tabUrl);
+    drawBlockSite();
+  };
+  document.querySelector("#blockSite")!.addEventListener("click", async () => {
+    const rules = await loadRules();
+    const name = siteName();
+    if (!name)
+      return;
+    // On again: remove each entry that covers this host (also a parent domain).
+    rules.blocked = siteOff ? rules.blocked.filter(d => !isBlocked({ ...rules, blocked: [d] }, tabUrl)) : [...rules.blocked, name];
+    await saveRules(rules);
+    notify(t(siteOff ? "siteOnDone" : "siteOffDone", name));
+  });
+  browser.storage.onChanged.addListener((changes: any, area: string) => { if (area === "local" && changes[RULES_KEY]) void update(); });
+  await update().catch(() => { });
 }
 
 function clearPicked() {

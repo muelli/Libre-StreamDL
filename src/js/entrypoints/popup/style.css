@@ -231,6 +231,11 @@ button { font: inherit; color: inherit; }
 .add-result { margin: 0; white-space: pre-line; color: var(--muted); }
 .add-result.bad { color: var(--bad); }
 .empty { color: var(--muted); padding: 24px 18px; text-align: center; margin: 0; }
+.hidden-bar { margin: 0; padding: 6px 8px 0; font-size: 12px; }
+.hidden-bar[hidden] { display: none; }
+.tag-hidden { background: var(--bg); color: var(--muted); }
+.entry.is-hidden { opacity: 0.7; }
+#blockSite[aria-pressed="true"] { color: var(--warn); }
 
 #notify {
   position: fixed;

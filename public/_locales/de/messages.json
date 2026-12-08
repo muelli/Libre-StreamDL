@@ -340,5 +340,137 @@
  },
  "optLiveFromStartHint": {
   "message": "Aus: die Aufnahme beginnt am Live-Rand, wie in einem Player. An: sie beginnt mit dem ältesten Teil, den der Server noch hat (kann Stunden sein)."
+ },
+ "tagHidden": {
+  "message": "Ausgeblendet"
+ },
+ "hiddenBy": {
+  "message": "Ausgeblendet durch die Regel $1 (Einstellungen)"
+ },
+ "showHiddenItems": {
+  "message": "Ausgeblendete Einträge zeigen ($1)"
+ },
+ "hideHiddenItems": {
+  "message": "Wieder ausblenden ($1)"
+ },
+ "emptySiteOff": {
+  "message": "Die Erkennung ist auf $1 aus. Die Schaltfläche mit dem Auge schaltet sie wieder ein."
+ },
+ "siteOff": {
+  "message": "Auf $1 keine Medien erkennen"
+ },
+ "siteOn": {
+  "message": "Auf $1 wieder Medien erkennen"
+ },
+ "siteOffDone": {
+  "message": "Erkennung auf $1 aus"
+ },
+ "siteOnDone": {
+  "message": "Erkennung auf $1 wieder an. Laden Sie die Seite neu."
+ },
+ "optSitesOff": {
+  "message": "Websites ohne Erkennung"
+ },
+ "optSitesOffHint": {
+  "message": "Auf diesen Websites und ihren Subdomains listet StreamDL nichts und sendet keine Anfrage. Die Schaltfläche mit dem Auge im Popup fügt die Website des Tabs hinzu."
+ },
+ "optSiteInput": {
+  "message": "Website, zum Beispiel example.org"
+ },
+ "optAdd": {
+  "message": "Hinzufügen"
+ },
+ "optRemove": {
+  "message": "Entfernen"
+ },
+ "optNoSites": {
+  "message": "Keine Website."
+ },
+ "optHideRules": {
+  "message": "Ausblenden-Regeln"
+ },
+ "optHideHint": {
+  "message": "Gefundene Medien, deren Adresse auf eine aktive Regel passt, stehen nicht in der Liste (das Popup kann sie zeigen). Mit einer Größe werden nur kleinere Dateien ausgeblendet. Text: Teil der Adresse. Platzhalter: * beliebiger Text, ? ein Zeichen, für die ganze Adresse. Regulärer Ausdruck: keine verschachtelten oder benachbarten Wiederholungen."
+ },
+ "optNoRules": {
+  "message": "Keine Regel."
+ },
+ "ruleTypeText": {
+  "message": "Text"
+ },
+ "ruleTypeGlob": {
+  "message": "Platzhalter"
+ },
+ "ruleTypeRegex": {
+  "message": "Regulärer Ausdruck"
+ },
+ "optRuleType": {
+  "message": "Regeltyp"
+ },
+ "optRulePattern": {
+  "message": "Muster"
+ },
+ "optRuleMinSize": {
+  "message": "Nur kleiner als (KiB, leer: alle Größen)"
+ },
+ "optRuleOn": {
+  "message": "Regel aktiv"
+ },
+ "ruleSmaller": {
+  "message": "kleiner als $1 KiB"
+ },
+ "optPreset": {
+  "message": "Werbung und Tracker (mitgelieferte Liste)"
+ },
+ "optPresetHint": {
+  "message": "Bekannte Server für Werbe- und Tracking-Medien und Tracking-Pixel. Schalten Sie eine Regel aus, wenn sie etwas ausblendet, das Sie brauchen."
+ },
+ "optExport": {
+  "message": "Regeln exportieren"
+ },
+ "optImport": {
+  "message": "Regeln importieren"
+ },
+ "optImportHint": {
+  "message": "Die Datei enthält die Websites, Ihre Ausblenden-Regeln und die ausgeschalteten mitgelieferten Regeln. Ein Import ersetzt sie. Die Regeln bleiben in diesem Browser."
+ },
+ "optImported": {
+  "message": "Importiert: $1 Websites, $2 Regeln"
+ },
+ "optExported": {
+  "message": "Exportiert"
+ },
+ "ruleBadType": {
+  "message": "Unbekannter Regeltyp: $1"
+ },
+ "ruleEmpty": {
+  "message": "Das Muster ist leer."
+ },
+ "ruleTooLong": {
+  "message": "Das Muster ist zu lang: $1"
+ },
+ "ruleBadRegex": {
+  "message": "Kein gültiger regulärer Ausdruck: $1"
+ },
+ "ruleUnsafeRegex": {
+  "message": "Abgelehnt, der Vergleich kann sehr lange dauern: $1"
+ },
+ "ruleBadSize": {
+  "message": "Keine gültige Größe: $1"
+ },
+ "domainBad": {
+  "message": "Kein Name einer Website: $1"
+ },
+ "importTooBig": {
+  "message": "Die Datei ist zu groß (höchstens $1 KiB)."
+ },
+ "importNotJson": {
+  "message": "Die Datei ist kein JSON: $1"
+ },
+ "importSchema": {
+  "message": "Die Datei ist keine StreamDL-Regeldatei ($1). Nichts wurde geändert."
+ },
+ "importTooMany": {
+  "message": "Zu viele Einträge (höchstens $1)."
  }
 }

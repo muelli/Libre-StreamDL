@@ -340,5 +340,137 @@
  },
  "optLiveFromStartHint": {
   "message": "Off: a live recording starts at the live edge, as a player does. On: it starts with the oldest part that the server still has (can be hours)."
+ },
+ "tagHidden": {
+  "message": "Hidden"
+ },
+ "hiddenBy": {
+  "message": "Hidden by the rule $1 (options)"
+ },
+ "showHiddenItems": {
+  "message": "Show hidden items ($1)"
+ },
+ "hideHiddenItems": {
+  "message": "Hide them again ($1)"
+ },
+ "emptySiteOff": {
+  "message": "Detection is off on $1. The button with the eye switches it on again."
+ },
+ "siteOff": {
+  "message": "Do not detect media on $1"
+ },
+ "siteOn": {
+  "message": "Detect media on $1 again"
+ },
+ "siteOffDone": {
+  "message": "Detection is off on $1"
+ },
+ "siteOnDone": {
+  "message": "Detection is on again on $1. Reload the page."
+ },
+ "optSitesOff": {
+  "message": "Sites without detection"
+ },
+ "optSitesOffHint": {
+  "message": "StreamDL lists nothing on these sites and their subdomains and sends no request for them. The eye button in the popup adds the site of the tab."
+ },
+ "optSiteInput": {
+  "message": "Site, for example example.org"
+ },
+ "optAdd": {
+  "message": "Add"
+ },
+ "optRemove": {
+  "message": "Remove"
+ },
+ "optNoSites": {
+  "message": "No site."
+ },
+ "optHideRules": {
+  "message": "Hide rules"
+ },
+ "optHideHint": {
+  "message": "Found media whose address matches an active rule does not show in the list (the popup can show it). With a size, only smaller files are hidden. Text: part of the address. Wildcard: * any text, ? one character, for the full address. Regular expression: no nested or adjacent repetitions."
+ },
+ "optNoRules": {
+  "message": "No rule."
+ },
+ "ruleTypeText": {
+  "message": "Text"
+ },
+ "ruleTypeGlob": {
+  "message": "Wildcard"
+ },
+ "ruleTypeRegex": {
+  "message": "Regular expression"
+ },
+ "optRuleType": {
+  "message": "Rule type"
+ },
+ "optRulePattern": {
+  "message": "Pattern"
+ },
+ "optRuleMinSize": {
+  "message": "Only smaller than (KiB, empty: all sizes)"
+ },
+ "optRuleOn": {
+  "message": "Rule active"
+ },
+ "ruleSmaller": {
+  "message": "smaller than $1 KiB"
+ },
+ "optPreset": {
+  "message": "Ads and trackers (shipped list)"
+ },
+ "optPresetHint": {
+  "message": "Known ad and tracking media hosts and tracking pixels. Switch off a rule if it hides something that you want."
+ },
+ "optExport": {
+  "message": "Export rules"
+ },
+ "optImport": {
+  "message": "Import rules"
+ },
+ "optImportHint": {
+  "message": "The file has the sites, your hide rules and the switched-off shipped rules. Import replaces them. The rules stay in this browser."
+ },
+ "optImported": {
+  "message": "Imported: $1 sites, $2 rules"
+ },
+ "optExported": {
+  "message": "Exported"
+ },
+ "ruleBadType": {
+  "message": "Unknown rule type: $1"
+ },
+ "ruleEmpty": {
+  "message": "The pattern is empty."
+ },
+ "ruleTooLong": {
+  "message": "The pattern is too long: $1"
+ },
+ "ruleBadRegex": {
+  "message": "Not a valid regular expression: $1"
+ },
+ "ruleUnsafeRegex": {
+  "message": "Refused, the match can take very long: $1"
+ },
+ "ruleBadSize": {
+  "message": "Not a valid size: $1"
+ },
+ "domainBad": {
+  "message": "Not a site name: $1"
+ },
+ "importTooBig": {
+  "message": "The file is too big (at most $1 KiB)."
+ },
+ "importNotJson": {
+  "message": "The file is not JSON: $1"
+ },
+ "importSchema": {
+  "message": "The file is not a StreamDL rule file ($1). Nothing was changed."
+ },
+ "importTooMany": {
+  "message": "Too many entries (at most $1)."
  }
 }

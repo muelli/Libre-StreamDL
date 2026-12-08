@@ -52,6 +52,7 @@
       </div>
       <span class="spacer"></span>
       <button type="button" class="icon-btn" id="addUrlButton" data-i18n-title="addUrlOpen" aria-expanded="false" aria-controls="addUrls"><i class="fas fa-link" aria-hidden="true"></i></button>
+      <button type="button" class="icon-btn" id="blockSite" aria-pressed="false" hidden><i class="fas fa-eye-slash" aria-hidden="true"></i></button>
       <button type="button" class="icon-btn" id="downloadAll" data-i18n-title="downloadAll" hidden><i class="fas fa-download" aria-hidden="true"></i></button>
       <button type="button" class="icon-btn" id="clearButton" data-i18n-title="clearList"><i class="fas fa-broom" aria-hidden="true"></i></button>
       <button type="button" class="icon-btn" id="clearHistory" data-i18n-title="clearHistory" hidden><i class="fas fa-broom" aria-hidden="true"></i></button>
@@ -78,6 +79,10 @@
       <button type="button" class="btn" id="removeSelected" disabled data-i18n-title="removeSelected"><i class="fas fa-trash-can" aria-hidden="true"></i></button>
       <button type="button" class="btn primary" id="downloadPage" hidden><i class="fas fa-download" aria-hidden="true"></i> <span class="label"></span></button>
     </div>
+
+    <p id="hiddenBar" class="hidden-bar" hidden>
+      <button type="button" class="btn" id="showHidden" aria-pressed="false"><i class="fas fa-eye" aria-hidden="true"></i> <span class="label"></span></button>
+    </p>
 
     <main id="dl-entries" role="tabpanel" aria-labelledby="view-tab"></main>
     <section id="history" role="tabpanel" aria-labelledby="view-history" hidden></section>
