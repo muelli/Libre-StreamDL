@@ -1654,7 +1654,20 @@ with sync_playwright() as p:
 
     # ------------------------------------------------------------------------------------------ step 5: usability
     def api(fn: str, *a):
-        return sw.evaluate(f"(a) => globalThis.__streamdl.{fn}(...a)", list(a))
+        global sw
+        try:
+            return sw.evaluate(f"(a) => globalThis.__streamdl.{fn}(...a)", list(a))
+        except Exception as e:
+            # Chromium can stop an idle service worker (seen after a browser restart). Wake it and call again.
+            if "has been closed" not in str(e):
+                raise
+            waker = ctx.new_page()
+            waker.goto(f"chrome-extension://{ext_id}/popup.html")
+            time.sleep(1.0)
+            sw = [w for w in ctx.service_workers if w.url.startswith(f"chrome-extension://{ext_id}/")][-1]
+            waker.close()
+            print(f"  (service worker woken again for {fn})", flush=True)
+            return sw.evaluate(f"(a) => globalThis.__streamdl.{fn}(...a)", list(a))
 
     def wait_state(iid: int, state: str, timeout_ms: int = 30_000) -> bool:
         try:
@@ -1762,6 +1775,13 @@ with sync_playwright() as p:
 
     def duration(path: str) -> float:
         return float(probe(path).get("format", {}).get("duration", 0))
+
+    def drop_file(path: str):
+        """Deletes a checked download. /tmp is a small tmpfs, and these files are 50 to 400 MB."""
+        try:
+            os.remove(path)
+        except OSError:
+            pass
 
     def run_to(iid: int, pct: float):
         api("start", iid)
@@ -1883,6 +1903,7 @@ with sync_playwright() as p:
             if len(dls) == dls0 + 1:
                 verify_media(max(dls, key=lambda d: d["id"])["filename"], "download across a worker restart", 720, True, 385.0, 405.0)
                 ref["big"] = duration(newest_file())
+                drop_file(newest_file())
             check(wait_for(lambda: entry(pp, it1["id"]).locator(".tag-done").is_visible(), 5), "worker restart: the open popup connects again and shows 'Completed'")
             check(api("history")[0]["state"] == "completed" and api("history")[0]["url"] == M + "slow/" + BIG_URL, "worker restart: history entry of the download")
             check(scratch_empty() == [], "worker restart: no scratch left", str(api("scratch")))
@@ -1956,6 +1977,7 @@ with sync_playwright() as p:
                         if ref["big"]:
                             check(abs(duration(newest_file()) - ref["big"]) < 0.05, "engine restart: same duration as an uninterrupted download",
                                   f"{duration(newest_file()):.3f} vs {ref['big']:.3f}")
+                        drop_file(newest_file())
                     hist = api("history")
                     check(len(hist) == n_hist0 + 1 and hist[0]["state"] == "completed" and hist[0]["url"] == big,
                           "engine restart: one history entry, at the end (completed)", str(hist[:2])[:300])
@@ -1989,6 +2011,7 @@ with sync_playwright() as p:
                 check(abs(sent - big_bytes([f"s{i:03d}.ts" for i in range(35)])) < 64 * 1024, "changed playlist: all 35 segments fetched again (from zero)",
                       f"{sent / 1e6:.1f} MB")
                 verify_media(newest_file(), "changed playlist", 720, True, 345.0, 355.0)
+                drop_file(newest_file())
                 pp = popup(tc)
                 check("playlist changed" in entry(pp, recc["id"]).locator(".error").inner_text(), "popup: the item tells 'The playlist changed ... from zero'")
                 pp.close()
@@ -2026,6 +2049,7 @@ with sync_playwright() as p:
                 f = newest_file()
                 check(os.path.getsize(f) == plain_size and open(f, "rb").read() == open(plain_path, "rb").read(),
                       "plain file: the saved file is identical to the original")
+                drop_file(f)
                 # A new file on the server (other ETag): the part file is of no use, the file starts again.
                 slow["fast"] = False
                 api("start", recp["id"])
@@ -2044,6 +2068,7 @@ with sync_playwright() as p:
                     check(ranges == [] and abs(slow["bytes"] - b0 - plain_size) < 1024, "plain file, new ETag: the file starts again (no Range)",
                           f"{ranges} sent {slow['bytes'] - b0}")
                     check(os.path.getsize(newest_file()) == plain_size, "plain file, new ETag: full file saved")
+                    drop_file(newest_file())
                     api("remove", recq["id"])
                 slow.pop("etag_salt", None)
             check(scratch_empty() == [], "plain file: no scratch left", str(api("scratch")))
@@ -2164,6 +2189,7 @@ with sync_playwright() as p:
                     if ref["big"]:
                         check(abs(duration(newest_file()) - ref["big"]) < 0.05, "browser restart: same duration as an uninterrupted download",
                               f"{duration(newest_file()):.3f} vs {ref['big']:.3f}")
+                    drop_file(newest_file())
                 hist = api("history")
                 check(hist[1:] == hist_before and hist[0]["state"] == "completed" and hist[0]["url"] == big,
                       "browser restart: one history entry, at the end", str(hist[:1])[:200])
