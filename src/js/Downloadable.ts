@@ -67,6 +67,14 @@ export class Downloadable {
   drmPage = false;
   /** True when the list shows the item. The item stays hidden while its size check runs. */
   announced = false;
+  /** Group of derivative files (see DetectedReq.groupKey), the quality name of the first file, and audio languages. */
+  groupKey?: string;
+  label?: string;
+  langs?: string[];
+  /** The user chose the tracks. The page language does not change them any more. */
+  userSelected = false;
+  /** Other URL keys of this item (before a redirect, qualities). The engine lists them only once. */
+  aliases = new Set<string>();
   /** Time of detection (ms). */
   foundAt = Date.now();
   referer: string;
@@ -149,6 +157,8 @@ export class Downloadable {
     this.tabTitle = tabTitle;
     try {
       await this.loader.fetch(tabTitle);
+      if (this.langs?.length && !this.restore)
+        this.loader.preferLanguage(this.langs);
     } catch (e: any) {
       // A hidden item is a size check of a page link. A failure there is not an error.
       Log(this.announced ? LogType.ERROR : LogType.TRACE, "#" + this.id, "fetch of " + this.source + " failed: " + (e?.message ?? e));

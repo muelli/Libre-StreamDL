@@ -40,10 +40,15 @@
  * - A media element with MediaKeys (EME, DRM). We mark its streams and do not bypass the DRM.
  * - The title and og:title of the top frame, for file names.
  * - One inline HLS VOD playlist in the page source.
- * - Links to media files (settings: links), at most MAX_LINKS for each page.
+ * - Links to media files (settings: links), at most MAX_LINKS for each page (a site rule can allow more).
+ * - The <source> list of one element as one group: the background lists it as one item with qualities.
+ * - The page language and the site rule (sites.ts): title, URL patterns.
  * - All of this again after a single-page-app navigation.
+ * - On request: does a media element of the old URL still play the same source (a query rewrite, not a new page)?
  * The script only reads. It does not change the page or inject page scripts.
  */
+import { DEFAULT_MAX_LINKS, matchesAny, ruleFor, ruleTitle, type SiteRule } from "../../sites";
+
 export default defineContentScript({
   matches: ["<all_urls>"],
   allFrames: true,
@@ -51,7 +56,13 @@ export default defineContentScript({
   main() {
     const reported = new Set<string>();
     let mse = false, drm = false, titleSent = false;
-    const MAX_LINKS = 30;
+    const metaOf = (name: string) => document.querySelector<HTMLMetaElement>(`meta[name="${name}"], meta[property="${name}"]`)?.content;
+    let rule: SiteRule | undefined = ruleFor(location.href, metaOf);
+    let maxLinks = rule?.maxLinks ?? DEFAULT_MAX_LINKS;
+    // Group ids of media elements. The frame part keeps the ids of two frames apart.
+    const frameId = Math.random().toString(36).slice(2, 8);
+    const groups = new WeakMap<Element, string>();
+    let groupSeq = 0;
     const MEDIA_LINK = /\.(mp4|m4v|webm|mkv|mov|ogv|mp3|m4a|aac|ogg|oga|opus|flac|wav|m3u8|mpd)$/i;
     let linkCount = 0;
     let linksWanted = false;
@@ -63,33 +74,43 @@ export default defineContentScript({
       if (window !== window.top)
         return {};
       const og = document.querySelector<HTMLMetaElement>('meta[property="og:title"], meta[name="og:title"], meta[name="twitter:title"]')?.content?.trim();
-      return { title: document.title, ogTitle: og || "" };
+      return { title: document.title, ogTitle: og || "", ruleTitle: ruleTitle(rule, document), rule: rule?.id ?? "", lang: document.documentElement.lang || "" };
     }
 
-    function urlsOf(el: HTMLMediaElement): string[] {
-      const out: string[] = [];
-      // The source that the browser selected, else all sources that it can select.
-      if (el.currentSrc)
-        out.push(el.currentSrc);
-      else {
-        if (el.getAttribute("src"))
-          out.push(el.src);
-        for (const s of el.querySelectorAll("source"))
-          if (s.getAttribute("src"))
-            out.push(s.src);
+    /** Name of a <source>: its title, label, transcode key or height, with the file type. */
+    function labelOf(s: HTMLSourceElement): string {
+      const name = s.title || s.getAttribute("label") || s.dataset.transcodekey || s.getAttribute("res") || (s.dataset.height ? s.dataset.height + "p" : "") || s.getAttribute("size") || "";
+      const type = (s.type.split(";")[0].split("/")[1] ?? "").replace(/^quicktime$/, "mov").toUpperCase();
+      return name && type && !name.toLowerCase().includes(type.toLowerCase()) ? `${name} (${type})` : name || type;
+    }
+
+    /** URLs of an element. Two or more <source> are derivatives of one video: they get one group id. */
+    function urlsOf(el: HTMLMediaElement): { url: string, group?: string, label?: string }[] {
+      const sources = [...el.querySelectorAll("source")].filter(s => s.getAttribute("src"));
+      if (sources.length < 2) {
+        // The source that the browser selected, else the sources that it can select.
+        if (el.currentSrc)
+          return [{ url: el.currentSrc }];
+        return [...(el.getAttribute("src") ? [el.src] : []), ...sources.map(s => s.src)].map(url => ({ url }));
       }
-      return out;
+      if (!groups.has(el))
+        groups.set(el, frameId + "-" + (++groupSeq));
+      const group = groups.get(el)!;
+      // The selected source first: it is the default quality.
+      const list = sources.map(s => ({ url: s.src, group, label: labelOf(s) }));
+      list.sort((a, b) => Number(b.url === el.currentSrc) - Number(a.url === el.currentSrc));
+      return list;
     }
 
     function scan() {
-      const media: { url: string, tag: string }[] = [];
+      const media: { url: string, tag: string, group?: string, label?: string }[] = [];
       if (linksWanted && window === window.top)
         for (const a of document.querySelectorAll<HTMLAnchorElement>("a[href]")) {
-          if (linkCount >= MAX_LINKS)
+          if (linkCount >= maxLinks)
             break;
           let path = "";
           try { path = new URL(a.href).pathname; } catch { continue; }
-          if (/^https?:/i.test(a.href) && MEDIA_LINK.test(path) && !reported.has(a.href)) {
+          if (/^https?:/i.test(a.href) && (MEDIA_LINK.test(path) || matchesAny(rule?.include, a.href)) && !matchesAny(rule?.ignore, a.href) && !reported.has(a.href)) {
             reported.add(a.href);
             linkCount++;
             media.push({ url: a.href, tag: "a" });
@@ -98,12 +119,12 @@ export default defineContentScript({
       let newMse = false, newDrm = false;
       for (const el of document.querySelectorAll<HTMLMediaElement>("video, audio")) {
         const tag = el.localName;
-        for (const url of urlsOf(el)) {
+        for (const { url, group, label } of urlsOf(el)) {
           if (url.startsWith("blob:") || url.startsWith("mediasource:")) {
             if (!mse) mse = newMse = true;
-          } else if (/^https?:/i.test(url) && !reported.has(url)) {
+          } else if (/^https?:/i.test(url) && !reported.has(url) && !matchesAny(rule?.ignore, url)) {
             reported.add(url);
-            media.push({ url, tag });
+            media.push({ url, tag, ...(group && { group, label }) });
           }
         }
         try {
@@ -152,17 +173,35 @@ export default defineContentScript({
     // After a short time, the script reports the media of the page again, with the new title.
     if (window === window.top) {
       let href = location.href.split("#")[0];
+      // Media elements and their sources at the old URL. A query rewrite keeps them, a new page does not.
+      let before: [HTMLMediaElement, string][] = [];
+      // The src attribute changes at once. currentSrc follows later, and it is the only source of <source> lists.
+      const srcOf = (el: HTMLMediaElement) => el.getAttribute("src") ? el.src : el.currentSrc;
+      const snapshot = () => [...document.querySelectorAll<HTMLMediaElement>("video, audio")]
+        .map(el => [el, srcOf(el)] as [HTMLMediaElement, string]).filter(([, src]) => !!src);
+      before = snapshot();
+      browser.runtime.onMessage.addListener((m: any, _sender: any, reply: (r: any) => void) => {
+        if (m?.type !== "streamdl-same-media")
+          return;
+        const plays = ([el, src]: [HTMLMediaElement, string]) => el.isConnected && srcOf(el) === src;
+        reply({ same: before.some(plays), gone: before.filter(m => !plays(m)).map(([, src]) => src) });
+      });
       setInterval(() => {
         const now = location.href.split("#")[0];
-        if (now === href)
+        if (now === href) {
+          before = snapshot();
           return;
+        }
         href = now;
         setTimeout(() => {
+          rule = ruleFor(location.href, metaOf);
+          maxLinks = rule?.maxLinks ?? DEFAULT_MAX_LINKS;
           reported.clear();
           linkCount = 0;
           mse = drm = false;
           titleSent = false;
           scan();
+          before = snapshot();
           setTimeout(() => send(pageInfo()), 1500);
         }, 1000);
       }, 1000);

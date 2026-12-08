@@ -70,6 +70,8 @@ let view: View = "tab";
 let viewPicked = false;
 let activeTabId: number | undefined;
 let port: Browser.runtime.Port;
+/** Items that the user selected for a batch action (checkboxes). */
+const picked = new Set<number>();
 
 // ---- formatting --------------------------------------------------------------------------------------------------
 
@@ -144,8 +146,14 @@ function upsert(e: Entry) {
   refreshView();
 }
 
+/** Startable now: found, finished or failed, not protected. */
+function startable(e: Entry): boolean {
+  return e.startable && !e.protected && [S.IDLE, S.COMPLETED, S.STOPPED, S.FAILED].includes(e.state);
+}
+
 function draw(el: HTMLElement, e: Entry) {
   const kind = kindOf(e);
+  el.querySelector<HTMLInputElement>(".pick")!.checked = picked.has(e.id);
   el.dataset.tab = String(e.tabId);
   el.dataset.state = S[e.state];
   el.dataset.category = kind.category;
@@ -322,6 +330,29 @@ function refreshView() {
   empty.hidden = shown > 0;
   empty.textContent = view === "tab" ? t("emptyTab") : view === "downloads" ? t("emptyDownloads") : t("emptyAll");
   document.querySelector<HTMLElement>("#downloadAll")!.hidden = idle < 2;
+  drawBatch(shown, idle);
+}
+
+/** The batch bar: select all, download or remove the selected items, and "download all videos on this page". */
+function drawBatch(shown: number, idle: number) {
+  const bar = document.querySelector<HTMLElement>("#batchBar")!;
+  bar.hidden = view === "history" || shown < 2;
+  const shownPicked = [...picked].filter(id => { const e = entries.get(id); return !!e && visible(e); });
+  document.querySelector("#batchCount")!.textContent = shownPicked.length ? t("selectedCount", shownPicked.length) : "";
+  document.querySelector<HTMLButtonElement>("#downloadSelected")!.disabled = !shownPicked.some(id => startable(entries.get(id)!));
+  document.querySelector<HTMLButtonElement>("#removeSelected")!.disabled = !shownPicked.some(id => !ACTIVE.has(entries.get(id)!.state));
+  const all = document.querySelector<HTMLInputElement>("#selectAll")!;
+  all.checked = shown > 0 && shownPicked.length === shown;
+  all.indeterminate = shownPicked.length > 0 && shownPicked.length < shown;
+  const page = document.querySelector<HTMLElement>("#downloadPage")!;
+  page.hidden = idle < 2;
+  page.querySelector(".label")!.textContent = t(view === "tab" ? "downloadPage" : "downloadAllCount", idle);
+}
+
+/** Starts the items, oldest first. The engine queues them (maxDownloads). */
+function startAll(list: Entry[]) {
+  for (const e of list.sort((x, y) => x.id - y.id))
+    send("start", { downloadId: e.id });
 }
 
 function setView(v: View, picked = true) {
@@ -436,6 +467,13 @@ function notify(text: string) {
 function wire(el: HTMLElement) {
   const id = () => Number(el.dataset.id);
   const entry = () => entries.get(id())!;
+  el.querySelector<HTMLInputElement>(".pick")!.addEventListener("change", ev => {
+    if ((ev.target as HTMLInputElement).checked)
+      picked.add(id());
+    else
+      picked.delete(id());
+    refreshView();
+  });
   el.querySelector(".actions")!.addEventListener("click", async ev => {
     const button = (ev.target as HTMLElement).closest<HTMLElement>("[data-action]");
     if (!button)
@@ -510,6 +548,7 @@ function endRename(el: HTMLElement) {
 
 function removeEntry(id: number) {
   entries.delete(id);
+  picked.delete(id);
   element(id)?.remove();
   refreshView();
 }
@@ -536,6 +575,9 @@ function onSignal(signal: any) {
       break;
     case "entryRemoved":
       removeEntry(d.downloadId);
+      break;
+    case "urlsAdded":
+      urlsAdded(d);
       break;
     case "progressChanged": {
       const e = entries.get(d.downloadId);
@@ -590,11 +632,34 @@ async function main() {
         removeEntry(e.id);
       }
   });
-  document.querySelector("#downloadAll")!.addEventListener("click", () => {
-    for (const e of [...entries.values()].sort((x, y) => x.id - y.id))
-      if (visible(e) && e.state === S.IDLE && e.startable && !e.protected)
-        send("start", { downloadId: e.id });
+  const startShownIdle = () => startAll([...entries.values()].filter(e => visible(e) && e.state === S.IDLE && e.startable && !e.protected));
+  document.querySelector("#downloadAll")!.addEventListener("click", startShownIdle);
+  document.querySelector("#downloadPage")!.addEventListener("click", startShownIdle);
+  document.querySelector("#selectAll")!.addEventListener("change", ev => {
+    const on = (ev.target as HTMLInputElement).checked;
+    for (const e of entries.values())
+      if (visible(e)) {
+        if (on) picked.add(e.id); else picked.delete(e.id);
+        const box = element(e.id)?.querySelector<HTMLInputElement>(".pick");
+        if (box) box.checked = on;
+      }
+    refreshView();
   });
+  document.querySelector("#downloadSelected")!.addEventListener("click", () => {
+    startAll([...picked].map(id => entries.get(id)!).filter(e => e && visible(e) && startable(e)));
+    clearPicked();
+  });
+  document.querySelector("#removeSelected")!.addEventListener("click", () => {
+    for (const id of [...picked]) {
+      const e = entries.get(id);
+      if (e && visible(e) && !ACTIVE.has(e.state)) {
+        send("remove", { downloadId: id });
+        removeEntry(id);
+      }
+    }
+    clearPicked();
+  });
+  wireAddUrls();
   document.querySelector("#clearHistory")!.addEventListener("click", () => {
     send("historyClear");
     history = [];
@@ -618,6 +683,81 @@ async function main() {
   });
   drawHistory();
   connect();
+}
+
+function clearPicked() {
+  picked.clear();
+  for (const box of panel.querySelectorAll<HTMLInputElement>(".pick"))
+    box.checked = false;
+  refreshView();
+}
+
+// ---- download from URL -------------------------------------------------------------------------------------------------
+
+const addForm = () => document.querySelector<HTMLFormElement>("#addUrls")!;
+
+/** http and https only. The background checks this again. */
+function webUrl(text: string): boolean {
+  try {
+    return ["http:", "https:"].includes(new URL(text).protocol);
+  } catch {
+    return false;
+  }
+}
+
+function showAddResult(text: string, bad: boolean) {
+  const r = document.querySelector<HTMLElement>("#addUrlResult")!;
+  r.textContent = text;
+  r.classList.toggle("bad", bad);
+}
+
+function wireAddUrls() {
+  const button = document.querySelector<HTMLElement>("#addUrlButton")!;
+  const toggle = (open: boolean) => {
+    addForm().hidden = !open;
+    button.setAttribute("aria-expanded", String(open));
+    if (open)
+      document.querySelector<HTMLTextAreaElement>("#urlList")!.focus();
+  };
+  button.addEventListener("click", () => toggle(addForm().hidden));
+  document.querySelector("#addUrlCancel")!.addEventListener("click", () => toggle(false));
+  addForm().addEventListener("keydown", ev => { if (ev.key === "Escape") { ev.preventDefault(); toggle(false); button.focus(); } });
+  addForm().addEventListener("submit", ev => {
+    ev.preventDefault();
+    const lines = document.querySelector<HTMLTextAreaElement>("#urlList")!.value.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    const referer = document.querySelector<HTMLInputElement>("#urlReferer")!.value.trim();
+    const bad = lines.filter(l => !webUrl(l));
+    if (lines.length === 0) {
+      showAddResult(t("addUrlNone"), true);
+      return;
+    }
+    if (referer && !webUrl(referer)) {
+      showAddResult(t("addUrlBadReferer"), true);
+      return;
+    }
+    if (bad.length > 0) {
+      showAddResult(t("addUrlBad", bad.join("\n")), true);
+      return;
+    }
+    showAddResult(t("addUrlChecking"), false);
+    send("addUrls", { urls: lines, referer });
+  });
+}
+
+function urlsAdded(r: { added: string[], refused: string[], unknown: string[] }) {
+  const parts: string[] = [];
+  if (r.added.length)
+    parts.push(t("addUrlAdded", r.added.length));
+  if (r.refused.length)
+    parts.push(t("addUrlBad", r.refused.join("\n")));
+  if (r.unknown.length)
+    parts.push(t("addUrlUnknown", r.unknown.join("\n")));
+  showAddResult(parts.join("\n"), r.added.length === 0);
+  if (r.added.length) {
+    document.querySelector<HTMLTextAreaElement>("#urlList")!.value = r.unknown.join("\n");
+    // Pasted items belong to no tab.
+    setView("all");
+  }
 }
 
 /** A new service worker closes the old port. Connect again. The background then sends the full list. */

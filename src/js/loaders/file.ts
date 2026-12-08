@@ -35,10 +35,28 @@
  * @format
  */
 
-import { safeFetch } from "../common";
+import { Log, LogType, safeFetch } from "../common";
 import { Loader } from "./Loader";
 
+/** Extension of a URL path, lower case, or "". */
+function extOf(url: string): string {
+  try {
+    return new URL(url).pathname.match(/\.([A-Za-z0-9]{2,4})$/)?.[1]?.toLowerCase() ?? "";
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * A plain file. Derivatives of one video (other sizes or formats) are more video tracks of one segment each.
+ * The selected track is the file that the download gets.
+ */
 export class FileLoader extends Loader {
+  /** Size in bytes of each track (-1: unknown). */
+  private sizes: number[] = [];
+  /** URL after redirects (HEAD). The engine uses it to find the same file twice. */
+  finalUrl = "";
+
   constructor(source: string, referer: string | undefined, ext?: string) {
     super(source, referer, ext);
 
@@ -52,6 +70,42 @@ export class FileLoader extends Loader {
     this.addAudioTrack("Auto");
   }
 
+  /** URLs of all derivatives. */
+  variantUrls(): string[] {
+    return this.muxTracks.videoTracks.map(t => t.segments[0].url);
+  }
+
+  /** Adds a derivative as a video track. Its size comes later from a HEAD request. */
+  addVariant(url: string, label: string, firstLabel: string) {
+    if (this.muxTracks.videoTracks.length === 1 && this.muxTracks.videoTracks[0].name === "File")
+      this.muxTracks.videoTracks[0].name = firstLabel;
+    const names = this.getVideoStreamNames();
+    let name = label || "File";
+    for (let n = 2; names.includes(name); n++)
+      name = (label || "File") + " (" + n + ")";
+    const id = this.addVideoTrack(name);
+    this.addVideoTrackSegment(id, { url, alotted: false });
+    this.sizes[id] = -1;
+    safeFetch(url, this.referer, { method: "HEAD" }).then(r => {
+      const len = r.headers.get("Content-Length");
+      this.sizes[id] = len !== null && /^\d+$/.test(len) ? Number(len) : -1;
+      if (this.videoTrackSelected === id)
+        this.trackChanged();
+    }).catch(e => Log(LogType.TRACE, "#file", "size of " + url + " unknown: " + (e?.message ?? e)));
+    return id;
+  }
+
+  /** The selected file changed: its size and its extension apply. */
+  trackChanged() {
+    this.progress.totalBytes = this.sizes[this.videoTrackSelected] ?? -1;
+    const ext = extOf(this.videoTrack.segments[0].url);
+    if (ext && ext !== this.nativeExt) {
+      this.nativeExt = ext;
+      this.fileName = this.fileName.replace(/\.[A-Za-z0-9]{1,5}$/, "") + "." + ext;
+    }
+    this.updateSize();
+  }
+
   async fetch(tabTitle?: string) {
     try {
       const response = await safeFetch(this.videoTrack.segments[0].url, this.referer, { method: "HEAD" });
@@ -59,11 +113,13 @@ export class FileLoader extends Loader {
       const type = response.headers.get("Content-Type") ?? "";
       if (/^(text\/html|application\/xhtml)/i.test(type))
         throw new Error("not a media file: the server sends a web page (" + type + ")");
+      this.finalUrl = response.url || "";
 
       if (response.headers.has("Content-Length"))
         this.progress.totalBytes = Number(response.headers.get("Content-Length"));
       else
         this.progress.totalBytes = -1;
+      this.sizes[this.videoTrackSelected] = this.progress.totalBytes;
       this.updateSize();
 
       const contentDisposition = response.headers.get("Content-Disposition")?.match(/[A-Za-z0-9._+-]+\.[A-Za-z0-9]{2,5}/g)?.pop() || null;

@@ -219,6 +219,17 @@ button { font: inherit; color: inherit; }
 
 .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin: 6px 0 0 23px; }
 
+.head .pick { margin: 3px 0 0; flex-shrink: 0; }
+.batch { display: flex; align-items: center; gap: 6px; padding: 6px 8px 0; font-size: 12px; }
+.batch[hidden] { display: none; }
+.batch-all { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.batch-count { color: var(--muted); }
+.add-urls { display: flex; flex-direction: column; gap: 4px; margin: 8px; padding: 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--card); font-size: 12px; }
+.add-urls[hidden] { display: none; }
+.add-urls textarea, .add-urls input { font: inherit; padding: 4px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); color: var(--text); resize: vertical; }
+.add-urls .actions { margin: 2px 0 0; }
+.add-result { margin: 0; white-space: pre-line; color: var(--muted); }
+.add-result.bad { color: var(--bad); }
 .empty { color: var(--muted); padding: 24px 18px; text-align: center; margin: 0; }
 
 #notify {

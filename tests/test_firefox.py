@@ -625,6 +625,10 @@ try:
         time.sleep(2.5)   # items younger than the SPA grace stay after a URL change
         drv.execute_script("go()")
         chk(wait_for(lambda: sitems() == {"det/c.mp4"}, 10), "spa (Firefox): pushState drops the old item, lists the new video", str(sitems()))
+        if sitems() != {"det/c.mp4"}:
+            for l in (ok_(api("logs", 400)) or [])[-400:]:
+                if any(u in l for u in ["k=spa", "det/a.mp4", "SPA", "KEEP", "clearTab", "REMOVE"]):
+                    print("    [trace]", l[:300])
         time.sleep(2)
         chk(sitems() == {"det/c.mp4"}, "spa (Firefox): list stays right", str(sitems()))
 

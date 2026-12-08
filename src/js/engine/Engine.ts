@@ -41,6 +41,7 @@ import { DownloadStates } from "../DownloadStates";
 import { Log, LogType, safeFilename } from "../common";
 import { listScratch } from "../loaders/Scratch";
 import { setOutput } from "../output";
+import { FileLoader } from "../loaders/file";
 import { EngineHost, hooks } from "./hooks";
 import type { ActiveRecord, HistoryEntry } from "../history";
 
@@ -56,6 +57,14 @@ export interface DetectedReq {
   via?: string;
   /** Total size from the response headers, if known. */
   size?: number;
+  /** Other URLs of the same file (the URL before a redirect). */
+  aliases?: string[];
+  /** Files with the same key in one tab are one item with qualities (site rule or the <source> list of one element). */
+  groupKey?: string;
+  /** Name of the quality in a group. */
+  label?: string;
+  /** Preferred audio languages: the page language, then the browser language. */
+  langs?: string[];
 }
 
 /** These states use one of the `maxDownloads` slots. */
@@ -75,6 +84,15 @@ function norm(url: string): string {
   try {
     const u = new URL(url);
     return u.origin + u.pathname;
+  } catch {
+    return url;
+  }
+}
+
+/** File name of a URL. Mirrors and the URL before a redirect keep it. */
+function fileBase(url: string): string {
+  try {
+    return decodeURIComponent(new URL(url).pathname.split("/").pop() ?? "").toLowerCase();
   } catch {
     return url;
   }
@@ -263,10 +281,35 @@ export class Engine {
     }
   }
 
+  /** The item of tab `tabId` that has the URL key `key` (its URL, a URL before a redirect, or a quality). */
+  private listed(tabId: number, keys: string[]): Downloadable | undefined {
+    return this.Downloadables.find(d => d && d.tabId == tabId && keys.some(k => norm(d.source) == k || d.aliases.has(k)));
+  }
+
+  /** Adds a file to the item of its group as one more quality. False when there is no such item. */
+  private joinGroup(req: DetectedReq, keys: string[]): boolean {
+    const g = this.Downloadables.find(d => d && d.tabId === req.tabId && d.groupKey === req.groupKey && d.type === req.fileType
+      && this.inactive(d) && !d.interrupted && d.loader instanceof FileLoader);
+    if (!g)
+      return false;
+    const loader = g.loader as FileLoader;
+    const base = fileBase(req.source);
+    keys.forEach(k => g.aliases.add(k));
+    if (loader.variantUrls().some(u => fileBase(u) === base)) {
+      Log(LogType.TRACE, req.id, "SKIP (same file as a quality of #" + g.id + ") " + req.source);
+      return true;
+    }
+    const i = loader.addVariant(req.source, req.label ?? "", g.label ?? "");
+    Log(LogType.SUCCESS, req.id, `GROUP: quality "${loader.getVideoStreamNames()[i]}" of #${g.id} (${req.groupKey}) ${req.source}`);
+    g.update();
+    return true;
+  }
+
   private async add(req: DetectedReq) {
     const key = norm(req.source);
+    const keys = [key, ...(req.aliases ?? []).map(norm).filter(a => a !== key)];
     // One item for each resource and tab. Segments and variants of a listed item never show as items.
-    if (this.claimed.has(key) || this.Downloadables.some(d => d && d.tabId == req.tabId && norm(d.source) == key)) {
+    if (keys.some(k => this.claimed.has(k)) || this.listed(req.tabId, keys)) {
       Log(LogType.TRACE, req.id, "SKIP (already listed in this tab or part of a listed playlist)");
       return;
     }
@@ -275,6 +318,8 @@ export class Engine {
       Log(LogType.TRACE, req.id, "SKIP (file fetched by script on a MediaSource page: a segment) " + req.source);
       return;
     }
+    if (isFile && req.groupKey && this.joinGroup(req, keys))
+      return;
     const minSize = isFile ? await this.minFileSize() : 0;
     if (isFile && req.size !== undefined && req.size >= 0 && req.size < minSize) {
       Log(LogType.TRACE, req.id, `SKIP (small file, ${req.size} < ${minSize} bytes) ` + req.source);
@@ -290,6 +335,10 @@ export class Engine {
     }
     d.via = req.via ?? "";
     d.drmPage = STREAM_TYPES.has(req.fileType) && this.drmTabs.has(req.tabId);
+    d.groupKey = req.groupKey;
+    d.label = req.label;
+    d.langs = req.langs;
+    keys.slice(1).forEach(k => d.aliases.add(k));
     try {
       await hooks.host.setReferer([req.source], req.referer);
     } catch (e) {
@@ -306,6 +355,12 @@ export class Engine {
         delete this.Downloadables[id];
         return;
       }
+      // A link that redirects to a file that is already listed (archive.org, media.ccc.de mirrors).
+      if (this.redirectKnown(d)) {
+        d.destroy();
+        delete this.Downloadables[id];
+        return;
+      }
       d.announced = true;
       hooks.host.emit({ type: "entryAdded", data: { downloadId: id, entry: d.serialize() } });
       Log(LogType.SUCCESS, req.id, "LISTING", { source: req.source, type: req.fileType, via: req.via, size });
@@ -316,10 +371,27 @@ export class Engine {
     hooks.host.emit({ type: "entryAdded", data: { downloadId: id, entry: d.serialize() } });
     Log(LogType.SUCCESS, req.id, "LISTING", req.fileType !== FileTypes.VIDEO_M3U8_INLINE && { source: req.source, type: req.fileType, via: req.via });
     await d.start0(req.tabTitle);
+    if (isFile)
+      this.redirectKnown(d);
     // Do not claim its own URL. The same playlist in another tab is an item of that tab.
     for (const u of d.loader.claimedUrls())
       if (norm(u) !== key && !this.claimed.has(norm(u)))
         this.claimed.set(norm(u), id);
+  }
+
+  /** Notes the URL after redirects of a file. True when another item of the tab has that URL already. */
+  private redirectKnown(d: Downloadable): boolean {
+    const final = d.loader instanceof FileLoader && d.loader.finalUrl ? norm(d.loader.finalUrl) : "";
+    if (!final || final === norm(d.source))
+      return false;
+    const other = this.Downloadables.find(x => x && x !== d && x.announced && x.tabId === d.tabId && (norm(x.source) === final || x.aliases.has(final)));
+    if (other) {
+      other.aliases.add(norm(d.source));
+      Log(LogType.TRACE, "#" + d.id, `SKIP (redirects to #${other.id}, the same file) ${d.source}`);
+      return true;
+    }
+    d.aliases.add(final);
+    return false;
   }
 
   remove(id: number) {
@@ -351,19 +423,32 @@ export class Engine {
 
   /**
    * The tab loaded a new page. Forgets its page state and removes its items that were not downloaded.
-   * `spa`: only the URL changed (pushState/replaceState). Then items of the last SPA_GRACE_MS stay.
+   * `spa`: only the URL changed (pushState/replaceState). Then items of the last SPA_GRACE_MS stay,
+   * but not the sources of media elements that the old page removed (`gone`).
    */
-  private clearTab(tabId: number, spa = false) {
+  private clearTab(tabId: number, spa = false, gone: string[] = []) {
     this.mseTabs.delete(tabId);
     this.drmTabs.delete(tabId);
     for (const d of this.Downloadables)
       if (d && d.tabId === tabId && this.inactive(d) && !d.interrupted) {
-        if (spa && Date.now() - d.foundAt < SPA_GRACE_MS) {
+        if (spa && Date.now() - d.foundAt < SPA_GRACE_MS && !gone.some(u => norm(u) === norm(d.source) || d.aliases.has(norm(u)))) {
           Log(LogType.TRACE, "#" + d.id, "KEEP (found just before the URL change) " + d.source);
           continue;
         }
         Log(LogType.TRACE, "#" + d.id, "REMOVE (tab navigated) " + d.source);
         this.remove(d.id);
+      }
+  }
+
+  /** The page language is known now. Items of the tab that the user did not change get the audio track in it. */
+  private langs(tabId: number, langs: string[]) {
+    for (const d of this.Downloadables)
+      if (d && d.tabId === tabId && !d.userSelected && this.inactive(d)) {
+        d.langs = langs;
+        if (d.loader.fetched && !d.restore) {
+          d.loader.preferLanguage(langs);
+          d.update();
+        }
       }
   }
 
@@ -462,6 +547,7 @@ export class Engine {
       loader.subtitleSelected = Math.max(-1, Math.min(Number(subtitle), loader.subtitleTracks.length - 1));
     loader.videoTrackSelected = Math.max(0, Math.min(Number(videoTrack), loader.muxTracks.videoTracks.length - 1));
     loader.audioTrackSelected = Math.max(0, Math.min(Number(audioTrack), loader.muxTracks.audioTracks.length - 1));
+    loader.trackChanged();
     // The extension follows the tracks too (audio only: the codec of the selected audio).
     setOutput(loader, format, audioOnly);
     loader.updateSize();
@@ -495,12 +581,16 @@ export class Engine {
       case "cancel": return this.cancel(this.item(id!));
       case "redownload": return this.redownload(cmd.entry);
       case "remove": this.remove(id!); return;
-      case "clearTab": return this.queued(() => this.clearTab(Number(cmd.tabId), !!cmd.spa));
+      case "clearTab": return this.queued(() => this.clearTab(Number(cmd.tabId), !!cmd.spa, (cmd.gone ?? []).map(String)));
       case "mse": return this.queued(() => this.mse(Number(cmd.tabId)));
+      case "langs": return this.queued(() => this.langs(Number(cmd.tabId), (cmd.langs ?? []).map(String)));
       case "drm": return this.queued(() => this.drm(Number(cmd.tabId)));
       case "tabs": return { mse: [...this.mseTabs], drm: [...this.drmTabs] };
       case "rename": this.rename(this.item(id!), cmd.fileName); return;
-      case "select": this.select(id!, cmd.video, cmd.audio, cmd.subtitle, cmd.format, cmd.audioOnly); return;
+      case "select":
+        this.item(id!).userSelected = true;
+        this.select(id!, cmd.video, cmd.audio, cmd.subtitle, cmd.format, cmd.audioOnly);
+        return;
       case "output": {
         const l = this.item(id!).loader;
         this.select(id!, l.videoTrackSelected, l.audioTrackSelected, undefined, cmd.format, cmd.audioOnly);

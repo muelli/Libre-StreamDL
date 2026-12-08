@@ -40,6 +40,7 @@ function show(s: Settings) {
   field("minFileSizeKiB").value = String(Math.round(s.minFileSize / 1024));
   field("links").checked = s.links;
   field("keepHistory").checked = s.keepHistory;
+  field("liveFromStart").checked = s.liveFromStart;
   field<HTMLSelectElement>("theme").value = s.theme;
   field<HTMLSelectElement>("outputFormat").value = s.outputFormat;
   example(s);
@@ -61,6 +62,7 @@ function read(): Settings {
     minFileSize: Number(field("minFileSizeKiB").value) * 1024,
     links: field("links").checked,
     keepHistory: field("keepHistory").checked,
+    liveFromStart: field("liveFromStart").checked,
     theme: field<HTMLSelectElement>("theme").value,
     outputFormat: field<HTMLSelectElement>("outputFormat").value
   });

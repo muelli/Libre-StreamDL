@@ -38,8 +38,10 @@ ap.add_argument("--keep", action="store_true", help="keep the profile and downlo
 ap.add_argument("--quick", action="store_true", help="skip the main detection/download/memory part (iteration on the later sections)")
 ap.add_argument("--only-new", action="store_true", help="with --quick: only the history and restart-recovery sections")
 ap.add_argument("--only-output", action="store_true", help="only the output format section (MKV, audio only); implies --quick")
+ap.add_argument("--only-sites", action="store_true",
+                help="only the site rules, grouping, audio language, URL change, live edge, download from URL and batch section; implies --quick")
 args = ap.parse_args()
-args.quick = args.quick or args.only_output
+args.quick = args.quick or args.only_output or args.only_sites
 
 FAILURES: list[str] = []
 
@@ -501,6 +503,23 @@ def live_playlist() -> str:
     return "\n".join(lines) + "\n"
 
 
+# Live with a DVR window: DVR_WINDOW of the LIVE_SEGMENTS2 segments are there at the start, then one more each second.
+DVR_WINDOW, LIVE_SEGMENTS2 = 8, 10
+dvr_state: dict = {"dvre": None, "dvrs": None}
+
+
+def dvr_playlist(variant: str) -> str:
+    t0 = dvr_state[variant]
+    n = DVR_WINDOW if t0 is None else min(LIVE_SEGMENTS2, DVR_WINDOW + int(time.time() - t0))
+    first = max(0, n - DVR_WINDOW)
+    lines = ["#EXTM3U", "#EXT-X-VERSION:3", "#EXT-X-TARGETDURATION:1", f"#EXT-X-MEDIA-SEQUENCE:{first}"]
+    for i in range(first, n):
+        lines += ["#EXTINF:1.000,", f"s{i:03d}.ts"]
+    if n == LIVE_SEGMENTS2:
+        lines.append("#EXT-X-ENDLIST")
+    return "\n".join(lines) + "\n"
+
+
 DASH2_KEY = ".done-dash4"
 # Subtitle languages of dashsubs: AdaptationSet format, cue texts (times of SUBS_CUES).
 DSUBS = {"en": ("vtt file", ["One", "Span", "Two", "Three"]), "de": ("vtt segments", ["Eins", "Spanne", "Zwei", "Drei"]),
@@ -593,7 +612,7 @@ def make_dash2_fixtures(d: str) -> None:
 
 
 # Clock start of each live MPD variant (None: not started, two segments are available).
-dlive_state: dict = {"live": None, "num": None, "stop": None}
+dlive_state: dict = {"live": None, "num": None, "stop": None, "dvre": None, "dvrs": None}
 
 
 def dash_live_mpd(variant: str) -> str:
@@ -605,16 +624,18 @@ def dash_live_mpd(variant: str) -> str:
     timeline = json.load(open(os.path.join(d, "timeline.json")))
     x = open(os.path.join(d, "template.xml")).read()
     t0 = dlive_state[variant]
-    total = DLIVE_STOP_SEGMENTS if variant == "stop" else DLIVE_SEGMENTS
-    n = 2 if t0 is None else min(total, 2 + int(time.time() - t0))
-    static = variant != "stop" and n == DLIVE_SEGMENTS
+    dvr = variant.startswith("dvr")   # dvre, dvrs: a window of DVR_WINDOW segments at the start, static after DLIVE_STOP_SEGMENTS
+    total = DLIVE_STOP_SEGMENTS if variant == "stop" or dvr else DLIVE_SEGMENTS
+    n0, window = (DVR_WINDOW, DVR_WINDOW) if dvr else (2, 3)
+    n = n0 if t0 is None else min(total, n0 + int(time.time() - t0))
+    static = variant != "stop" and n == total
     iso = lambda t: time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(t)) + f".{int((t % 1) * 1000):03d}Z"
     ast = (t0 if t0 is not None else time.time()) - 2.5
     if static:
-        root = f'type="static" mediaPresentationDuration="PT{DLIVE_SEGMENTS}.0S"'
+        root = f'type="static" mediaPresentationDuration="PT{total}.0S"'
     else:
         root = (f'type="dynamic" availabilityStartTime="{iso(ast)}" publishTime="{iso(time.time())}" '
-                'minimumUpdatePeriod="PT1S" timeShiftBufferDepth="PT3S"')
+                f'minimumUpdatePeriod="PT1S" timeShiftBufferDepth="PT{window}S"')
     x = re.sub(r'type="static"\s+mediaPresentationDuration="[^"]*"', root, x)
 
     def template(m):
@@ -622,7 +643,7 @@ def dash_live_mpd(variant: str) -> str:
         names = 'initialization="init-stream$RepresentationID$.m4s" media="chunk-stream$RepresentationID$-$Number%05d$.m4s"'
         if variant == "num":
             return f'{m.group(0)[:m.start(2) - m.start(0)]}<SegmentTemplate timescale="{ts_}" duration="{ts_}" {names} startNumber="1"/>'
-        first = max(0, n - 3)
+        first = max(0, n - window)
         ss = "".join(f'<S t="{t}" d="{dd}"/>' for t, dd in timeline[rep][first:n])
         return (f'{m.group(0)[:m.start(2) - m.start(0)]}<SegmentTemplate timescale="{ts_}" {names} startNumber="{first + 1}">'
                 f"<SegmentTimeline>{ss}</SegmentTimeline></SegmentTemplate>")
@@ -630,6 +651,56 @@ def dash_live_mpd(variant: str) -> str:
 
 
 DET_KEY = ".done-det1"
+SITES_KEY = ".done-sites1"
+SITES_LIST = 35   # links on the list page: more than the default link limit (30)
+
+
+def make_sites_fixtures(d: str) -> None:
+    """Site rules, grouping and language: derivative files, a redirecting mirror, the list page files, two-language masters."""
+    if os.path.exists(os.path.join(d, SITES_KEY)):
+        return
+    for sub in ("vod", "files"):
+        shutil.rmtree(os.path.join(d, sub), ignore_errors=True)
+    plain, lo = os.path.join(d, "plain.mp4"), os.path.join(d, "src_lo.mp4")
+    for rel, src in (("vod/alpha/720p.mp4", plain), ("vod/alpha/360p.mp4", lo), ("vod/beta/480p.mp4", plain),
+                     ("files/one.mp4", plain), ("files/two.mp4", lo), ("det/g1.mp4", plain), ("det/g2.mp4", lo),
+                     *((f"vod/l{i:02d}/v.mp4", lo) for i in range(SITES_LIST))):
+        os.makedirs(os.path.dirname(os.path.join(d, rel)), exist_ok=True)
+        shutil.copy(src, os.path.join(d, rel))
+    # HLS master with two audio languages, German first (DEFAULT=YES).
+    st = os.path.join(d, "std")
+    shutil.copy(os.path.join(st, "en.m3u8"), os.path.join(st, "en2.m3u8"))
+    open(os.path.join(st, "lang.m3u8"), "w").write(
+        '#EXTM3U\n#EXT-X-VERSION:7\n'
+        '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Deutsch",LANGUAGE="de",DEFAULT=YES,URI="en.m3u8"\n'
+        '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="English",LANGUAGE="en",DEFAULT=NO,URI="en2.m3u8"\n'
+        '#EXT-X-STREAM-INF:BANDWIDTH=263628,RESOLUTION=320x180,CODECS="avc1.64000c,mp4a.40.2",AUDIO="aud"\nhi.m3u8\n')
+    # DASH with two audio AdaptationSets (de first, en second) on the same audio segments.
+    x = open(os.path.join(d, "dashnum", "manifest.mpd")).read()
+    aset = re.search(r'\s*<AdaptationSet id="1" contentType="audio".*?</AdaptationSet>', x, re.S).group(0)
+    de = aset.replace('lang="und"', 'lang="de"')
+    en = (aset.replace('id="1"', 'id="2"', 1).replace('lang="und"', 'lang="en"').replace('Representation id="2"', 'Representation id="3"')
+          .replace("$RepresentationID$", "2"))
+    open(os.path.join(d, "dashnum", "lang.mpd"), "w").write(x.replace(aset, de + en))
+    open(os.path.join(d, SITES_KEY), "w").write("ok")
+
+
+# Pages under /sites/ use the test site rule (src/sites.ts, test builds only). %M% is the media origin.
+SITE_PAGES = {
+    "rule": '<title>Rule page</title><h1 class="video-title">Rule Video | Test Site</h1>'
+            '<a href="%M%vod/alpha/720p.mp4">720p</a> <a href="%M%vod/alpha/360p.mp4">360p</a> <a href="%M%vod/beta/480p.mp4">beta</a>'
+            ' <a href="%M%media/stream/7">stream</a> <a href="%M%ads/promo.mp4">ad</a><script>document.title += " [done]"</script>',
+    # one.mp4: a link and a video that both redirect. two.mp4: a redirecting link and a direct request of the file.
+    "redir": '<title>Redirect page</title><a href="%M%r/one.mp4">one</a><video src="%M%r/one.mp4" preload="auto" muted></video>'
+             '<a href="%M%r/two.mp4">two</a><script>fetch("%M%files/two.mp4").then(r => r.arrayBuffer())'
+             '.then(() => setTimeout(() => document.title += " [done]", 500))</script>',
+    "list": '<title>List page</title><h1 class="video-title">All talks | Test Site</h1>'
+            + "".join(f'<p><a href="%M%vod/l{i:02d}/v.mp4">talk {i}</a></p>' for i in range(SITES_LIST))
+            + '<script>document.title += " [done]"</script>',
+}
+# Any host: the rule comes from the generator meta tag.
+DET_META = ('<meta name="generator" content="TestTube"><meta property="og:title" content="Meta Video - TestTube"><title>meta</title>'
+            '<video src="%M%det/a.mp4" preload="none"></video><script>document.title += " [done]"</script>')
 
 
 OUT_KEY = ".done-out1"
@@ -724,6 +795,17 @@ DET_PAGES: dict = {
 # The player fetches its playlist, then changes the query with replaceState. This is not a new page.
 DET_PAGES["replace"] = ('<title>det replace</title><script>fetch("%M%disc/index.m3u8").then(r => r.text()).then(() => setTimeout(() => {'
                         ' history.replaceState({}, "", "/det.html?k=replace&player=1"); document.title += " [done]"; }, 300))</script>')
+# A player keeps playing its video, but changes the query 3 s later (after the grace time). This is not a new page.
+DET_PAGES["replace2"] = ('<title>det replace2</title><video id=v src="%M%det/b.mp4" preload="auto" muted></video><script>'
+                         'fetch("%M%disc/index.m3u8").then(r => r.text()).then(() => setTimeout(() => {'
+                         ' history.replaceState({}, "", "/det.html?k=replace2&t=42"); setTimeout(() => document.title += " [done]", 300); }, 3000))</script>')
+# The same element gets a new source and the URL changes: a new video.
+DET_PAGES["spa2"] = ('<title>det spa2</title><video id=v src="%M%det/a.mp4" preload="auto" muted></video><script>window.go = () => {'
+                     ' history.pushState({}, "", "/det.html?k=spa2&page=2"); v.src = "%M%det/c.mp4"; }; document.title += " [done]"</script>')
+# The <source> list of one element: two qualities of one item.
+DET_PAGES["group"] = ('<title>det group</title><video preload="none"><source src="%M%det/g1.mp4" title="HD" type="video/mp4">'
+                      '<source src="%M%det/g2.mp4" title="SD" type="video/mp4"></video><script>document.title += " [done]"</script>')
+DET_PAGES["meta"] = DET_META
 DET_FRAME = '<title>frame</title><video src="%M%det/d.mp4" preload="none"></video>'
 
 TYPES = {".mpd": "application/dash+xml", ".m3u8": "application/x-mpegURL", ".ts": "video/MP2T", ".aac": "audio/aac", ".m4s": "video/iso.segment",
@@ -899,6 +981,7 @@ make_hls3_fixtures(args.fixtures)
 make_dash2_fixtures(args.fixtures)
 make_det_fixtures(args.fixtures)
 make_output_fixtures(args.fixtures)
+make_sites_fixtures(args.fixtures)
 # As Apple's examples: one video playlist in three audio groups, a backup of a variant, one audio name in each group.
 open(os.path.join(args.fixtures, "std", "master3.m3u8"), "w").write("\n".join([
     "#EXTM3U",
@@ -914,10 +997,11 @@ open(os.path.join(args.fixtures, "std", "master3.m3u8"), "w").write("\n".join([
 print("fixtures:", args.fixtures, f"({sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(args.fixtures) for f in fs) // 1024} kB)")
 BIG_URL = "big/index.m3u8"
 big_dir = os.path.join(args.fixtures, "big")
-print("generating the big fixture (about 300 MB, deleted at exit) ...", flush=True)
-make_big_fixture(big_dir)
-atexit.register(shutil.rmtree, big_dir, True)
-print(f"big fixture: {sum(os.path.getsize(os.path.join(big_dir, f)) for f in os.listdir(big_dir)) // 2**20} MB")
+if not args.only_sites:
+    print("generating the big fixture (about 300 MB, deleted at exit) ...", flush=True)
+    make_big_fixture(big_dir)
+    atexit.register(shutil.rmtree, big_dir, True)
+    print(f"big fixture: {sum(os.path.getsize(os.path.join(big_dir, f)) for f in os.listdir(big_dir)) // 2**20} MB")
 BIGAV_URL = "bigav/master.m3u8"
 bigav_dir = os.path.join(args.fixtures, "bigav")
 if not args.quick or args.only_output:
@@ -927,7 +1011,7 @@ if not args.quick or args.only_output:
     print(f"bigav fixture: {sum(os.path.getsize(os.path.join(bigav_dir, f)) for f in os.listdir(bigav_dir)) // 2**20} MB")
 BIGS = (BIG_URL, BIGAV_URL)
 
-media_log = {"ok": 0, "denied": 0, "denied_urls": [], "paths": []}
+media_log = {"ok": 0, "denied": 0, "denied_urls": [], "paths": [], "vod_referers": set()}
 # /slow/ counts sent bytes. Thus a test sees transfers after pause, cancel or remove.
 SLOW_RATE = 3_000_000
 # fast: no throttling (set by a test once the throttled part is checked)
@@ -978,6 +1062,18 @@ def serve_slow(h, method, rel):
 page_port = 0
 
 
+def serve_file(h, method, rel):
+    """A fixture file at another path, with its media type."""
+    path = os.path.join(args.fixtures, rel)
+    body = open(path, "rb").read()
+    h.send_response(200)
+    h.send_header("Content-Type", TYPES.get(os.path.splitext(path)[1].lower(), "application/octet-stream"))
+    h.send_header("Content-Length", str(len(body)))
+    h.end_headers()
+    if method == "GET":
+        h.wfile.write(body)
+
+
 def media_extra(h, method):
     ref = h.headers.get("Referer", "")
     if not ref.startswith(f"http://127.0.0.1:{page_port}/"):
@@ -1006,9 +1102,21 @@ def media_extra(h, method):
                 return True
             serve_slow(h, method, rel)
             return True
-    lm = re.fullmatch(r"/dashlive/(live|num|stop)\.mpd", path)
-    if urlparse(h.path).path == "/live/index.m3u8" or lm:
-        body = (dash_live_mpd(lm.group(1)) if lm else live_playlist()).encode()
+    if path.startswith("/vod/"):
+        media_log["vod_referers"].add(ref)
+    if path.startswith("/r/"):
+        h.send_response(302)
+        h.send_header("Location", "/files/" + path[3:])
+        h.send_header("Content-Length", "0")
+        h.end_headers()
+        return True
+    if re.fullmatch(r"/media/stream/\d+", path):
+        serve_file(h, method, "plain.mp4")
+        return True
+    lm = re.fullmatch(r"/dashlive/(live|num|stop|dvre|dvrs)\.mpd", path)
+    hm = re.fullmatch(r"/live/(dvre|dvrs)\.m3u8", path)
+    if urlparse(h.path).path == "/live/index.m3u8" or lm or hm:
+        body = (dash_live_mpd(lm.group(1)) if lm else dvr_playlist(hm.group(1)) if hm else live_playlist()).encode()
         h.send_response(200)
         h.send_header("Content-Type", "application/dash+xml" if lm else "application/x-mpegURL")
         h.send_header("Content-Length", str(len(body)))
@@ -1031,6 +1139,15 @@ def page_extra(h, method):
         if method == "GET":
             h.wfile.write(body)
         return True
+    if u.path.startswith("/sites/") and u.path.endswith(".html") and u.path[7:-5] in SITE_PAGES:
+        body = ("<!doctype html><meta charset=utf-8>" + SITE_PAGES[u.path[7:-5]].replace("%M%", f"http://127.0.0.1:{media_port}/")).encode()
+        h.send_response(200)
+        h.send_header("Content-Type", "text/html; charset=utf-8")
+        h.send_header("Content-Length", str(len(body)))
+        h.end_headers()
+        if method == "GET":
+            h.wfile.write(body)
+        return True
     if u.path == "/wiki/File:Clip.webm":
         body = b"<!doctype html><title>File:Clip.webm</title>" + b"<p>about the file</p>" * 5000
         h.send_response(200)
@@ -1042,7 +1159,8 @@ def page_extra(h, method):
         return True
     if u.path == "/page.html":
         q = parse_qs(u.query)
-        body = (PAGE.replace("%TITLE%", q["title"][0]).replace("%MEDIA%", json.dumps(f"http://127.0.0.1:{media_port}/"))
+        lang = re.sub(r"[^A-Za-z-]", "", q.get("lang", [""])[0])
+        body = (PAGE.replace("<!doctype html>", "<!doctype html>" + (f'<html lang="{lang}">' if lang else "")).replace("%TITLE%", q["title"][0]).replace("%MEDIA%", json.dumps(f"http://127.0.0.1:{media_port}/"))
                 .replace("%ENTRY%", json.dumps(q["u"]))).encode()
         h.send_response(200)
         h.send_header("Content-Type", "text/html; charset=utf-8")
@@ -1126,7 +1244,7 @@ with sync_playwright() as p:
     def listing():
         return sw.evaluate("() => globalThis.__streamdl.list()")
 
-    if args.quick:
+    if args.quick and not args.only_sites:
         # Later sections need std and the DRM-marked MPD.
         for name, entry, n in [x for x in SCENARIOS if x[0] in ("std", "dashdrm")]:
             pg = ctx.new_page()
@@ -1954,6 +2072,264 @@ with sync_playwright() as p:
         check(not errors, "output formats: no ERROR lines in the trace log", "\n    " + "\n    ".join(e[:300] for e in errors[:8]))
         check(media_log["denied"] == denied_o, "output formats: no request refused by the media origin", str(media_log["denied_urls"][-3:]))
 
+    def sites_sections():
+        """Site rules, derivative groups, redirects, audio language, URL rewrites, live edge, download from URL, batch."""
+        api("clearLogs")
+        denied_s = media_log["denied"]
+        lo_size, plain_size = os.path.getsize(os.path.join(args.fixtures, "src_lo.mp4")), os.path.getsize(os.path.join(args.fixtures, "plain.mp4"))
+
+        def run_dl(iid: int, label: str, state: str = "COMPLETED", timeout_ms: int = 60_000) -> list:
+            before = {d["id"] for d in api("downloads")}
+            api("start", iid)
+            ok = wait_state(iid, state, timeout_ms)
+            check(ok, f"{label}: {state}", "" if ok else str((api("get", iid) or {}).get("error")))
+            new = wait_for(lambda: [d for d in api("downloads") if d["id"] not in before and d["state"] == "complete"], 10) or []
+            return [d["filename"] for d in new]
+
+        def page_item(title: str, url: str, lang: str = ""):
+            """Loads the player page for `url` (with <html lang>) in a new tab. Returns the item of that tab once it is fetched."""
+            pg = ctx.new_page()
+            pg.goto(f"http://127.0.0.1:{page_port}/page.html?title={title}&u={url}" + (f"&lang={lang}" if lang else ""))
+            try:
+                pg.wait_for_function("document.title.includes('[')", timeout=20_000)
+            except Exception:
+                pass
+            tab = api("tabIdOf", f"title={title}&")
+            it = wait_for(lambda: next((i for i in listing() if i["url"] == M + url and i["tabId"] == tab and i["state"] == 1), None), 15)
+            # The content script reports the page language after the player requested the playlist.
+            time.sleep(1.5)
+            it = it and api("get", it["id"])
+            pg.close()
+            check(bool(it), f"{title}: listed and fetched")
+            return it
+
+        print("\n=== site rules: shipped rules on known URLs (no network)")
+        cases = [
+            ("https://commons.wikimedia.org/wiki/File:Cat.webm", "https://upload.wikimedia.org/wikipedia/commons/transcoded/c/c3/Cat.webm/Cat.webm.480p.vp9.webm", "commons", "480p.vp9.webm"),
+            ("https://commons.wikimedia.org/wiki/File:Cat.webm", "https://upload.wikimedia.org/wikipedia/commons/transcoded/c/c3/Cat.webm/Cat.webm.360p.mpeg4.mov", "commons", "360p.mpeg4.mov"),
+            ("https://commons.wikimedia.org/wiki/File:Cat.webm", "https://upload.wikimedia.org/wikipedia/commons/c/c3/Cat.webm?utm_source=commons", "commons", None),
+            ("https://archive.org/details/DuckandC1951", "https://archive.org/download/DuckandC1951/DuckandC1951_512kb.mp4", "archive.org", "DuckandC1951_512kb.mp4"),
+            ("https://archive.org/details/DuckandC1951", "https://archive.org/download/DuckandC1951/DuckandC1951.ia.mp4", "archive.org", None),
+            ("https://archive.org/details/DuckandC1951", "https://dn720004.ca.archive.org/0/items/DuckandC1951/DuckandC1951.mp4", "archive.org", None),
+            ("https://media.ccc.de/v/fsck-2026-160-x", "https://cdn.media.ccc.de/events/fsck/2026/h264-hd/fsck2026-160-deu-Make_Backups_hd.mp4", "media.ccc.de", "h264-hd"),
+            ("https://media.ccc.de/v/fsck-2026-160-x", "https://cdn.media.ccc.de/events/fsck/2026/webm-sd/fsck2026-160-deu-Make_Backups_webm-sd.webm", "media.ccc.de", "webm-sd"),
+            ("https://media.ccc.de/v/fsck-2026-160-x", "https://ftp.fau.de/cdn.media.ccc.de/events/fsck/2026/h264-sd/fsck2026-160-deu-Make_Backups_sd.mp4", "media.ccc.de", "h264-sd"),
+        ]
+        keys: dict = {}
+        for page, media, rid, label in cases:
+            r = api("siteRule", page, media)
+            check(bool(r) and r["id"] == rid and bool(r["groupKey"]), f"shipped rule {rid}: {media.rsplit('/', 1)[-1]} has a group key", str(r))
+            if label and r:
+                check(r["label"] == label, f"shipped rule {rid}: quality name {label}", str(r))
+            keys.setdefault(rid, set()).add(r and r["groupKey"])
+        for rid, ks in keys.items():
+            check(len(ks) == 1, f"shipped rule {rid}: derivatives and mirrors of one video share one group key", str(ks))
+        edit = api("siteRule", "https://archive.org/details/DuckandC1951", "https://archive.org/download/DuckandC1951/DuckandC1951_edit.mp4")
+        check(bool(edit) and edit["groupKey"] not in keys.get("archive.org", set()), "archive.org: another edit (_edit) is another video", str(edit))
+        check(api("siteRule", "https://example.org/watch/1") is None, "no rule for a site without a rule")
+
+        print("\n=== site rules on a test page: title, include and ignore patterns, Referer, derivative group")
+        rp = ctx.new_page()
+        rp.goto(f"http://127.0.0.1:{page_port}/sites/rule.html")
+        rp.wait_for_function("document.title.includes('[')", timeout=15_000)
+        r_tab = api("tabIdOf", "sites/rule.html")
+        want = {"vod/alpha/720p.mp4", "vod/beta/480p.mp4", "media/stream/7"}
+        wait_for(lambda: set(tab_items(r_tab)) == want and all(i["state"] == 1 for i in tab_items(r_tab).values()), 15)
+        time.sleep(2)
+        got = tab_items(r_tab)
+        check(set(got) == want, "rule: one item for the two alpha files, the included URL without extension, no ignored URL", str(sorted(got)))
+        al, be, sm = got.get("vod/alpha/720p.mp4"), got.get("vod/beta/480p.mp4"), got.get("media/stream/7")
+        if al:
+            check(al["qualities"]["video"] == ["720p", "360p"] and al["selected"]["video"] == 0, "rule group: two qualities named by the rule label", str(al["qualities"]))
+        check(all(i["fileName"].startswith("Rule_Video_") for i in got.values()), "rule: file names from the title selector (' | Test Site' removed)",
+              str([i["fileName"] for i in got.values()]))
+        check(not any(p.startswith("/ads/") for p in media_log["paths"]), "rule: the ignored URL is never requested")
+        pp = popup(r_tab)
+        check(pp.locator("#batchBar").is_visible(), "batch: the bar shows for three items")
+        if be and sm:
+            entry(pp, be["id"]).locator(".pick").check()
+            entry(pp, sm["id"]).locator(".pick").check()
+            check("2" in (pp.locator("#batchCount").text_content() or ""), "batch: two selected", pp.locator("#batchCount").text_content())
+            pp.locator("#downloadSelected").click()
+            check(wait_state(be["id"], "COMPLETED") and wait_state(sm["id"], "COMPLETED"), "batch: 'download selected' downloads the selected items")
+            check(api("get", al["id"])["state"] == 1, "batch: the item that is not selected stays idle")
+            check(pp.locator(".pick:checked").count() == 0, "batch: the selection is cleared after the action")
+            entry(pp, sm["id"]).locator(".pick").check()
+            pp.locator("#removeSelected").click()
+            check(wait_for(lambda: sm["id"] not in {i["id"] for i in listing()}, 5), "batch: 'remove selected' removes the selected item")
+        pp.close()
+        if al:
+            api("select", al["id"], 1, 0)
+            a2 = wait_for(lambda: (lambda x: x if x["size"] == lo_size else None)(api("get", al["id"])), 5)
+            check(bool(a2), "rule group: the chosen quality gives its size", str(api("get", al["id"])["size"]))
+            files = run_dl(al["id"], "rule group 360p")
+            if files:
+                verify_media(files[0], "rule group: the chosen derivative (360p file)", 90, True)
+        check(media_log["vod_referers"] == {f"http://127.0.0.1:{page_port}/"}, "rule: the Referer is only the page origin (referer: origin)",
+              str(media_log["vod_referers"]))
+        rp.close()
+
+        print("\n=== one file seen twice (redirect), <source> group, rule by meta tag")
+        dp = ctx.new_page()
+        dp.goto(f"http://127.0.0.1:{page_port}/sites/redir.html")
+        dp.wait_for_function("document.title.includes('[')", timeout=15_000)
+        d_tab = api("tabIdOf", "sites/redir.html")
+        time.sleep(3)
+        bases = sorted(u.rsplit("/", 1)[-1] for u in tab_items(d_tab))
+        check(bases == ["one.mp4", "two.mp4"], "redirect: one item for each file (link + redirected request; link + direct request)",
+              str(sorted(tab_items(d_tab))))
+        dp.close()
+        gp = ctx.new_page()
+        _, g = det_page(gp, "group", {"det/g1.mp4"})
+        gi = g.get("det/g1.mp4")
+        if gi:
+            check(gi["qualities"]["video"] == ["HD (MP4)", "SD (MP4)"], "<source> group: one item, a quality for each source", str(gi["qualities"]))
+            api("select", gi["id"], 1, 0)
+            check(bool(wait_for(lambda: api("get", gi["id"])["size"] == lo_size, 5)), "<source> group: the second source gives its size")
+        _, mt = det_page(gp, "meta", {"det/a.mp4"})
+        mi = mt.get("det/a.mp4")
+        if mi:
+            check(mi["fileName"].startswith("Meta_Video_"), "rule by meta tag (any host): title from og:title, ' - TestTube' removed", mi["fileName"])
+        gp.close()
+
+        print("\n=== default audio language: page language, then browser language")
+        ui = sw.evaluate("() => navigator.language").split("-")[0].lower()
+        fallback_de = "de" if ui not in ("de", "en") else ui
+        for lang, want_lang in (("de", "de"), ("fr", fallback_de), ("", fallback_de)):
+            it = page_item(f"dashlang{lang or 'none'}", "dashnum/lang.mpd", lang)
+            if it:
+                name = it["qualities"]["audio"][it["selected"]["audio"]]
+                check(name.startswith(want_lang + " "), f"dash audio: page lang {lang or 'none'} (browser {ui}) selects {want_lang}", f"{it['qualities']['audio']} -> {name}")
+                if lang == "de":
+                    files = run_dl(it["id"], "dash two audio languages")
+                    if files:
+                        verify_media(files[0], "dash two audio languages", 180, True)
+        for lang, want_name in (("en", "English"), ("de", "Deutsch")):
+            it = page_item(f"hlslang{lang}", "std/lang.m3u8", lang)
+            if it:
+                name = it["qualities"]["audio"][it["selected"]["audio"]]
+                check(name == want_name, f"hls audio: page lang {lang} selects {want_name} (DEFAULT=YES is Deutsch)", f"{it['qualities']['audio']} -> {name}")
+
+        print("\n=== URL change in the page: a query rewrite keeps the items, a new video does not")
+        up = ctx.new_page()
+        u_tab, _ = det_page(up, "replace2", {"det/b.mp4", "disc/index.m3u8"})
+        check(any("the same media plays (KEEP items)" in l for l in api("logs", 5000)), "replace2: the background found the same media element")
+        _, _ = det_page(up, "spa2", {"det/a.mp4"}, u_tab)
+        up.evaluate("go()")
+        check(bool(wait_for(lambda: set(tab_items(u_tab)) == {"det/c.mp4"}, 10)), "spa2: a new source in the same element is a new page (old item removed, new one listed)",
+              str(sorted(tab_items(u_tab))))
+        up.close()
+
+        print("\n=== live recordings: live edge (default) and start of the time-shift window (option)")
+        op = ctx.new_page()
+        op.goto(f"chrome-extension://{ext_id}/options.html")
+        op.wait_for_selector("#liveFromStart")
+        check(not op.locator("#liveFromStart").is_checked() and api("settings")["liveFromStart"] is False, "options: live recordings start at the live edge by default")
+        for kind, fmt, clock in (("hls", "live/{}.m3u8", dvr_state), ("dash", "dashlive/{}.mpd", dlive_state)):
+            for variant, from_start in (("dvre", False), ("dvrs", True)):
+                if op.locator("#liveFromStart").is_checked() != from_start:
+                    op.locator("#liveFromStart").click()
+                    wait_for(lambda: api("settings")["liveFromStart"] is from_start, 3)
+                label = f"{kind} live {'from the window start' if from_start else 'at the live edge'}"
+                it = page_item(f"{kind}{variant}", fmt.format(variant))
+                if not it:
+                    continue
+                check(it["live"], f"{label}: listed as live", str(it["qualities"]))
+                clock[variant] = time.time()
+                files = run_dl(it["id"], label)
+                if files:
+                    if from_start:
+                        verify_media(files[0], f"{label}: all {LIVE_SEGMENTS2} s (window of {DVR_WINDOW} + 2 new)", 180, True, LIVE_SEGMENTS2 - 0.6, LIVE_SEGMENTS2 + 0.6)
+                    else:
+                        verify_media(files[0], f"{label}: 3 segments before the edge + the new ones, not the window of {DVR_WINDOW}", 180, True, 2.5, 6.6)
+        op.locator("#liveFromStart").click()
+        wait_for(lambda: api("settings")["liveFromStart"] is False, 3)
+        op.close()
+        edge_logs = [l for l in api("logs", 5000) if "the recording starts" in l]
+        check(sum("at the live edge" in l for l in edge_logs) >= 2 and sum("at the start of the window" in l for l in edge_logs) >= 2,
+              "live: the trace names the start point of each recording", "\n    " + "\n    ".join(l[-120:] for l in edge_logs))
+
+        print("\n=== download from URL (popup), http and https only")
+        r = api("addUrls", ["file:///etc/passwd", "javascript:alert(1)", "ftp://127.0.0.1/x.mp4", "not a url", "data:video/mp4;base64,AAAA"], "")
+        check(r["added"] == [] and len(r["refused"]) == 5, "paste: file, javascript, ftp, plain text and data are refused", str(r))
+        r = api("addUrls", [M + "plain.mp4"], "javascript:alert(1)")
+        check(r["added"] == [] and r["refused"] == ["javascript:alert(1)"], "paste: a Referer that is not http(s) is refused", str(r))
+        r = api("addUrls", [f"http://127.0.0.1:{page_port}/det.html?k=plain"], "")
+        check(r["added"] == [] and len(r["unknown"]) == 1, "paste: a web page is not added (not a playlist or media file)", str(r))
+        pp = popup(r_tab)
+        pp.locator("#addUrlButton").click()
+        check(pp.locator("#addUrls").is_visible(), "paste: the popup form opens")
+        page_ref = f"http://127.0.0.1:{page_port}/watch/1"
+        pp.locator("#urlList").fill(M + "std/master.m3u8\nfile:///etc/passwd")
+        pp.locator("#urlReferer").fill(page_ref)
+        pp.locator("#addUrlSubmit").click()
+        res = pp.locator("#addUrlResult")
+        check("file:///etc/passwd" in (res.text_content() or "") and "bad" in (res.get_attribute("class") or ""), "paste: the popup refuses the bad line and adds nothing",
+              res.text_content())
+        time.sleep(0.5)
+        check(not [i for i in listing() if i["via"] == "paste"], "paste: nothing added for a list with a bad line")
+        pp.locator("#urlList").fill(M + "std/master.m3u8\n\n  " + M + "dashnum/manifest.mpd  \n")
+        pp.locator("#addUrlSubmit").click()
+        pasted = wait_for(lambda: (lambda l: l if len(l) == 2 and all(i["state"] == 1 for i in l) else None)([i for i in listing() if i["via"] == "paste"]), 15) or []
+        check(len(pasted) == 2 and all(i["tabId"] == -1 for i in pasted), "paste: two items, in no tab", str([(i["url"], i["tabId"], i["state"]) for i in pasted]))
+        check(pp.locator("#view-all").get_attribute("aria-selected") == "true" and pp.locator(".entry:visible").count() >= 2,
+              "paste: the popup shows the view 'All' with the new items")
+        check("2" in (res.text_content() or ""), "paste: the result names the number of added items", res.text_content())
+        pp.close()
+        ps = next((i for i in pasted if i["url"] == M + "std/master.m3u8"), None)
+        if ps:
+            check(len(ps["qualities"]["video"]) == 2 and ps["qualities"]["audio"][-1] == "None", "paste: the same quality and audio choices as a found item", str(ps["qualities"]))
+            lo = next(i for i, q in enumerate(ps["qualities"]["video"]) if "90p" in q)
+            api("select", ps["id"], lo, ps["selected"]["audio"])
+            files = run_dl(ps["id"], "paste std low quality (Referer from the form)")
+            if files:
+                verify_media(files[0], "paste std low quality", 90, True)
+        r = api("addUrls", [M + "plain.mp4", M + "plain.mp4"], page_ref)
+        pf = wait_for(lambda: next((i for i in listing() if i["via"] == "paste" and i["url"] == M + "plain.mp4" and i["state"] == 1), None), 10)
+        check(len(r["added"]) == 2 and len([i for i in listing() if i["via"] == "paste" and i["url"] == M + "plain.mp4"]) == 1, "paste: one item for a URL pasted twice")
+        if pf:
+            files = run_dl(pf["id"], "paste plain mp4")
+            if files:
+                verify_media(files[0], "paste plain mp4", 180, True)
+
+        print("\n=== list page: download all videos on the page (links of the page only)")
+        paths0 = len(media_log["paths"])
+        lp = ctx.new_page()
+        lp.goto(f"http://127.0.0.1:{page_port}/sites/list.html")
+        lp.wait_for_function("document.title.includes('[')", timeout=15_000)
+        l_tab = api("tabIdOf", "sites/list.html")
+        wait_for(lambda: len([i for i in tab_items(l_tab).values() if i["state"] == 1]) >= SITES_LIST, 30)
+        time.sleep(1.5)
+        li = tab_items(l_tab)
+        check(len(li) == SITES_LIST, f"list: all {SITES_LIST} links listed (the rule allows more than the 30 links of other pages)", str(len(li)))
+        pp = popup(l_tab)
+        btn = pp.locator("#downloadPage")
+        check(btn.is_visible() and str(SITES_LIST) in (btn.text_content() or ""), "list: 'download all videos on this page' with the count", btn.text_content())
+        n0 = len([d for d in api("downloads") if d["state"] == "complete"])
+        btn.click()
+        done = wait_for(lambda: all(i["state"] == 6 for i in tab_items(l_tab).values()), 180, 1.0)
+        check(bool(done), f"list: all {SITES_LIST} downloads COMPLETED", str(sorted({i['state'] for i in tab_items(l_tab).values()})))
+        n1 = len([d for d in api("downloads") if d["state"] == "complete"])
+        check(n1 - n0 == SITES_LIST, f"list: {SITES_LIST} files saved", str(n1 - n0))
+        extra = [x for x in media_log["paths"][paths0:] if not re.fullmatch(r"/vod/l\d\d/v\.mp4", x)]
+        check(not extra, "list: no request besides the linked media files (no crawling)", str(extra[:5]))
+        pp.close()
+        lp.close()
+
+        check(scratch_empty() == [], "sites: scratch removed")
+        logs = api("logs", 5000)
+        errors = [l for l in logs if " - ERROR - " in l]
+        check(not errors, "sites: no ERROR lines in the trace log", "\n    " + "\n    ".join(e[:300] for e in errors[:8]))
+        check(media_log["denied"] == denied_s, "sites: no request refused by the media origin", str(media_log["denied_urls"][-3:]))
+
+    if args.only_sites:
+        sites_sections()
+        ctx.close()
+        shutil.rmtree(profile, ignore_errors=True)
+        shutil.rmtree(dl_dir, ignore_errors=True)
+        print("\n" + ("ALL PASSED" if not FAILURES else f"{len(FAILURES)} FAILED:\n  - " + "\n  - ".join(FAILURES)))
+        sys.exit(1 if FAILURES else 0)
+
     if args.only_output:
         output_sections()
         ctx.close()
@@ -2390,6 +2766,7 @@ with sync_playwright() as p:
 
     output_sections()
     new_sections()
+    sites_sections()
     ctx.close()
 
 if not args.keep:

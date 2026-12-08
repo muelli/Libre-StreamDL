@@ -46,6 +46,19 @@ the media you download.
   entries, stored only in the browser, option to switch it off).
 - Restart recovery: downloads cut by a browser, extension or engine restart show as "Interrupted" with Retry instead
   of vanishing; a Chromium service-worker restart no longer disturbs running downloads.
+- Per-site rules (`src/sites.ts`, data only, shipped, never fetched; format in docs/SITERULES.md): title from a
+  selector or meta tag, Referer (page, origin, none), URL patterns to list or ignore, derivative files of one video
+  as qualities of one item, more links on list pages. Rules for Wikimedia Commons, archive.org, media.ccc.de and
+  PeerTube.
+- Derivatives as qualities: the `<source>` list of one `<video>` is one item (each source a quality, the size follows
+  the choice); a file seen as a link and as a redirected request (archive.org, media.ccc.de mirrors) is listed once.
+- Default audio track in the page language, then the browser language (was: the first track).
+- Live recordings (HLS and DASH) start at the live edge, 3 segments back; option "Record live streams from the start
+  of the time-shift window".
+- "Download from URL" in the popup: one or more `.m3u8`, `.mpd` or media addresses (http/https only), optional
+  Referer.
+- Batch: select items and download or remove the selected ones; "Download all videos on this page" from the links
+  that the page shows.
 - Chromium (MV3) build with an offscreen document (not published on AMO).
 - The test control API (`globalThis.__streamdl`) is only in test builds (`STREAMDL_TEST=1`); `pnpm release-check`
   fails on a build that has it.
@@ -56,6 +69,9 @@ the media you download.
 - Page titles were inserted into the popup as HTML; now always text.
 - Playlists served from the HTTP cache / 304 were not detected in Firefox.
 - Pause/resume duplicated a segment or hung; a request waiting for headers kept running after pause.
+- A player that rewrites its URL (`replaceState`) after it loaded the playlist lost its item (video.js demo); the
+  item now stays while the same media element plays the same source.
+- A redirect response deleted the tracked request, so the URL before the redirect was lost.
 
 ### Changed
 - Licence AGPL-3.0-or-later (upstream files keep their GPL-3.0-or-later notices, see COPYING and LICENSES/).

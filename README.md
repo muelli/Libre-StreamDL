@@ -20,15 +20,17 @@ Homepage, repository and issue tracker: https://github.com/muelli/Libre-StreamDL
 |---|---|
 | HLS | master playlists as one item with qualities and audio tracks; MPEG-TS and fMP4 (`EXT-X-MAP`); separate audio renditions; `EXT-X-BYTERANGE`; `EXT-X-DISCONTINUITY`; ID3-tagged AAC/MP3 segments |
 | HLS AES-128 | `METHOD=AES-128` where the key is an ordinary URL in the playlist (explicit IV or from the sequence number), decrypted while downloading |
-| HLS live | live/event playlists recorded until the stream ends, you press Stop, or 4 h |
+| HLS live | live/event playlists recorded from the live edge (3 segments back, as a player does; option: from the start of the time-shift window) until the stream ends, you press Stop, or 4 h |
 | Subtitles | embedded as a text track: in the MP4 as tx3g (VLC, mpv, ffmpeg, QuickTime), in the MKV as S_TEXT/UTF8; from HLS WebVTT renditions (timestamps aligned), DASH WebVTT (file or segments), TTML (file or segments) and TTML in MP4 (`stpp`); a `.vtt` next to the video only when embedding fails |
 | DASH | SegmentTemplate (`$Number$`/`$Time$`/`$Bandwidth$`), SegmentTimeline, SegmentList, SegmentBase (`sidx`), BaseURL, multiple Periods, separate audio |
-| DASH live | `type="dynamic"` MPDs (SegmentTimeline or SegmentTemplate `@duration`) recorded until the MPD becomes static, you press Stop, no segment comes for 60 s, or 4 h |
+| DASH live | `type="dynamic"` MPDs (SegmentTimeline or SegmentTemplate `@duration`) recorded from the live edge (option: from the start of the time-shift window) until the MPD becomes static, you press Stop, no segment comes for 60 s, or 4 h |
 | Files | MP4/WebM/MKV/MOV, MP3/M4A/AAC/OGG/Opus/FLAC/WAV; size from the server; tiny files (< 64 KiB) ignored |
-| Detection | network requests plus `<video>`/`<audio>`/`<source>` in all frames (also added later), media links, single-page-app navigation; per-tab list with badge; names from `og:title` / page title |
+| Detection | network requests plus `<video>`/`<audio>`/`<source>` in all frames (also added later), media links, single-page-app navigation (a player that only rewrites the query keeps its items); per-tab list with badge; names from `og:title` / page title; the `<source>` list of one video is one item with a quality for each file; one file seen as a link and as a redirected request is listed once; default audio track in the page language, else the browser language |
+| Site rules | declarative rules in `src/sites.ts` (no code, never fetched): title, Referer, URL patterns to list or ignore, derivative files of one video as qualities, more links on list pages. Shipped for Wikimedia Commons, archive.org, media.ccc.de, PeerTube; how to add one: [docs/SITERULES.md](docs/SITERULES.md) |
+| Download from URL | paste one or more `.m3u8`, `.mpd` or media file addresses (http/https only), with an optional Referer; the same quality, audio and subtitle choices as a found item |
 | Output | streams as MP4 (default) or MKV (Matroska: any codec, for example VP9/AV1/Opus/Vorbis), set in the options and for each item; audio only: AAC as `.m4a`, MP3 as `.mp3`, other codecs as `.mka` (a separate audio track is downloaded alone, without the video); always a remux (no re-encoding) in bounded memory: temporary files in the extension's private storage, remuxed in pieces; plain files keep their format |
-| Popup | this tab / all / downloads; quality, audio and subtitle choice; output format and audio only (the name shows the final extension); progress in bytes and time with speed and time left; pause, resume, cancel, remove, retry with the error cause; rename; copy/open URL; download all; clear; light/dark; English, German |
-| Options | folder inside the download folder, ask where to save, file name template (`{title}` `{name}` `{host}` `{date}`), output format (MP4/MKV), parallel downloads, connections per download, minimum size, media links on/off, theme |
+| Popup | this tab / all / downloads; quality, audio and subtitle choice; output format and audio only (the name shows the final extension); progress in bytes and time with speed and time left; pause, resume, cancel, remove, retry with the error cause; rename; copy/open URL; select items and download or remove the selected ones; "download all videos on this page" (only the links that the page shows, no crawling); clear; light/dark; English, German |
+| Options | folder inside the download folder, ask where to save, file name template (`{title}` `{name}` `{host}` `{date}`), output format (MP4/MKV), parallel downloads, connections per download, live recordings from the window start, minimum size, media links on/off, theme |
 | DRM | **never circumvented.** DASH ContentProtection, HLS SAMPLE-AES / FairPlay / Widevine / PlayReady key formats and pages using EME are marked "DRM"; such tracks are refused |
 | Privacy | no data collection, no telemetry, no requests except to the media servers of the page (see [PRIVACY.md](PRIVACY.md)) |
 
@@ -44,6 +46,9 @@ Homepage, repository and issue tracker: https://github.com/muelli/Libre-StreamDL
   of it and removes the video while remuxing. Plain files are saved in their own format (MKV applies to streams).
 - Sites that build their streams in script (JSON player configs, `data:` URLs) are only found when the player
   requests a playlist or file over the network.
+- "Download all videos on this page" uses only media links that the page itself shows. List pages that link to
+  video pages (media.ccc.de conference pages, archive.org collections, PeerTube channels) offer nothing to download
+  there: StreamDL does not open other pages.
 - Firefox for Android is not tested.
 
 ## Install
@@ -76,6 +81,7 @@ servers (media on a different origin that checks the Referer), drive the extensi
 tests/test_firefox.py --fmt ts --segments 6                    # Firefox (geckodriver); makes the Firefox test build first
 tests/test_firefox.py --fmt control --segments 20              # Firefox: pause/resume/cancel/remove, popup, options
 tests/test_streamdl.py --only-output                           # Chromium: only the output formats (MKV, audio only)
+tests/test_streamdl.py --only-sites                            # Chromium: site rules, groups, language, live edge, URL paste, batch
 tests/test_firefox.py --fmt av --output mkv                    # Firefox: MKV (also --output audio: audio only)
 ```
 

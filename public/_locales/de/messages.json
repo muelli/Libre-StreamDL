@@ -283,5 +283,62 @@
  },
  "optHistoryHint": {
   "message": "Abgeschlossene, fehlgeschlagene und abgebrochene Downloads (Name, Adresse, Seite, Datum, Größe). Nur in diesem Browser gespeichert, höchstens 200 Einträge. Ausschalten löscht den Verlauf."
+ },
+ "addUrlOpen": {
+  "message": "Von Adresse herunterladen"
+ },
+ "addUrlLabel": {
+  "message": "Von Adresse herunterladen: eine Adresse pro Zeile (.m3u8, .mpd oder eine Mediendatei)"
+ },
+ "addUrlReferer": {
+  "message": "Referer (optional, für Server, die die Adresse der Seite brauchen)"
+ },
+ "addUrlAdd": {
+  "message": "Hinzufügen"
+ },
+ "addUrlNone": {
+  "message": "Mindestens eine Adresse eingeben oder einfügen."
+ },
+ "addUrlBadReferer": {
+  "message": "Der Referer muss eine http- oder https-Adresse sein."
+ },
+ "addUrlBad": {
+  "message": "Nur http- und https-Adressen. Nicht hinzugefügt:\n$1"
+ },
+ "addUrlChecking": {
+  "message": "Adressen werden geprüft..."
+ },
+ "addUrlAdded": {
+  "message": "Hinzugefügt: $1. Sie stehen in der Ansicht \"Alle\"."
+ },
+ "addUrlUnknown": {
+  "message": "Keine Playlist und keine Mediendatei (oder der Server antwortet nicht):\n$1"
+ },
+ "selectAll": {
+  "message": "Alle auswählen"
+ },
+ "selectItem": {
+  "message": "Diesen Eintrag auswählen"
+ },
+ "selectedCount": {
+  "message": "$1 ausgewählt"
+ },
+ "downloadSelected": {
+  "message": "Ausgewählte herunterladen"
+ },
+ "removeSelected": {
+  "message": "Ausgewählte Einträge entfernen, die nicht herunterladen"
+ },
+ "downloadPage": {
+  "message": "Alle Videos dieser Seite herunterladen ($1)"
+ },
+ "downloadAllCount": {
+  "message": "Alle herunterladen ($1)"
+ },
+ "optLiveFromStart": {
+  "message": "Livestreams ab dem Anfang des Zeitversatz-Fensters aufnehmen"
+ },
+ "optLiveFromStartHint": {
+  "message": "Aus: die Aufnahme beginnt am Live-Rand, wie in einem Player. An: sie beginnt mit dem ältesten Teil, den der Server noch hat (kann Stunden sein)."
  }
 }
