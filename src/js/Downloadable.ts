@@ -86,6 +86,9 @@ export class Downloadable {
   interrupted = false;
   /** The loader has no playlist data yet (recovered or from the history). Engine.prepare gets it. */
   needsFetch = false;
+  /** Small JPEG data URL from the page (poster or video frame), and its rank (Engine.thumb). Memory only. */
+  thumb?: string;
+  thumbRank = -1;
   /** File name and tracks to set again after Engine.prepare gets the playlist data. */
   restore?: { fileName: string, selected?: { video: number, audio: number, subtitle: number, format?: string, audioOnly?: boolean } };
 
@@ -279,6 +282,7 @@ export class Downloadable {
       fetched: this.loader.fetched,
       error: this.loader.error,
       downloadId: this.loader.downloadId,
+      thumb: this.thumb ?? null,
       /** Size in bytes (estimated or exact), null when unknown. Duration is in seconds. */
       size: Number.isFinite(p.size) ? p.size : (this.loader.progress.totalBytes > 0 ? this.loader.progress.totalBytes : null),
       sizeExact: p.sizeExact,

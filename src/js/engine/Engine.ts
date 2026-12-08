@@ -42,6 +42,7 @@ import { Log, LogType, safeFilename } from "../common";
 import { listScratch } from "../loaders/Scratch";
 import { setOutput } from "../output";
 import { FileLoader } from "../loaders/file";
+import { makePreview, PreviewError, toBase64 } from "../loaders/preview";
 import { EngineHost, hooks } from "./hooks";
 import type { ActiveRecord, HistoryEntry } from "../history";
 
@@ -78,6 +79,11 @@ const STREAM_TYPES = new Set([FileTypes.VIDEO_M3U8_REMOTE, FileTypes.VIDEO_M3U8_
 export const MIN_FILE_SIZE = 64 * 1024;
 /** Players change the query with history.replaceState while they load. Items this new stay after such a change. */
 export const SPA_GRACE_MS = 2000;
+/** A thumbnail can come before its item (the size check runs). It waits this long, at most THUMB_WAIT_COUNT per tab. */
+const THUMB_WAIT_MS = 60_000;
+const THUMB_WAIT_COUNT = 8;
+/** Rank of a thumbnail source: a poster of the element first, then a frame of it, then og:image of the page. */
+const THUMB_RANK: Record<string, number> = { poster: 2, frame: 1, page: 0 };
 
 /** Removes query and fragment. Players sign URLs again, but the path identifies the resource. */
 function norm(url: string): string {
@@ -112,6 +118,10 @@ export class Engine {
   /** Tabs that use EME (MediaKeys attached). Their streams are marked as possibly DRM-protected. */
   private drmTabs = new Set<number>();
   private queue: Promise<unknown> = Promise.resolve();
+  /** Thumbnails that wait for their item (tab -> list). Memory only. */
+  private thumbsWaiting = new Map<number, { urls: string[], data: string, kind: string, at: number }[]>();
+  /** Running previews: token -> abort and item id. */
+  private previews = new Map<string, { stop: AbortController, id: number }>();
   /** Resolves when the downloads of an earlier engine are in the list. Commands wait for it. */
   readonly ready: Promise<void>;
 
@@ -361,12 +371,14 @@ export class Engine {
         delete this.Downloadables[id];
         return;
       }
+      this.waitingThumbs(d);
       d.announced = true;
       hooks.host.emit({ type: "entryAdded", data: { downloadId: id, entry: d.serialize() } });
       Log(LogType.SUCCESS, req.id, "LISTING", { source: req.source, type: req.fileType, via: req.via, size });
       return;
     }
     this.Downloadables.push(d);
+    this.waitingThumbs(d);
     d.announced = true;
     hooks.host.emit({ type: "entryAdded", data: { downloadId: id, entry: d.serialize() } });
     Log(LogType.SUCCESS, req.id, "LISTING", req.fileType !== FileTypes.VIDEO_M3U8_INLINE && { source: req.source, type: req.fileType, via: req.via });
@@ -400,6 +412,7 @@ export class Engine {
       return;
     if (RUNNING.has(d.state))
       this.record(d, "cancelled");
+    this.stopPreviews(id);
     d.destroy();
     delete this.Downloadables[id];
     for (const [u, owner] of this.claimed)
@@ -429,6 +442,7 @@ export class Engine {
   private clearTab(tabId: number, spa = false, gone: string[] = []) {
     this.mseTabs.delete(tabId);
     this.drmTabs.delete(tabId);
+    this.thumbsWaiting.delete(tabId);
     for (const d of this.Downloadables)
       if (d && d.tabId === tabId && this.inactive(d) && !d.interrupted) {
         if (spa && Date.now() - d.foundAt < SPA_GRACE_MS && !gone.some(u => norm(u) === norm(d.source) || d.aliases.has(norm(u)))) {
@@ -469,6 +483,86 @@ export class Engine {
       if (d && d.tabId === tabId && STREAM_TYPES.has(d.type) && !d.drmPage) {
         d.drmPage = true;
         d.update();
+      }
+  }
+
+  /**
+   * A thumbnail from the page. `urls`: the sources of its media element. None: a blob (MediaSource) element,
+   * whose stream items get it, or og:image (kind "page"), which all items of the tab get. A higher rank replaces.
+   */
+  private thumb(tabId: number, urls: string[], data: string, kind: string) {
+    const keys = urls.map(norm);
+    for (const d of this.Downloadables)
+      if (d && d.tabId === tabId && this.setThumb(d, keys, data, kind))
+        d.update();
+    const now = Date.now();
+    const list = (this.thumbsWaiting.get(tabId) ?? []).filter(w => now - w.at < THUMB_WAIT_MS);
+    list.push({ urls: keys, data, kind, at: now });
+    this.thumbsWaiting.set(tabId, list.slice(-THUMB_WAIT_COUNT));
+  }
+
+  private setThumb(d: Downloadable, keys: string[], data: string, kind: string): boolean {
+    const rank = THUMB_RANK[kind] ?? 0;
+    const fits = keys.length > 0 ? keys.some(k => norm(d.source) === k || d.aliases.has(k)) : kind === "page" || STREAM_TYPES.has(d.type);
+    if (!fits || rank <= d.thumbRank)
+      return false;
+    d.thumb = data;
+    d.thumbRank = rank;
+    return true;
+  }
+
+  /** A new item gets the thumbnails that came before it. */
+  private waitingThumbs(d: Downloadable) {
+    const now = Date.now();
+    for (const w of this.thumbsWaiting.get(d.tabId) ?? [])
+      if (now - w.at < THUMB_WAIT_MS)
+        this.setThumb(d, w.urls, w.data, w.kind);
+  }
+
+  /** The user switched thumbnails off: forget all of them. */
+  private clearThumbs() {
+    this.thumbsWaiting.clear();
+    for (const d of this.Downloadables)
+      if (d?.thumb) {
+        d.thumb = undefined;
+        d.thumbRank = -1;
+        d.update();
+      }
+  }
+
+  /**
+   * A short MP4 of the selected quality for the popup (loaders/preview.ts), as base64.
+   * `token` names the request: the popup stops it with previewStop, and a closed popup stops all of its previews.
+   */
+  private async preview(d: Downloadable, token: string, maxBytes?: number): Promise<any> {
+    const names = d.loader.getVideoStreamNames();
+    if (d.drmPage || names[d.loader.videoTrackSelected]?.includes("[DRM]"))
+      return { ok: false, code: "drm", message: "DRM-protected: no preview" };
+    if (!d.loader.fetched || d.type === FileTypes.ENC1_REF || d.type === FileTypes.ENC1_SOURCE)
+      return { ok: false, code: "none", message: "nothing to preview" };
+    this.previews.get(token)?.stop.abort();
+    const stop = new AbortController();
+    this.previews.set(token, { stop, id: d.id });
+    try {
+      const bytes = await makePreview(d.loader, stop.signal, maxBytes);
+      Log(LogType.TRACE, "#" + d.id, "PREVIEW " + bytes.length + " bytes");
+      return { ok: true, size: bytes.length, data: toBase64(bytes) };
+    } catch (e: any) {
+      if (stop.signal.aborted)
+        return { ok: false, code: "stopped", message: "stopped" };
+      Log(LogType.WARN, "#" + d.id, "preview failed: " + errStr(e));
+      return { ok: false, code: e instanceof PreviewError ? e.code : "failed", message: String(e?.message ?? e) };
+    } finally {
+      if (this.previews.get(token)?.stop === stop)
+        this.previews.delete(token);
+    }
+  }
+
+  private stopPreviews(id: number) {
+    for (const [token, p] of this.previews)
+      if (p.id === id) {
+        p.stop.abort();
+        this.previews.delete(token);
       }
   }
 
@@ -586,6 +680,20 @@ export class Engine {
       case "langs": return this.queued(() => this.langs(Number(cmd.tabId), (cmd.langs ?? []).map(String)));
       case "drm": return this.queued(() => this.drm(Number(cmd.tabId)));
       case "tabs": return { mse: [...this.mseTabs], drm: [...this.drmTabs] };
+      case "thumb": return this.queued(() => this.thumb(Number(cmd.tabId), (cmd.urls ?? []).map(String), String(cmd.data), String(cmd.kind)));
+      case "clearThumbs": return this.queued(() => this.clearThumbs());
+      case "preview": {
+        const r = await this.preview(this.item(id!), String(cmd.token ?? id), Number(cmd.maxBytes) || undefined);
+        // The test API wants the result, not 8 MB of data.
+        return cmd.noData ? { ...r, data: undefined } : r;
+      }
+      case "previewStop": {
+        const p = this.previews.get(String(cmd.token));
+        p?.stop.abort();
+        this.previews.delete(String(cmd.token));
+        return;
+      }
+      case "previews": return this.previews.size;
       case "rename": this.rename(this.item(id!), cmd.fileName); return;
       case "select":
         this.item(id!).userSelected = true;
