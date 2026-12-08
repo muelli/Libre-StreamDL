@@ -67,6 +67,8 @@ export class Downloadable {
   drmPage = false;
   /** True when the list shows the item. The item stays hidden while its size check runs. */
   announced = false;
+  /** Time of detection (ms). */
+  foundAt = Date.now();
   referer: string;
   /** Page title at detection. The file name template uses it. */
   tabTitle?: string;
@@ -148,7 +150,8 @@ export class Downloadable {
     try {
       await this.loader.fetch(tabTitle);
     } catch (e: any) {
-      Log(LogType.ERROR, "#" + this.id, "fetch of " + this.source + " failed: " + (e?.message ?? e));
+      // A hidden item is a size check of a page link. A failure there is not an error.
+      Log(this.announced ? LogType.ERROR : LogType.TRACE, "#" + this.id, "fetch of " + this.source + " failed: " + (e?.message ?? e));
       this.loader.error = "Could not read " + (this.loader.progressMode == 1 ? "the playlist" : "the file") + ": " + errorText(e);
       this.state = DownloadStates.FAILED;
     }

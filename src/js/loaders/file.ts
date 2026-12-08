@@ -55,6 +55,10 @@ export class FileLoader extends Loader {
   async fetch(tabTitle?: string) {
     try {
       const response = await safeFetch(this.videoTrack.segments[0].url, this.referer, { method: "HEAD" });
+      // Wiki pages have names like "File:Clip.webm". Such a link is a web page, not media.
+      const type = response.headers.get("Content-Type") ?? "";
+      if (/^(text\/html|application\/xhtml)/i.test(type))
+        throw new Error("not a media file: the server sends a web page (" + type + ")");
 
       if (response.headers.has("Content-Length"))
         this.progress.totalBytes = Number(response.headers.get("Content-Length"));

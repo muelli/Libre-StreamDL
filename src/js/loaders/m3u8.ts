@@ -245,7 +245,7 @@ export class M3U8Loader extends Loader {
   }
 
   private async fromMaster(m: Manifest) {
-    type Layer = { name: string, url: string, bandwidth: number, height: number, kind: "video" | "audio" | "both", audioGroup?: string, info?: MediaInfo & { lastMap: string } };
+    type Layer = { name: string, url: string, bandwidth: number, height: number, kind: "video" | "audio" | "both", audioGroup?: string, attrs: string, aac: boolean, info?: MediaInfo & { lastMap: string } };
     const layers: Layer[] = [];
 
     const families = new Set(m.playlists!.map(p => String((p.attributes as any)?.CODECS ?? "").split(",").map(c => c.trim()).find(c => VIDEO_CODEC.test(c))?.split(".")[0]).filter(Boolean));
@@ -263,10 +263,22 @@ export class M3U8Loader extends Loader {
       const res = height ? `${height}p${fps > 31 ? Math.round(fps) : ""}` : "";
       const family = families.size > 1 ? String(attrs.CODECS ?? "").split(",").map((c: string) => c.trim()).find((c: string) => VIDEO_CODEC.test(c))?.split(".")[0] : "";
       const hdr = attrs["VIDEO-RANGE"] && attrs["VIDEO-RANGE"] !== "SDR" ? attrs["VIDEO-RANGE"] : "";
-      layers.push({
+      const url = new URL(p.uri, this.playlistUrl).href;
+      // One video playlist can have a variant for each audio group. Keep one: AAC, else the lowest bandwidth.
+      // Redundant streams (backups) have the same attributes and another URL. Keep the first.
+      const same = JSON.stringify([attrs.BANDWIDTH, attrs.RESOLUTION, attrs.CODECS, attrs.AUDIO, attrs["FRAME-RATE"]]);
+      const twin = layers.find(l => l.url === url || l.attrs === same);
+      const aac = /mp4a/i.test(attrs.CODECS ?? "");
+      if (twin && (twin.attrs === same || twin.aac || (!aac && twin.bandwidth <= bw)))
+        continue;
+      const layer: Layer = {
         name: [res, bw ? (bw >= 1e6 ? (bw / 1e6).toFixed(1) + "M" : Math.round(bw / 1000) + "k") : "", family, hdr].filter(Boolean).join(" ") || "Layer " + (layers.length + 1),
-        url: new URL(p.uri, this.playlistUrl).href, bandwidth: bw, height, kind, audioGroup: attrs.AUDIO
-      });
+        url, bandwidth: bw, height, kind, audioGroup: attrs.AUDIO, attrs: same, aac
+      };
+      if (twin)
+        layers[layers.indexOf(twin)] = layer;
+      else
+        layers.push(layer);
     }
 
     // Audio and subtitle renditions with a playlist, one for each URL. Groups often share a playlist.
@@ -288,10 +300,19 @@ export class M3U8Loader extends Loader {
           const lang = r.language && !name.toLowerCase().includes(String(r.language).toLowerCase()) ? ` (${r.language})` : "";
           out.push({ name: name + lang, url, group, isDefault: !!r.default, language: r.language });
         }
-      // The same name in many groups (for example two bitrates): add the group to the name.
-      for (const r of out)
-        if (out.some(o => o !== r && o.name === r.name))
-          r.name += ` [${r.group}]`;
+      // The same name in many groups: add the audio codec of the group, else the group id.
+      const codecOf = (group: string) => {
+        const codecs = String(m.playlists!.map(p => p.attributes as any).find(a => a?.AUDIO === group)?.CODECS ?? "");
+        const a = codecs.split(",").map(x => x.trim()).find(x => AUDIO_CODEC.test(x)) ?? "";
+        return /^mp4a\.40\.(5|29)$/i.test(a) ? "HE-AAC" : /^mp4a/i.test(a) ? "AAC" : /^ec-3/i.test(a) ? "E-AC-3" : a.toUpperCase();
+      };
+      const dup = out.filter(r => out.some(o => o !== r && o.name === r.name));
+      const base = new Map(dup.map(r => [r, r.name]));
+      const tag = new Map(dup.map(r => [r, codecOf(r.group)]));
+      for (const r of dup) {
+        const clash = !tag.get(r) || dup.some(o => o !== r && base.get(o) === base.get(r) && tag.get(o) === tag.get(r));
+        r.name += clash ? ` [${r.group}]` : ` (${tag.get(r)})`;
+      }
       return out;
     };
     const renditions = renditionsOf("AUDIO");

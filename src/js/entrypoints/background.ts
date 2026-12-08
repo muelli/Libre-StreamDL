@@ -512,7 +512,7 @@ export default defineBackground(() => {
       return;
     Log(LogType.TRACE, "#SW", "SPA navigation in tab " + tabId + ": " + last + " -> " + url);
     mainNav.set(tabId, url);
-    forwardChain = forwardChain.then(() => engineCall({ op: "clearTab", tabId })).catch(e => Log(LogType.ERROR, "#SW", "clearTab failed: " + errStr(e)));
+    forwardChain = forwardChain.then(() => engineCall({ op: "clearTab", tabId, spa: true })).catch(e => Log(LogType.ERROR, "#SW", "clearTab failed: " + errStr(e)));
   });
 
   // Control interface for tests and tools (Playwright worker.evaluate, CDP Runtime.evaluate on the worker).
