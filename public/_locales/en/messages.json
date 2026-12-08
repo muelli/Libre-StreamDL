@@ -143,6 +143,27 @@
  "audioOnlyMuxedHint": {
   "message": "Save only the sound (.m4a, .mp3 or .mka). Sound and picture are in the same stream: all of it is downloaded, then the video is removed."
  },
+ "avOutput": {
+  "message": "Video and audio"
+ },
+ "avMerge": {
+  "message": "Merge into one file"
+ },
+ "avSeparate": {
+  "message": "Keep separate"
+ },
+ "avHint": {
+  "message": "Keep separate: two files, <name>.video (picture only) and <name>.audio (sound only). Nothing is re-encoded."
+ },
+ "avMuxedHint": {
+  "message": "Sound and picture are in the same stream. They cannot be saved as two files."
+ },
+ "optAv": {
+  "message": "Separate video and audio tracks"
+ },
+ "optAvHint": {
+  "message": "Some streams have the sound in a separate track. Keep separate saves two files: <name>.video and <name>.audio. The popup can change this for each item."
+ },
  "subtitlesNamed": {
   "message": "Subtitles: $1"
  },

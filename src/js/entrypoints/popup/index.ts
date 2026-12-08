@@ -54,9 +54,11 @@ interface Entry {
   id: number; type: string; url: string; fileName: string; state: DownloadStates; tabId: number;
   progress: any; drm: boolean; protected: boolean; live: boolean; startable: boolean; fetched: boolean;
   error: string; downloadId?: number; size: number | null; sizeExact: boolean; duration: number | null;
+  /** The files of the save: two when video and audio are kept separate. */
+  fileNames?: string[];
   qualities: { video: string[], audio: string[], subtitles: string[] };
   selected: { video: number, audio: number, subtitle: number };
-  output?: { format: string, audioOnly: boolean, formats: boolean, audioOnlyOffered: boolean, audioSeparate: boolean };
+  output?: { format: string, audioOnly: boolean, formats: boolean, audioOnlyOffered: boolean, audioSeparate: boolean, separate: boolean };
   /** Pattern of the hide rule that hides the item (the background sets it). */
   hidden?: string;
   /** JPEG data URL from the page, or null. */
@@ -175,7 +177,7 @@ function draw(el: HTMLElement, e: Entry) {
   el.querySelector(".type")!.className = "type fas " + kind.icon;
   const name = el.querySelector<HTMLElement>(".name")!;
   name.textContent = e.fileName;
-  name.title = e.fileName;
+  name.title = (e.fileNames?.length ?? 0) > 1 ? e.fileNames!.join("\n") : e.fileName;
   const thumb = el.querySelector<HTMLImageElement>(".thumb")!;
   const src = showThumbs && typeof e.thumb === "string" && e.thumb.startsWith("data:image/jpeg;") ? e.thumb : "";
   // A new src for each draw would decode the image again.
@@ -233,7 +235,10 @@ function draw(el: HTMLElement, e: Entry) {
   const fmt = el.querySelector<HTMLSelectElement>(".q-format")!;
   const ao = el.querySelector<HTMLLabelElement>(".q-audio-only")!;
   const aoBox = ao.querySelector("input")!;
+  const av = el.querySelector<HTMLSelectElement>(".q-av")!;
   fmt.value = o?.format ?? "mp4";
+  // Sound in the video (one muxed track) cannot become two files.
+  av.value = o?.separate && o.audioSeparate ? "separate" : "merge";
   aoBox.checked = !!o?.audioOnly;
   // Audio only from a separate track does not use the video quality.
   v.hidden = video.length <= 1 || (!!o?.audioOnly && o.audioSeparate);
@@ -242,9 +247,12 @@ function draw(el: HTMLElement, e: Entry) {
   fmt.hidden = !o?.formats || !!o?.audioOnly;
   ao.hidden = !o?.audioOnlyOffered;
   ao.title = t(o?.audioSeparate ? "audioOnlyHint" : "audioOnlyMuxedHint");
-  for (const s of [v, a, sub, fmt, aoBox])
+  av.hidden = !o?.audioOnlyOffered || !!o?.audioOnly;
+  av.title = t(o?.audioSeparate ? "avHint" : "avMuxedHint");
+  for (const s of [v, a, sub, fmt, aoBox, av])
     s.disabled = busy;
-  el.querySelector<HTMLElement>(".pickers")!.hidden = v.hidden && a.hidden && sub.hidden && fmt.hidden && ao.hidden;
+  av.disabled ||= !o?.audioSeparate;
+  el.querySelector<HTMLElement>(".pickers")!.hidden = v.hidden && a.hidden && sub.hidden && fmt.hidden && ao.hidden && av.hidden;
 
   const err = el.querySelector<HTMLElement>(".error")!;
   err.hidden = !(e.state === S.FAILED && e.error);
@@ -506,8 +514,8 @@ function drawHistory() {
     localize(el);
     el.querySelector(".type")!.className = "type fas " + kindOf(h).icon;
     const name = el.querySelector<HTMLElement>(".name")!;
-    name.textContent = h.fileName || h.title;
-    name.title = h.title;
+    name.textContent = h.fileNames?.join(", ") || h.fileName || h.title;
+    name.title = [h.title, ...(h.fileNames ?? [])].join("\n");
     const [cls, key] = HISTORY_TAG[h.state] ?? HISTORY_TAG.failed;
     const tag = document.createElement("span");
     tag.className = "tag " + cls;
@@ -635,7 +643,9 @@ function wire(el: HTMLElement) {
     audioTrack: el.querySelector<HTMLSelectElement>(".q-audio")!.value,
     subtitle: el.querySelector<HTMLSelectElement>(".q-subs")!.value,
     format: el.querySelector<HTMLSelectElement>(".q-format")!.value,
-    audioOnly: el.querySelector<HTMLInputElement>(".q-audio-only input")!.checked
+    audioOnly: el.querySelector<HTMLInputElement>(".q-audio-only input")!.checked,
+    // A disabled choice (muxed source) does not change the stored choice.
+    separate: el.querySelector<HTMLSelectElement>(".q-av")!.disabled ? undefined : el.querySelector<HTMLSelectElement>(".q-av")!.value === "separate"
   });
   for (const s of el.querySelectorAll("select, .q-audio-only input"))
     s.addEventListener("change", onSelect);

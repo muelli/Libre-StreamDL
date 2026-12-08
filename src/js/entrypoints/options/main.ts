@@ -47,6 +47,7 @@ function show(s: Settings) {
   field("liveFromStart").checked = s.liveFromStart;
   field<HTMLSelectElement>("theme").value = s.theme;
   field<HTMLSelectElement>("outputFormat").value = s.outputFormat;
+  field<HTMLSelectElement>("avOutput").value = s.avOutput;
   field<HTMLSelectElement>("toolbarClick").value = s.toolbarClick;
   field("contextMenu").checked = s.contextMenu;
   field("thumbnails").checked = s.thumbnails;
@@ -72,6 +73,7 @@ function read(): Settings {
     liveFromStart: field("liveFromStart").checked,
     theme: field<HTMLSelectElement>("theme").value,
     outputFormat: field<HTMLSelectElement>("outputFormat").value,
+    avOutput: field<HTMLSelectElement>("avOutput").value,
     toolbarClick: field<HTMLSelectElement>("toolbarClick").value,
     contextMenu: field("contextMenu").checked,
     thumbnails: field("thumbnails").checked

@@ -143,6 +143,27 @@
  "audioOnlyMuxedHint": {
   "message": "Nur den Ton speichern (.m4a, .mp3 oder .mka). Ton und Bild sind im selben Stream: alles wird heruntergeladen, dann wird das Video entfernt."
  },
+ "avOutput": {
+  "message": "Video und Ton"
+ },
+ "avMerge": {
+  "message": "Zu einer Datei zusammenfügen"
+ },
+ "avSeparate": {
+  "message": "Getrennt lassen"
+ },
+ "avHint": {
+  "message": "Getrennt lassen: zwei Dateien, <Name>.video (nur Bild) und <Name>.audio (nur Ton). Nichts wird neu kodiert."
+ },
+ "avMuxedHint": {
+  "message": "Ton und Bild sind im selben Stream. Sie lassen sich nicht als zwei Dateien speichern."
+ },
+ "optAv": {
+  "message": "Getrennte Video- und Tonspuren"
+ },
+ "optAvHint": {
+  "message": "Manche Streams haben den Ton in einer eigenen Spur. Getrennt lassen speichert zwei Dateien: <Name>.video und <Name>.audio. Im Popup lässt es sich für jeden Eintrag ändern."
+ },
  "subtitlesNamed": {
   "message": "Untertitel: $1"
  },

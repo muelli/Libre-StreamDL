@@ -47,6 +47,12 @@
               <option value="mkv" data-i18n="formatMkv">MKV (Matroska)</option>
             </select></label>
           <p class="hint" data-i18n="optFormatHint">MP4 plays almost everywhere. MKV (Matroska) holds all codecs and subtitles as text. Nothing is re-encoded. Plain files keep their format. The popup can change this for each item.</p>
+          <label class="row" for="avOutput"><span data-i18n="optAv">Separate video and audio tracks</span>
+            <select id="avOutput" name="avOutput">
+              <option value="merge" data-i18n="avMerge">Merge into one file</option>
+              <option value="separate" data-i18n="avSeparate">Keep separate</option>
+            </select></label>
+          <p class="hint" data-i18n="optAvHint">Some streams have the sound in a separate track. Keep separate saves two files: &lt;name&gt;.video and &lt;name&gt;.audio. The popup can change this for each item.</p>
         </fieldset>
         <fieldset>
           <legend data-i18n="optDownloads">Downloads</legend>
