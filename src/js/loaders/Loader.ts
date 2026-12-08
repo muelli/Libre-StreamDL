@@ -84,8 +84,12 @@ export interface Track {
   segments: Segment[],
   /** Bits per second from the playlist (HLS AVERAGE-BANDWIDTH/BANDWIDTH, DASH @bandwidth), for an early size estimate. */
   bandwidth?: number,
-  /** Language tag of a subtitle track (HLS LANGUAGE, DASH @lang), for the MP4 text track. */
+  /** Language tag of a subtitle or audio track (HLS LANGUAGE, DASH @lang). */
   lang?: string,
+  /** Audio: the playlist marks it as default (HLS DEFAULT=YES, DASH Role main). */
+  isDefault?: boolean,
+  /** Audio: HLS rendition group. */
+  group?: string,
   /** A subtitle track that cannot be converted. The start fails with this text. */
   unsupported?: string
 }
@@ -150,6 +154,18 @@ export enum ProgressMode {
   BYTES = 0,
   ITEMS = 1
 };
+
+/** A live recording starts this many media segments before the live edge (HLS: 3 target durations). */
+export const LIVE_EDGE_SEGMENTS = 3;
+
+/** Reads the setting "record live streams from the start of the window". */
+export async function liveFromStart(): Promise<boolean> {
+  try {
+    return !!(await hooks.host.getSettings()).liveFromStart;
+  } catch {
+    return false;
+  }
+}
 
 export class Loader {
   emitter: EventEmitter<string | symbol, any>;
@@ -1214,4 +1230,46 @@ export class Loader {
   getSubtitleNames() {
     return this.subtitleTracks.map(s => s.name);
   }
+
+  /** The selected video track changed. Plain files with derivatives change their file here. */
+  trackChanged() { }
+
+  /**
+   * Selects the audio track in the first language of `langs` that a track has (page language, then browser language).
+   * Among the matches: the selected track, then the track in its group, then the default track.
+   * No match, or sound in the video: the selection stays.
+   */
+  preferLanguage(langs: (string | undefined)[]) {
+    const tracks = this.muxTracks.audioTracks;
+    const current = tracks[this.audioTrackSelected];
+    if (!current || current.segments.length === 0)
+      return;
+    for (const want of langs.map(primaryLang).filter(Boolean)) {
+      const hits = tracks.map((t, i) => ({ t, i })).filter(x => x.t.segments.length > 0 && !x.t.name.includes("[DRM]") && primaryLang(x.t.lang) === want);
+      if (hits.length === 0)
+        continue;
+      if (hits.some(x => x.i === this.audioTrackSelected))
+        return;
+      const pick = hits.find(x => x.t.group !== undefined && x.t.group === current.group && x.t.isDefault)
+        ?? hits.find(x => x.t.group !== undefined && x.t.group === current.group) ?? hits.find(x => x.t.isDefault) ?? hits[0];
+      Log(LogType.TRACE, "#loader", `audio language ${want}: ${pick.t.name} (was ${current.name})`);
+      this.audioTrackSelected = pick.i;
+      return;
+    }
+  }
+}
+
+/** ISO 639-2 codes that playlists use, as ISO 639-1. */
+const LANG3: Record<string, string> = {
+  eng: "en", deu: "de", ger: "de", fra: "fr", fre: "fr", spa: "es", ita: "it", por: "pt", nld: "nl", dut: "nl",
+  rus: "ru", jpn: "ja", zho: "zh", chi: "zh", pol: "pl", swe: "sv", dan: "da", nor: "no", fin: "fi", ces: "cs",
+  cze: "cs", tur: "tr", ara: "ar", kor: "ko", hin: "hi", ukr: "uk", hun: "hu", ell: "el", gre: "el"
+};
+
+/** Primary language subtag ("en-US" and "eng" give "en"). "" for none or "und". */
+export function primaryLang(tag: string | undefined): string {
+  const p = (tag ?? "").trim().toLowerCase().split(/[-_]/)[0];
+  if (!p || p === "und" || p === "mul" || p === "zxx")
+    return "";
+  return LANG3[p] ?? p;
 }

@@ -38,6 +38,7 @@
 import { FileTypes } from "../FileTypes";
 import { Log, LogType } from "../common";
 import { rules } from "../../siterules";
+import { groupKey, matchesAny, qualityLabel, ruleFor, type SiteRule } from "../../sites";
 import type { DetectedReq } from "../engine/Engine";
 // Only Chromium builds use chrome.* (no @types/chrome here).
 declare const chrome: any;
@@ -60,13 +61,18 @@ interface iReq {
   referer: string | undefined,
   tabId: number,
   fileType: FileTypes | null,
-  /** Request type ("media", "xhr", "main_frame", ...), "dom" (content script), "inline" or "api". */
+  /** Request type ("media", "xhr", "main_frame", ...), "dom" (content script), "inline", "paste" or "api". */
   via?: string,
-  size?: number
+  size?: number,
+  /** URL of the first request before redirects. */
+  original?: string,
+  /** <source> list of one media element (content script): group id and quality name. */
+  group?: string,
+  label?: string
 }
 
 /** Page data from the top frame of a tab (content script). Cleared when the tab navigates. */
-interface TabInfo { title?: string, ogTitle?: string }
+interface TabInfo { title?: string, ogTitle?: string, ruleTitle?: string, rule?: string, lang?: string }
 const Tabs = new Map<number, TabInfo>();
 /** For each tab: the last main_frame URL (no fragment), and the last URL that the tab showed (SPA navigation). */
 const mainNav = new Map<number, string>();
@@ -278,19 +284,24 @@ function onContent(m: any, sender: any) {
   if (tabId < 0)
     return;
   const top = sender.frameId === 0;
+  // Players request their playlist before the content script runs. The page language then comes late.
+  // In the forward chain: after the items that are on their way to the engine.
+  if (top && m.lang && Tabs.get(tabId)?.lang !== m.lang)
+    forwardChain = forwardChain.then(() => engineCall({ op: "langs", tabId, langs: [m.lang, uiLanguage()] }))
+      .catch(e => Log(LogType.ERROR, "#SW", "langs failed: " + errStr(e)));
   if (top && (m.title !== undefined || m.ogTitle !== undefined))
-    Tabs.set(tabId, { title: m.title || undefined, ogTitle: m.ogTitle || undefined });
+    Tabs.set(tabId, { title: m.title || undefined, ogTitle: m.ogTitle || undefined, ruleTitle: m.ruleTitle || undefined, rule: m.rule || undefined, lang: m.lang || undefined });
   if (m.mse)
     engineCall({ op: "mse", tabId }).catch(e => Log(LogType.ERROR, "#SW", "mse failed: " + errStr(e)));
   if (m.drm)
     engineCall({ op: "drm", tabId }).catch(e => Log(LogType.ERROR, "#SW", "drm failed: " + errStr(e)));
-  for (const it of (m.media ?? []) as { url: string, tag: string }[]) {
+  for (const it of (m.media ?? []) as { url: string, tag: string, group?: string, label?: string }[]) {
     if (!/^https?:/i.test(it.url))
       continue;
     const fileType = typeOfElementUrl(it.url, it.tag);
     if (fileType === null)
       continue;
-    const req: iReq = { id: "#DOM" + (++domSeq), source: it.url, referer: sender.url, tabId, fileType, via: "dom" };
+    const req: iReq = { id: "#DOM" + (++domSeq), source: it.url, referer: sender.url, tabId, fileType, via: "dom", group: it.group, label: it.label };
     Log(LogType.TRACE, req.id, "DOM(" + it.tag + (top ? "" : ", frame " + sender.frameId) + "): " + it.url);
     enqueue(req);
   }
@@ -314,21 +325,124 @@ async function forward(req: DetectedReq) {
   await engineCall({ op: "detected", req });
 }
 let forwardChain: Promise<unknown> = Promise.resolve();
+
+/** The browser language, the second choice for the audio track. */
+function uiLanguage(): string {
+  try { return browser.i18n.getUILanguage(); } catch { return navigator.language ?? ""; }
+}
+
+/** Referer for our requests by the site rule: the page URL, its origin, or none. */
+function ruleReferer(rule: SiteRule | undefined, referer: string | undefined): string | undefined {
+  if (!referer || !rule?.referer || rule.referer === "page")
+    return referer;
+  if (rule.referer === "none")
+    return undefined;
+  try { return new URL(referer).origin + "/"; } catch { return referer; }
+}
+
 function enqueue(req: iReq) {
   forwardChain = forwardChain.then(async () => {
     let tabTitle: string | undefined;
     let referer = req.referer;
+    let pageUrl = req.via === "paste" ? req.source : undefined;
+    const info = req.tabId >= 0 ? Tabs.get(req.tabId) : undefined;
     if (req.tabId >= 0) {
       try {
         const tab = await browser.tabs.get(req.tabId);
         // og:title is usually the video name. The tab title often also has the site name.
-        tabTitle = Tabs.get(req.tabId)?.ogTitle || tab.title;
+        tabTitle = info?.ruleTitle || info?.ogTitle || tab.title;
         referer ||= tab.url;   // no Referer: use the page URL
+        pageUrl = tab.url;
       } catch { }
     }
-    await forward({ id: req.id, source: req.source, referer, tabId: req.tabId, tabTitle, fileType: req.fileType!, via: req.via, size: req.size });
+    const rule = ruleFor(pageUrl, undefined, info?.rule);
+    if (rule && matchesAny(rule.ignore, req.source)) {
+      Log(LogType.TRACE, req.id, `SKIP (site rule ${rule.id}: ignored URL) ${req.source}`);
+      return;
+    }
+    const isFile = req.fileType === FileTypes.VIDEO_FILE || req.fileType === FileTypes.AUDIO_FILE;
+    const ruleGroup = isFile ? groupKey(rule, req.source) : undefined;
+    const group = ruleGroup ?? (isFile && req.group ? "el:" + req.group : undefined);
+    await forward({
+      id: req.id, source: req.source, referer: ruleReferer(rule, referer), tabId: req.tabId, tabTitle, fileType: req.fileType!, via: req.via, size: req.size,
+      aliases: req.original && req.original !== req.source ? [req.original] : undefined,
+      groupKey: group, label: group ? (ruleGroup ? qualityLabel(rule, req.source) : req.label || qualityLabel(undefined, req.source)) : undefined,
+      langs: [info?.lang ?? "", uiLanguage()].filter(Boolean)
+    });
   }).catch(e => Log(LogType.ERROR, req.id, "forwarding to the engine failed: " + errStr(e)));
   return forwardChain;
+}
+
+// ---- download from URL (popup) ----------------------------------------------------------------------------------
+
+const PASTE_EXT = /\.(m3u8|mpd|mp4|m4v|webm|mkv|mov|ogv|mp3|m4a|aac|oga|ogg|opus|flac|wav|weba)$/i;
+
+/** Loader type of a pasted URL: by its extension, else by the Content-Type of the server. */
+async function typeOfPasted(url: string): Promise<FileTypes | null> {
+  if (PASTE_EXT.test(new URL(url).pathname))
+    return typeOfElementUrl(url, "a");
+  try {
+    let res = await fetch(url, { method: "HEAD", credentials: "include" });
+    if (!res.ok)
+      res = await fetch(url, { headers: { Range: "bytes=0-0" }, credentials: "include" });
+    if (!res.ok)
+      return null;
+    const type = res.headers.get("Content-Type")?.toLowerCase() ?? "";
+    return detectFiletype(type, { id: "#PASTE", source: url, referer: undefined, tabId: -1, fileType: null });
+  } catch (e) {
+    Log(LogType.WARN, "#PASTE", "could not read " + url + ": " + errStr(e));
+    return null;
+  }
+}
+
+/** Only http and https. Everything else (file:, data:, javascript:, chrome:) is refused. */
+function validWebUrl(text: string): string | null {
+  try {
+    const u = new URL(text.trim());
+    return u.protocol === "http:" || u.protocol === "https:" ? u.href : null;
+  } catch {
+    return null;
+  }
+}
+
+let pasteSeq = 0;
+/** Adds pasted URLs as items without a tab. Also returns the refused lines and the URLs that are not media. */
+async function addUrls(lines: string[], refererText: string): Promise<{ added: string[], refused: string[], unknown: string[] }> {
+  const out = { added: [] as string[], refused: [] as string[], unknown: [] as string[] };
+  const referer = refererText.trim() ? validWebUrl(refererText) : undefined;
+  if (referer === null) {
+    out.refused.push(refererText.trim());
+    return out;
+  }
+  for (const line of lines.map(l => l.trim()).filter(Boolean).slice(0, 100)) {
+    const url = validWebUrl(line);
+    if (!url) {
+      out.refused.push(line);
+      continue;
+    }
+    const fileType = await typeOfPasted(url);
+    if (fileType === null) {
+      out.unknown.push(url);
+      continue;
+    }
+    const req: iReq = { id: "#PASTE" + (++pasteSeq), source: url, referer, tabId: -1, fileType, via: "paste" };
+    Log(LogType.TRACE, req.id, "PASTED: " + url + (referer ? " (Referer " + referer + ")" : ""));
+    await enqueue(req);
+    out.added.push(url);
+  }
+  return out;
+}
+
+// ---- single-page apps -------------------------------------------------------------------------------------------
+
+/** Asks the content script of the top frame: does a media element of the old URL still play the same source? */
+async function sameMedia(tabId: number): Promise<boolean> {
+  try {
+    const r: any = await browser.tabs.sendMessage(tabId, { type: "streamdl-same-media" }, { frameId: 0 });
+    return r?.same === true;
+  } catch {
+    return false;   // no content script (yet): a new page
+  }
 }
 
 export default defineBackground(() => {
@@ -401,6 +515,11 @@ export default defineBackground(() => {
             op: "select", id, video: signal.data.videoTrack, audio: signal.data.audioTrack, subtitle: signal.data.subtitle,
             format: signal.data.format, audioOnly: signal.data.audioOnly
           }; break;
+        case "addUrls":
+          addUrls(Array.isArray(signal.data?.urls) ? signal.data.urls.map(String) : [], String(signal.data?.referer ?? ""))
+            .then(r => { try { port.postMessage({ type: "urlsAdded", data: r }); } catch { } })
+            .catch(e => Log(LogType.ERROR, "#SW", "addUrls failed: " + errStr(e)));
+          return;
         case "historyRemove":
           removeHistory(String(signal.data.id)).catch(e => Log(LogType.ERROR, "#SW", "history remove failed: " + errStr(e)));
           return;
@@ -442,13 +561,16 @@ export default defineBackground(() => {
       const tabId = details.tabId;
       forwardChain = forwardChain.then(() => engineCall({ op: "clearTab", tabId })).catch(e => Log(LogType.ERROR, "#SW", "clearTab failed: " + errStr(e)));
     }
+    // After a redirect the request comes again with the same id. Keep its first URL.
+    const prev = Requests.get(details.requestId);
     Requests.set(details.requestId, {
       id: details.requestId,
       source: details.url,
       referer: undefined,
       tabId: details.tabId,
       fileType: null,
-      via: details.type === "xmlhttprequest" ? "xhr" : details.type
+      via: details.type === "xmlhttprequest" ? "xhr" : details.type,
+      original: prev && prev.source !== details.url ? prev.original ?? prev.source : prev?.original
     });
   }, filters);
 
@@ -456,6 +578,8 @@ export default defineBackground(() => {
     const req = Requests.get(details.requestId);
     if (req) {
       req.referer = details.requestHeaders?.find(r => r.name.toLowerCase() === "referer")?.value;
+      if (req.source !== details.url)
+        req.original ??= req.source;   // the first URL of a redirect chain
       req.source = details.url;   // after a redirect
       Log(LogType.TRACE, details.requestId, "TRACK(" + req.referer + "): " + details.url);
     }
@@ -465,9 +589,12 @@ export default defineBackground(() => {
   const onResponse = (details: any) => {
     try {
       const req = Requests.get(details.requestId);
-      if (!req)
+      // A redirect: the request continues with the next URL.
+      if (!req || (details.statusCode >= 300 && details.statusCode < 400))
         return;
       Requests.delete(details.requestId);
+      if (req.source !== details.url)
+        req.original ??= req.source;
       req.source = details.url;
 
       const contentType = details.responseHeaders?.find((h: any) => h.name.toLowerCase() === "content-type")?.value;
@@ -510,9 +637,16 @@ export default defineBackground(() => {
     pageUrl.set(tabId, url);
     if (last === undefined || last === url || mainNav.get(tabId) === url)
       return;
-    Log(LogType.TRACE, "#SW", "SPA navigation in tab " + tabId + ": " + last + " -> " + url);
     mainNav.set(tabId, url);
-    forwardChain = forwardChain.then(() => engineCall({ op: "clearTab", tabId, spa: true })).catch(e => Log(LogType.ERROR, "#SW", "clearTab failed: " + errStr(e)));
+    // A player that rewrites the query (replaceState) keeps its media element and its source: the same page.
+    forwardChain = forwardChain.then(async () => {
+      if (await sameMedia(tabId)) {
+        Log(LogType.TRACE, "#SW", "URL change in tab " + tabId + ", the same media plays (KEEP items): " + last + " -> " + url);
+        return;
+      }
+      Log(LogType.TRACE, "#SW", "SPA navigation in tab " + tabId + ": " + last + " -> " + url);
+      await engineCall({ op: "clearTab", tabId, spa: true });
+    }).catch(e => Log(LogType.ERROR, "#SW", "clearTab failed: " + errStr(e)));
   });
 
   // Control interface for tests and tools (Playwright worker.evaluate, CDP Runtime.evaluate on the worker).
@@ -539,6 +673,13 @@ export default defineBackground(() => {
       req.fileType = fileType;
       await enqueue(req);
       return { detected: true, fileType: FileTypes[fileType] };
+    },
+    /** Download from URL, as the popup sends it. */
+    addUrls: (urls: string[], referer = "") => addUrls(urls, referer),
+    /** Site rule of a page URL, and the group key and quality name of a media URL on it (docs/SITERULES.md). */
+    siteRule: (page: string, media = "") => {
+      const r = ruleFor(page);
+      return r ? { id: r.id, groupKey: media ? groupKey(r, media) ?? null : null, label: media ? qualityLabel(r, media) : null } : null;
     },
     start: (id: number) => engineCall({ op: "start", id }),
     pause: (id: number) => engineCall({ op: "pause", id }),
