@@ -65,7 +65,10 @@ has a button for these settings.
 - "Download all videos on this page" uses only media links that the page itself shows. List pages that link to
   video pages (media.ccc.de conference pages, archive.org collections, PeerTube channels) offer nothing to download
   there: StreamDL does not open other pages.
-- Firefox for Android is not tested.
+- Firefox for Android (142 and later) is prepared but not yet tried on a phone: no context menu and no keyboard
+  shortcuts there (the browser has none for add-ons), the list opens as a page of the screen width, and, because
+  Firefox for Android has no downloads API, each finished file is saved through a "Save file" page (one tap).
+  API audit, the checks done without a phone and the manual phone checklist: [docs/ANDROID.md](docs/ANDROID.md).
 
 ## Install
 
@@ -102,6 +105,7 @@ tests/test_streamdl.py --only-rules                            # Chromium: hide 
 tests/test_streamdl.py --only-actions                          # Chromium: quick download, context menu, shortcuts
 tests/test_streamdl.py --only-preview                          # Chromium: thumbnails and preview
 tests/test_streamdl.py --only-separate                         # Chromium: video and audio kept separate (two files)
+tests/test_streamdl.py --only-mobile                           # Chromium: phone layout (360 px, touch), Android API guards
 tests/test_firefox.py --fmt av --output mkv                    # Firefox: MKV (also --output audio: audio only, --output separate: two files)
 ```
 

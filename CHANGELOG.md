@@ -58,6 +58,12 @@ the media you download.
 - Derivatives as qualities: the `<source>` list of one `<video>` is one item (each source a quality, the size follows
   the choice); a file seen as a link and as a redirected request (archive.org, media.ccc.de mirrors) is listed once.
 - Default audio track in the page language, then the browser language (was: the first track).
+- Firefox for Android readiness (docs/ANDROID.md): APIs that Android lacks (context menu, shortcuts, windows,
+  downloads) are checked before use, never by user agent; their settings and buttons hide. Without the downloads
+  API a "Save file" page saves each file with one tap. Phone layout for the popup and the options (full width,
+  44 px touch targets, no horizontal scrolling). Not yet tried on a phone.
+- "Open" in the history no longer shows on Firefox: `downloads.open` needs a permission that we do not ask for,
+  so the button never worked there.
 - Live recordings (HLS and DASH) start at the live edge, 3 segments back; option "Record live streams from the start
   of the time-shift window".
 - "Download from URL" in the popup: one or more `.m3u8`, `.mpd` or media addresses (http/https only), optional

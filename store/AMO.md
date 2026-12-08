@@ -17,7 +17,7 @@ Text to paste into the AMO developer hub when submitting. Fields marked TODO nee
 | Homepage | TODO (repository of this fork) |
 | Support site | TODO (issue tracker) |
 | Support e-mail | TODO (optional) |
-| Firefox for Android | do NOT tick for 0.1.0 (not tested) |
+| Firefox for Android | tick only after the phone checklist in docs/ANDROID.md passed (code is prepared, not tried on a phone) |
 | Requires payment / experimental | no / no |
 | Source code upload | yes: `.output/streamdl-0.1.0-sources.zip` (Vite/WXT bundling; see BUILD.md) |
 
@@ -135,6 +135,8 @@ click gives the element/link URL, nothing else is read. No remote code, no data 
 network requests only to media URLs referenced by the visited page (PRIVACY.md).
 DRM-protected streams (EME, Widevine/PlayReady/FairPlay, SAMPLE-AES, DASH ContentProtection)
 are detected and refused; nothing is circumvented.
+save.html is used only when the browser has no downloads API (Firefox for Android): it shows
+a link to the finished file (a blob: URL of the extension), the user taps it to save the file.
 The automated tests use a control API (globalThis.__streamdl) that exists only in test builds
 (STREAMDL_TEST=1); this release build does not contain it (pnpm release-check verifies this).
 To test: open a page with an HLS stream, e.g. a test stream from https://test-streams.mux.dev/

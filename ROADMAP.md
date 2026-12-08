@@ -106,6 +106,12 @@ that passes unattended; a step is not done before that.
 - [ ] Firefox MV3 (event page): state recovery exists now, but a suspended event page still loses a running download
   (it becomes "Interrupted"); needs resume from stored data first (see PERMISSIONS.md, "why MV2").
 - [x] Test control API only in test builds (`STREAMDL_TEST=1`), checked by `pnpm release-check`. (2026-12-05)
+- [x] Firefox for Android readiness without a phone (docs/ANDROID.md): API audit against MDN browser-compat-data,
+  feature checks (`src/js/caps.ts`) for contextMenus, commands, windows, downloads (`downloads.show/open/search`),
+  "Save file" page when there is no downloads API, phone layout (360 px, 44 px targets). Tests:
+  `tests/test_streamdl.py --only-mobile` (APIs removed by a test switch), `tests/test_firefox.py --fmt control`. (2026-12-08)
+- [ ] Firefox for Android on a phone: the manual checklist in docs/ANDROID.md (install, detect, quick download,
+  layout, save to Downloads, memory on a low-RAM phone); then tick "Firefox for Android" on AMO.
 
 ## Out of scope
 - Anything that works around DRM or content protection.

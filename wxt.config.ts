@@ -126,7 +126,7 @@ export default defineConfig({
                     "required": ["none"]
                 }
             },
-            // Firefox for Android needs 142 for data_collection_permissions. We do not test Android (see README).
+            // Firefox for Android needs 142 for data_collection_permissions. Android status: docs/ANDROID.md.
             gecko_android: {
                 strict_min_version: "142.0"
             }
