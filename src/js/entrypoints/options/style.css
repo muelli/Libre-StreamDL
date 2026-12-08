@@ -56,3 +56,6 @@ code { font-size: 12px; background: var(--bg); padding: 1px 4px; border-radius: 
 .file-button:focus-within { outline: 2px solid var(--accent, #3273dc); }
 .rule-error, #rulesStatus.bad { color: var(--bad); white-space: pre-line; }
 #rulesStatus { color: var(--ok); }
+.shortcuts { list-style: none; margin: 4px 0; padding: 0; }
+.shortcuts li { display: flex; justify-content: space-between; gap: 12px; padding: 2px 0; }
+#shortcutSettings { font: inherit; padding: 2px 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--card); color: var(--text); cursor: pointer; }

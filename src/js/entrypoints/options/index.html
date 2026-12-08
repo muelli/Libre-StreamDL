@@ -66,6 +66,20 @@
           <label class="row check" for="links"><input id="links" name="links" type="checkbox" /> <span data-i18n="optLinks">List media files linked from the page</span></label>
         </fieldset>
         <fieldset>
+          <legend data-i18n="optToolbar">Toolbar button, context menu and shortcuts</legend>
+          <label class="row" for="toolbarClick"><span data-i18n="optToolbarClick">A click on the toolbar button</span>
+            <select id="toolbarClick" name="toolbarClick">
+              <option value="popup" data-i18n="toolbarPopup">Opens the list</option>
+              <option value="quick" data-i18n="toolbarQuick">Downloads the only item of the tab</option>
+            </select></label>
+          <p class="hint" data-i18n="optToolbarHint">Quick download: when the tab has exactly one item, a click downloads it.</p>
+          <label class="row check" for="contextMenu"><input id="contextMenu" name="contextMenu" type="checkbox" /> <span data-i18n="optContextMenu">Show StreamDL in the context menu</span></label>
+          <p class="hint" data-i18n="optShortcuts">Keyboard shortcuts</p>
+          <ul id="shortcuts" class="shortcuts"></ul>
+          <p class="hint"><button type="button" id="shortcutSettings" data-i18n="optShortcutsChange">Change shortcuts</button>
+            <span id="shortcutsFirefox" data-i18n="optShortcutsFirefox" hidden>about:addons</span></p>
+        </fieldset>
+        <fieldset>
           <legend data-i18n="optAppearance">Appearance</legend>
           <label class="row" for="theme"><span data-i18n="optTheme">Theme</span>
             <select id="theme" name="theme">

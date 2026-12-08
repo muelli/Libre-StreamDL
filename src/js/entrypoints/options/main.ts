@@ -47,6 +47,8 @@ function show(s: Settings) {
   field("liveFromStart").checked = s.liveFromStart;
   field<HTMLSelectElement>("theme").value = s.theme;
   field<HTMLSelectElement>("outputFormat").value = s.outputFormat;
+  field<HTMLSelectElement>("toolbarClick").value = s.toolbarClick;
+  field("contextMenu").checked = s.contextMenu;
   example(s);
   applyTheme(s.theme);
 }
@@ -68,7 +70,9 @@ function read(): Settings {
     keepHistory: field("keepHistory").checked,
     liveFromStart: field("liveFromStart").checked,
     theme: field<HTMLSelectElement>("theme").value,
-    outputFormat: field<HTMLSelectElement>("outputFormat").value
+    outputFormat: field<HTMLSelectElement>("outputFormat").value,
+    toolbarClick: field<HTMLSelectElement>("toolbarClick").value,
+    contextMenu: field("contextMenu").checked
   });
 }
 
@@ -240,9 +244,44 @@ async function wireRules() {
   });
 }
 
+// ---- keyboard shortcuts (manifest "commands") -----------------------------------------------------------------------
+
+const COMMAND_TEXT: Record<string, string> = {
+  _execute_action: "cmdExecute", _execute_browser_action: "cmdExecute",
+  "open-list": "cmdOpenList", "download-first": "cmdDownloadFirst", "download-all": "cmdDownloadAll"
+};
+
+/** The keys as the browser has them now: the user can change them. */
+async function drawShortcuts() {
+  const list = await Promise.resolve().then(() => browser.commands.getAll()).catch(() => []);
+  $("#shortcuts").replaceChildren(...list.map(c => {
+    const item = document.createElement("li");
+    const what = document.createElement("span");
+    what.textContent = t(COMMAND_TEXT[c.name!] ?? c.name!);
+    const keys = document.createElement("code");
+    keys.textContent = c.shortcut || t("shortcutNone");
+    item.dataset.command = c.name;
+    item.append(what, keys);
+    return item;
+  }));
+  const cmds: any = browser.commands;
+  const button = $<HTMLButtonElement>("#shortcutSettings");
+  // Firefox 137 and later has openShortcutSettings. Chromium has a page for it. Other Firefox versions get the path as text.
+  if (typeof cmds.openShortcutSettings === "function")
+    button.addEventListener("click", () => void cmds.openShortcutSettings());
+  else if (import.meta.env.CHROME)
+    button.addEventListener("click", () => void browser.tabs.create({ url: "chrome://extensions/shortcuts" }));
+  else {
+    button.hidden = true;
+    $("#shortcutsFirefox").hidden = false;
+  }
+}
+
 async function main() {
   localize();
   show(await loadSettings());
+  // Not awaited: a problem with the shortcut list must not stop the settings.
+  void drawShortcuts().catch(e => console.error("shortcut list:", e));
   await wireRules();
   form.addEventListener("change", () => void save());
   form.addEventListener("input", ev => { if ((ev.target as HTMLElement).id === "filenameTemplate" || (ev.target as HTMLElement).id === "subfolder") example(read()); });
