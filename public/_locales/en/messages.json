@@ -283,5 +283,62 @@
  },
  "optHistoryHint": {
   "message": "Finished, failed and cancelled downloads (name, address, page, date, size). Stored only in this browser, at most 200 entries. Off deletes the history."
+ },
+ "addUrlOpen": {
+  "message": "Download from URL"
+ },
+ "addUrlLabel": {
+  "message": "Download from URL: one address per line (.m3u8, .mpd or a media file)"
+ },
+ "addUrlReferer": {
+  "message": "Referer (optional, for servers that need the page address)"
+ },
+ "addUrlAdd": {
+  "message": "Add"
+ },
+ "addUrlNone": {
+  "message": "Type or paste at least one address."
+ },
+ "addUrlBadReferer": {
+  "message": "The Referer must be an http or https address."
+ },
+ "addUrlBad": {
+  "message": "Only http and https addresses. Not added:\n$1"
+ },
+ "addUrlChecking": {
+  "message": "Checking the addresses..."
+ },
+ "addUrlAdded": {
+  "message": "Added: $1. They are in the view \"All\"."
+ },
+ "addUrlUnknown": {
+  "message": "Not a playlist or media file (or the server did not answer):\n$1"
+ },
+ "selectAll": {
+  "message": "Select all"
+ },
+ "selectItem": {
+  "message": "Select this item"
+ },
+ "selectedCount": {
+  "message": "$1 selected"
+ },
+ "downloadSelected": {
+  "message": "Download selected"
+ },
+ "removeSelected": {
+  "message": "Remove the selected items that are not downloading"
+ },
+ "downloadPage": {
+  "message": "Download all videos on this page ($1)"
+ },
+ "downloadAllCount": {
+  "message": "Download all ($1)"
+ },
+ "optLiveFromStart": {
+  "message": "Record live streams from the start of the time-shift window"
+ },
+ "optLiveFromStartHint": {
+  "message": "Off: a live recording starts at the live edge, as a player does. On: it starts with the oldest part that the server still has (can be hours)."
  }
 }
