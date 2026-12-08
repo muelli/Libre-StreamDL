@@ -14,6 +14,7 @@ Usage: ./test_streamdl.py [--ext DIR] [--headed] [--keep]   (exit status 0 = all
 import argparse
 import atexit
 import base64
+import email.utils
 import http.server
 import json
 import os
@@ -1036,6 +1037,8 @@ big_dir = os.path.join(args.fixtures, "big")
 if not args.only_sites and not args.only_rules and not args.only_actions:
     print("generating the big fixture (about 300 MB, deleted at exit) ...", flush=True)
     make_big_fixture(big_dir)
+    # A plain file of 60 s (about 45 MB) for the Range continuation after a restart.
+    ffrun("-i", os.path.join(big_dir, "index.m3u8"), "-t", "60", "-c", "copy", "-movflags", "+faststart", os.path.join(big_dir, "bigplain.mp4"))
     atexit.register(shutil.rmtree, big_dir, True)
     print(f"big fixture: {sum(os.path.getsize(os.path.join(big_dir, f)) for f in os.listdir(big_dir)) // 2**20} MB")
 BIGAV_URL = "bigav/master.m3u8"
@@ -1054,6 +1057,8 @@ page_log = {"poster": 0}
 SLOW_RATE = 3_000_000
 # fast: no throttling (set by a test once the throttled part is checked)
 slow = {"active": 0, "bytes": 0, "requests": 0, "lock": threading.Lock(), "fast": False}
+# /slow/big/changing.m3u8 is shorter while changed["on"].
+changed = {"on": False}
 # /flaky/ segments fail while flaky["fail"]. /once/ segments fail one time.
 flaky = {"fail": True, "seen": set()}
 
@@ -1074,6 +1079,10 @@ def serve_slow(h, method, rel):
         h.send_header("Content-Range", f"bytes {start}-{end}/{size}")
     h.send_header("Content-Length", str(end - start + 1))
     h.send_header("Accept-Ranges", "bytes")
+    # Validators: a part file continues only with the same ones. etag_salt makes a "new" file.
+    mtime = os.path.getmtime(path)
+    h.send_header("ETag", f'"{size:x}-{int(mtime):x}{slow.get("etag_salt", "")}"')
+    h.send_header("Last-Modified", email.utils.formatdate(mtime, usegmt=True))
     h.end_headers()
     if method != "GET":
         return
@@ -1125,6 +1134,20 @@ def media_extra(h, method):
     media_log["paths"].append(urlparse(h.path).path)
     path = urlparse(h.path).path
     media_log["ranges"].append((path, h.headers.get("Range", "")))
+    if path == "/slow/big/changing.m3u8":
+        # The big playlist. With changed["on"] it has 5 segments less, as after a new upload.
+        lines = open(os.path.join(args.fixtures, BIG_URL)).read().splitlines()
+        if changed["on"]:
+            cut = [i for i, l in enumerate(lines) if l.startswith("#EXTINF")][-5]
+            lines = lines[:cut] + ["#EXT-X-ENDLIST"]
+        body = ("\n".join(lines) + "\n").encode()
+        h.send_response(200)
+        h.send_header("Content-Type", "application/x-mpegURL")
+        h.send_header("Content-Length", str(len(body)))
+        h.end_headers()
+        if method == "GET":
+            h.wfile.write(body)
+        return True
     if path.startswith("/slow/"):
         serve_slow(h, method, path[len("/slow/"):])
         return True
@@ -1701,21 +1724,51 @@ with sync_playwright() as p:
             cdp.detach()
             helper.close()
 
-    def slow_item(key: str):
-        """A page in a new tab and the throttled big playlist listed in it. Returns (page, tab id, item)."""
+    def slow_item(key: str, rel: str = BIG_URL, mime: str = "application/x-mpegURL"):
+        """A page in a new tab and a throttled file (default: the big playlist) listed in it. Returns (page, tab id, item)."""
         pg = ctx.new_page()
         url = f"http://127.0.0.1:{page_port}/det.html?k=tracking&r={key}"
         pg.goto(url)
         pg.wait_for_function("document.title.includes('[')", timeout=15_000)
         tab = api("tabIdOf", f"r={key}")
-        api("detect", M + "slow/" + BIG_URL, "application/x-mpegURL", tab, url)
-        it = wait_for(lambda: next((i for i in listing() if i["url"] == M + "slow/" + BIG_URL and i["tabId"] == tab and i["state"] == 1), None), 15)
-        check(it is not None, f"{key}: throttled big playlist listed")
+        api("detect", M + "slow/" + rel, mime, tab, url)
+        it = wait_for(lambda: next((i for i in listing() if i["url"] == M + "slow/" + rel and i["tabId"] == tab and i["state"] == 1), None), 15)
+        check(it is not None, f"{key}: throttled {rel} listed")
         return pg, tab, it
+
+    def big_bytes(names=None) -> int:
+        """Bytes of the big segments (all, or the given names)."""
+        return sum(os.path.getsize(os.path.join(big_dir, f)) for f in os.listdir(big_dir) if re.fullmatch(r"s\d{3}\.ts", f) and (names is None or f in names))
+
+    def stored(url: str):
+        """The stored record of a running or interrupted download (what a new engine reads)."""
+        return next((r for r in api("active") if r["source"] == url), None)
+
+    def kept_done(url: str) -> int:
+        r = stored(url)
+        return sum(len(t["done"]) for t in r["kept"]["tracks"]) if r and r.get("kept") else 0
+
+    def close_engine():
+        """Closes the offscreen document: the engine stops as after a crash. The next call starts a new one."""
+        sw.evaluate("() => chrome.offscreen.closeDocument()")
+
+    def resumable(url: str, tab: int, timeout: float = 15):
+        """The item of a recovered download, once it is FAILED (with its kept data or without)."""
+        return wait_for(lambda: next((i for i in listing() if i["url"] == url and i["tabId"] == tab and i["state"] == 5), None), timeout)
+
+    def newest_file() -> str:
+        dls = api("downloads")
+        return max(dls, key=lambda d: d["id"])["filename"] if dls else ""
+
+    def duration(path: str) -> float:
+        return float(probe(path).get("format", {}).get("duration", 0))
 
     def run_to(iid: int, pct: float):
         api("start", iid)
         return wait_for(lambda: (api("get", iid)["progress"]["percent"] or 0) >= pct, 60)
+
+    # Duration of an uninterrupted download of the big playlist (worker restart section).
+    ref = {"big": 0.0}
 
     def new_sections():
         global sw, ctx
@@ -1829,6 +1882,7 @@ with sync_playwright() as p:
             check(len(dls) == dls0 + 1, "worker restart: one file saved", str(len(dls) - dls0))
             if len(dls) == dls0 + 1:
                 verify_media(max(dls, key=lambda d: d["id"])["filename"], "download across a worker restart", 720, True, 385.0, 405.0)
+                ref["big"] = duration(newest_file())
             check(wait_for(lambda: entry(pp, it1["id"]).locator(".tag-done").is_visible(), 5), "worker restart: the open popup connects again and shows 'Completed'")
             check(api("history")[0]["state"] == "completed" and api("history")[0]["url"] == M + "slow/" + BIG_URL, "worker restart: history entry of the download")
             check(scratch_empty() == [], "worker restart: no scratch left", str(api("scratch")))
@@ -1847,77 +1901,273 @@ with sync_playwright() as p:
 
         print("\n=== recovery: engine restart (offscreen document closed) during a download")
         slow["fast"] = False
+        big = M + "slow/" + BIG_URL
         pg2, t2, it2 = slow_item("eng")
         if it2:
+            n_hist0 = len(api("history"))
             run_to(it2["id"], 0.1)
-            check(any(r["source"] == M + "slow/" + BIG_URL and r["state"] in ("STARTED", "INITIALIZING") for r in api("active")),
-                  "engine restart: the running download is stored", str(api("active"))[:200])
-            check(api("scratch") != [], "engine restart: the download has scratch data before the restart")
-            sw.evaluate("() => chrome.offscreen.closeDocument()")
-            items = wait_for(lambda: [i for i in listing() if i["url"] == M + "slow/" + BIG_URL and i["tabId"] == t2], 15) or []
-            rec = items[0] if items else None
-            check(len(items) == 1 and rec["state"] == 5 and rec["error"].startswith("Interrupted"),
-                  "engine restart: the download comes back as FAILED 'Interrupted', not lost and not RUNNING", str(items)[:300])
-            check(scratch_empty() == [], "engine restart: stale scratch of the dead download removed", str(api("scratch")))
+            check(wait_for(lambda: kept_done(big) >= 3, 30), "engine restart: complete segments are stored with the running download", str(stored(big))[:300])
+            rec0 = stored(big)
+            check(rec0 is not None and rec0["state"] in ("STARTED", "INITIALIZING") and rec0["kept"]["scratch"] in api("scratch"),
+                  "engine restart: the stored state names the scratch directory", str(rec0)[:300])
+            close_engine()
+            rec = resumable(big, t2)
+            items = [i for i in listing() if i["url"] == big and i["tabId"] == t2]
+            check(len(items) == 1 and rec is not None and rec["error"].startswith("Interrupted, can resume") and (rec["kept"] or {}).get("done", 0) >= 3,
+                  "engine restart: the download comes back as 'Interrupted, can resume (N of M segments, X MB kept)'", str(items)[:300])
+            scratch_dir = rec0["kept"]["scratch"] if rec0 else ""
+            check(scratch_dir in api("scratch"), "engine restart: the scratch of the interrupted download is kept", str(api("scratch")))
             quiet_network("engine restart")
-            check(any(h["state"] == "failed" and h["error"].startswith("Interrupted") for h in api("history")[:1]), "engine restart: history entry 'Interrupted'")
-            if rec:
+            check(len(api("history")) == n_hist0, "engine restart: no history entry for the interruption", str(api("history")[:1])[:200])
+            if rec and rec["kept"]:
+                check(rec["kept"]["total"] == 40 and f"{rec['kept']['done']} of 40 segments" in rec["error"], "engine restart: N of M segments in the message", rec["error"])
                 check(rec["fileName"] == it2["fileName"], "engine restart: file name kept", rec["fileName"])
                 pp = popup(t2)
                 e2 = entry(pp, rec["id"])
-                check(e2.locator(".tag-failed").is_visible() and e2.locator('[data-action="retry"]').is_visible() and "Interrupted" in e2.locator(".error").inner_text(),
-                      "popup: interrupted download shows 'Failed', the reason and Retry")
-                # A second engine restart must not lose the interrupted item or add it to the history again.
-                n_hist = len(api("history"))
-                sw.evaluate("() => chrome.offscreen.closeDocument()")
-                rec2 = wait_for(lambda: next((i for i in listing() if i["url"] == M + "slow/" + BIG_URL and i["tabId"] == t2), None), 15)
-                check(rec2 is not None and rec2["state"] == 5, "engine restart again: the interrupted item stays")
-                check(len(api("history")) == n_hist, "engine restart again: no second history entry")
+                check(e2.locator(".tag-failed").is_visible() and e2.locator('[data-action="retry"]').is_visible()
+                      and e2.locator('[data-action="retry"]').inner_text().strip() == "Resume" and "can resume" in e2.locator(".error").inner_text(),
+                      "popup: interrupted download shows the kept segments and 'Resume'", e2.locator(".error").inner_text())
                 pp.close()
+                # A segment file cut as by a crash during its write: the next engine does not count it, Resume fetches it again.
+                files = api("scratchFiles", scratch_dir)
+                first = stored(big)["kept"]["tracks"][0]["done"][0]
+                api("scratchCut", scratch_dir, f"{first[1]}.seg", first[2] // 2)
+                close_engine()
+                rec2 = resumable(big, t2)
+                check(rec2 is not None and rec2["kept"] is not None and rec2["kept"]["done"] == rec["kept"]["done"] - 1,
+                      "engine restart again: the item stays resumable, the cut segment is not counted", str(rec2)[:300])
+                check(len(api("history")) == n_hist0, "engine restart again: no history entry")
+                kept_bytes = sum(d[3] for t in stored(big)["kept"]["tracks"] for d in t["done"] if files.get(f"{d[1]}.seg") == d[2] and d[1] != first[1])
                 pp = popup(t2)
                 slow["fast"] = True
                 dls0 = len(api("downloads"))
-                entry(pp, rec2["id"]).locator('[data-action="retry"]').click()
-                check(wait_state(rec2["id"], "COMPLETED", 120_000), "engine restart: Retry from the popup -> COMPLETED")
-                dls = api("downloads")
-                if len(dls) == dls0 + 1:
-                    verify_media(max(dls, key=lambda d: d["id"])["filename"], "retried interrupted download", 720, True, 385.0, 405.0)
-                check(api("active") == [], "engine restart: nothing stored as running after the retry", str(api("active"))[:200])
+                b0 = slow["bytes"]
+                if rec2:
+                    entry(pp, rec2["id"]).locator('[data-action="retry"]').click()
+                    check(wait_state(rec2["id"], "COMPLETED", 120_000), "engine restart: Resume from the popup -> COMPLETED")
+                    sent = slow["bytes"] - b0
+                    remaining = big_bytes() - kept_bytes
+                    check(abs(sent - remaining) < 64 * 1024, "engine restart: Resume fetches only the missing segments (and the cut one)",
+                          f"sent {sent / 1e6:.1f} MB, missing {remaining / 1e6:.1f} MB, all {big_bytes() / 1e6:.1f} MB")
+                    check(any("1 fetched again" in l for l in api("logs", 5000)), "engine restart: the cut segment is fetched again")
+                    dls = api("downloads")
+                    if check(len(dls) == dls0 + 1, "engine restart: one file saved after Resume"):
+                        verify_media(newest_file(), "resumed download", 720, True, 385.0, 405.0)
+                        if ref["big"]:
+                            check(abs(duration(newest_file()) - ref["big"]) < 0.05, "engine restart: same duration as an uninterrupted download",
+                                  f"{duration(newest_file()):.3f} vs {ref['big']:.3f}")
+                    hist = api("history")
+                    check(len(hist) == n_hist0 + 1 and hist[0]["state"] == "completed" and hist[0]["url"] == big,
+                          "engine restart: one history entry, at the end (completed)", str(hist[:2])[:300])
+                    check(api("active") == [], "engine restart: nothing stored as running after the resume", str(api("active"))[:200])
+                    check(scratch_empty() == [], "engine restart: scratch removed after the resume")
+                    api("remove", rec2["id"])
                 pp.close()
-                api("remove", rec2["id"])
         pg2.close()
+
+        print("\n=== recovery: the playlist changed before the resume")
+        slow["fast"] = False
+        changed["on"] = False
+        chg = M + "slow/big/changing.m3u8"
+        pgc, tc, itc = slow_item("chg", "big/changing.m3u8")
+        if itc:
+            run_to(itc["id"], 0.05)
+            wait_for(lambda: kept_done(chg) >= 1, 30)
+            close_engine()
+            recc = resumable(chg, tc)
+            check(recc is not None and recc["kept"] is not None, "changed playlist: interrupted download is resumable", str(recc)[:200])
+            quiet_network("changed playlist")
+            changed["on"] = True
+            slow["fast"] = True
+            b0 = slow["bytes"]
+            if recc:
+                api("start", recc["id"])
+                check(wait_state(recc["id"], "COMPLETED", 120_000), "changed playlist: download COMPLETED")
+                done = api("get", recc["id"])
+                check(done["notice"] == "changed", "changed playlist: the item tells that it started from zero", str(done.get("notice")))
+                sent = slow["bytes"] - b0
+                check(abs(sent - big_bytes([f"s{i:03d}.ts" for i in range(35)])) < 64 * 1024, "changed playlist: all 35 segments fetched again (from zero)",
+                      f"{sent / 1e6:.1f} MB")
+                verify_media(newest_file(), "changed playlist", 720, True, 345.0, 355.0)
+                pp = popup(tc)
+                check("playlist changed" in entry(pp, recc["id"]).locator(".error").inner_text(), "popup: the item tells 'The playlist changed ... from zero'")
+                pp.close()
+                check(scratch_empty() == [], "changed playlist: no scratch left", str(api("scratch")))
+                api("remove", recc["id"])
+        changed["on"] = False
+        pgc.close()
+
+        print("\n=== recovery: a plain file continues with Range")
+        slow["fast"] = False
+        plain = M + "slow/big/bigplain.mp4"
+        plain_path = os.path.join(big_dir, "bigplain.mp4")
+        plain_size = os.path.getsize(plain_path)
+        pgp, tp, itp = slow_item("plain", "big/bigplain.mp4", "video/mp4")
+        if itp:
+            run_to(itp["id"], 0.2)
+            check(wait_for(lambda: ((stored(plain) or {}).get("kept") or {}).get("file") is not None, 10),
+                  "plain file: the part file and its validators are stored", str(stored(plain))[:300])
+            close_engine()
+            recp = resumable(plain, tp)
+            check(recp is not None and recp["kept"] is not None and recp["kept"]["bytes"] > 0 and recp["error"].startswith("Interrupted, can resume"),
+                  "plain file: resumable with the bytes kept", str(recp)[:300])
+            quiet_network("plain file")
+            if recp and recp["kept"]:
+                part = recp["kept"]["bytes"]
+                slow["fast"] = True
+                b0 = slow["bytes"]
+                n_ranges = len(media_log["ranges"])
+                api("start", recp["id"])
+                check(wait_state(recp["id"], "COMPLETED", 60_000), "plain file: Resume -> COMPLETED")
+                ranges = [r for p_, r in media_log["ranges"][n_ranges:] if p_ == "/slow/big/bigplain.mp4" and r]
+                check(ranges == [f"bytes={part}-"], "plain file: one Range request from the kept byte count", f"{ranges} kept {part}")
+                sent = slow["bytes"] - b0
+                check(abs(sent - (plain_size - part)) < 1024, "plain file: only the rest is fetched", f"sent {sent}, rest {plain_size - part}")
+                f = newest_file()
+                check(os.path.getsize(f) == plain_size and open(f, "rb").read() == open(plain_path, "rb").read(),
+                      "plain file: the saved file is identical to the original")
+                # A new file on the server (other ETag): the part file is of no use, the file starts again.
+                slow["fast"] = False
+                api("start", recp["id"])
+                wait_for(lambda: (api("get", recp["id"])["progress"]["percent"] or 0) >= 0.1, 30)
+                close_engine()
+                recq = resumable(plain, tp)
+                quiet_network("plain file again")
+                slow["etag_salt"] = "-new"
+                slow["fast"] = True
+                b0 = slow["bytes"]
+                n_ranges = len(media_log["ranges"])
+                if recq:
+                    api("start", recq["id"])
+                    check(wait_state(recq["id"], "COMPLETED", 60_000), "plain file, new ETag: download COMPLETED")
+                    ranges = [r for p_, r in media_log["ranges"][n_ranges:] if p_ == "/slow/big/bigplain.mp4" and r]
+                    check(ranges == [] and abs(slow["bytes"] - b0 - plain_size) < 1024, "plain file, new ETag: the file starts again (no Range)",
+                          f"{ranges} sent {slow['bytes'] - b0}")
+                    check(os.path.getsize(newest_file()) == plain_size, "plain file, new ETag: full file saved")
+                    api("remove", recq["id"])
+                slow.pop("etag_salt", None)
+            check(scratch_empty() == [], "plain file: no scratch left", str(api("scratch")))
+        pgp.close()
+
+        print("\n=== recovery: limit of the kept data, clear button, cancel")
+
+        def kept_all() -> int:
+            return sum(len(t["done"]) for r in api("active") if r.get("kept") for t in r["kept"]["tracks"])
+
+        slow["fast"] = False
+        pga, ta, ita = slow_item("capA")
+        pgb, tb, itb = slow_item("capB")
+        if ita and itb:
+            run_to(ita["id"], 0.05)
+            wait_for(lambda: kept_all() >= 1, 30)
+            api("pause", ita["id"])
+            wait_state(ita["id"], "PAUSED", 10_000)
+            a_done = kept_all()
+            run_to(itb["id"], 0.05)
+            wait_for(lambda: kept_all() > a_done, 30)
+            close_engine()
+            ra, rb = resumable(big, ta), resumable(big, tb)
+            check(ra is not None and rb is not None and ra["kept"] is not None and rb["kept"] is not None,
+                  "limit: the paused and the running download are both kept", f"{ra} {rb}"[:300])
+            quiet_network("limit")
+            if ra and rb and ra["kept"] and rb["kept"]:
+                op = ctx.new_page()
+                op.goto(f"chrome-extension://{ext_id}/options.html")
+                op.wait_for_selector("#keepPartialMB")
+                check(wait_for(lambda: "Kept partial downloads: 2" in op.locator("#keptInfo").inner_text(), 5),
+                      "options: 'Kept partial downloads' shows the two downloads", op.locator("#keptInfo").inner_text())
+                sizes = [sum(api("scratchFiles", r["kept"]["scratch"]).values()) for r in api("active") if r.get("kept")]
+                cap = max(sizes) // 2**20 + 1
+                check(len(sizes) == 2 and sum(sizes) > cap * 2**20, "limit: both together are larger than the limit for the test", str(sizes))
+                op.locator("#keepPartialMB").fill(str(cap))
+                op.locator("#keepPartialMB").dispatch_event("change")
+                check(wait_for(lambda: api("settings")["keepPartialMB"] == cap, 3), "options: the limit is stored", str(api("settings")["keepPartialMB"]))
+                close_engine()
+                ra2, rb2 = resumable(big, ta), resumable(big, tb)
+                check(ra2 is not None and ra2["kept"] is None and ra2["error"].startswith("Interrupted:") and rb2 is not None and rb2["kept"] is not None,
+                      "limit: the oldest kept data (the paused download) is removed, the newest stays", f"A {ra2 and ra2['kept']} B {rb2 and rb2['kept']}")
+                check(len(api("scratch")) == 1, "limit: one scratch directory left", str(api("scratch")))
+                check(wait_for(lambda: "Kept partial downloads: 1" in op.locator("#keptInfo").inner_text(), 5),
+                      "options: the count follows", op.locator("#keptInfo").inner_text())
+                op.locator("#clearKept").click()
+                check(wait_for(lambda: api("scratch") == [] and all(i["kept"] is None for i in listing() if i["url"] == big), 5),
+                      "options: 'Delete kept partial downloads' removes the scratch and the resume data", str(api("scratch")))
+                check(wait_for(lambda: op.locator("#clearKept").is_disabled() and "Kept partial downloads: 0" in op.locator("#keptInfo").inner_text(), 5),
+                      "options: nothing kept, the button is off", op.locator("#keptInfo").inner_text())
+                op.locator("#keepPartialMB").fill("2048")
+                op.locator("#keepPartialMB").dispatch_event("change")
+                wait_for(lambda: api("settings")["keepPartialMB"] == 2048, 3)
+                op.close()
+                # Cancel of an interrupted download removes its kept data. The history gets one entry.
+                n_hist = len(api("history"))
+                if ra2:
+                    run_to(ra2["id"], 0.05)
+                    wait_for(lambda: kept_all() >= 1, 30)
+                    close_engine()
+                    rc = resumable(big, ta)
+                    check(rc is not None and rc["kept"] is not None and len(api("scratch")) == 1, "cancel: the download is interrupted with kept data", str(rc)[:200])
+                    quiet_network("cancel kept")
+                    if rc:
+                        api("cancel", rc["id"])
+                        check(scratch_empty() == [], "cancel: the kept scratch is removed", str(api("scratch")))
+                        check(api("get", rc["id"])["kept"] is None and not any(r.get("kept") for r in api("active")), "cancel: no resume data left",
+                              str(api("active"))[:200])
+                        hist = api("history")
+                        check(len(hist) == n_hist + 1 and hist[0]["state"] == "cancelled", "cancel: one history entry (cancelled)", str(hist[:1])[:200])
+            for i in listing():
+                if i["url"] == big and i["tabId"] in (ta, tb):
+                    api("remove", i["id"])
+        pga.close()
+        pgb.close()
 
         print("\n=== recovery and history after a browser restart")
         slow["fast"] = False
+        big = M + "slow/" + BIG_URL
         pg3, t3, it3 = slow_item("br")
         hist_before = api("history")
         if it3:
             run_to(it3["id"], 0.1)
-            time.sleep(0.3)
+            check(wait_for(lambda: kept_done(big) >= 2, 30), "browser restart: complete segments stored before the restart")
+            time.sleep(0.5)
         ctx.close()
+        quiet_network("browser restart")
         ctx = pw.chromium.launch_persistent_context(
             profile, channel="chromium", headless=not args.headed,
             args=[f"--disable-extensions-except={args.ext}", f"--load-extension={args.ext}"],
             ignore_default_args=["--disable-extensions"], downloads_path=dl_dir, accept_downloads=True)
         sw = next((w for w in ctx.service_workers if w.url.startswith("chrome-extension://")), None) \
             or ctx.wait_for_event("serviceworker", timeout=15_000)
-        rec3 = wait_for(lambda: next((i for i in listing() if i["url"] == M + "slow/" + BIG_URL), None), 15)
-        # The history entry is written after the item turns FAILED, so wait for it.
-        wait_for(lambda: len(api("history")) > len(hist_before), 15)
+        rec3 = wait_for(lambda: next((i for i in listing() if i["url"] == big), None), 15)
         hist = api("history")
-        check(len(hist_before) > 0 and hist[1:] == hist_before, "browser restart: the history is still there", f"{len(hist)} vs {len(hist_before)}")
+        check(len(hist_before) > 0 and hist == hist_before, "browser restart: the history is still there, no entry for the interruption",
+              f"{len(hist)} vs {len(hist_before)}")
         if it3:
-            check(rec3 is not None and rec3["state"] == 5 and rec3["error"].startswith("Interrupted"), "browser restart: the running download shows as FAILED 'Interrupted'", str(rec3)[:200])
-            check(hist[0]["state"] == "failed" and hist[0]["url"] == M + "slow/" + BIG_URL, "browser restart: history entry of the interrupted download")
-            check(scratch_empty() == [], "browser restart: no scratch left", str(api("scratch")))
+            check(rec3 is not None and rec3["state"] == 5 and rec3["error"].startswith("Interrupted, can resume") and (rec3["kept"] or {}).get("done", 0) >= 2,
+                  "browser restart: the running download shows as 'Interrupted, can resume' with its segments", str(rec3)[:300])
+            check(len(api("scratch")) == 1, "browser restart: its scratch is kept", str(api("scratch")))
             pp = popup(-1)
             pp.locator("#view-history").click()
             check(pp.locator("#history .history-entry").count() == len(api("history")), "browser restart: popup shows the history")
             pp.close()
-            if rec3:
+            if rec3 and rec3["kept"]:
+                kept_bytes = sum(d[3] for t in stored(big)["kept"]["tracks"] for d in t["done"])
                 slow["fast"] = True
+                b0 = slow["bytes"]
+                dls0 = len(api("downloads"))
                 api("start", rec3["id"])
-                check(wait_state(rec3["id"], "COMPLETED", 120_000), "browser restart: Retry of the interrupted download -> COMPLETED")
+                check(wait_state(rec3["id"], "COMPLETED", 120_000), "browser restart: Resume of the interrupted download -> COMPLETED")
+                sent = slow["bytes"] - b0
+                check(abs(sent - (big_bytes() - kept_bytes)) < 64 * 1024, "browser restart: Resume fetches only the missing segments",
+                      f"sent {sent / 1e6:.1f} MB, missing {(big_bytes() - kept_bytes) / 1e6:.1f} MB")
+                if check(len(api("downloads")) == dls0 + 1, "browser restart: one file saved"):
+                    verify_media(newest_file(), "resumed after a browser restart", 720, True, 385.0, 405.0)
+                    if ref["big"]:
+                        check(abs(duration(newest_file()) - ref["big"]) < 0.05, "browser restart: same duration as an uninterrupted download",
+                              f"{duration(newest_file()):.3f} vs {ref['big']:.3f}")
+                hist = api("history")
+                check(hist[1:] == hist_before and hist[0]["state"] == "completed" and hist[0]["url"] == big,
+                      "browser restart: one history entry, at the end", str(hist[:1])[:200])
+                check(scratch_empty() == [], "browser restart: no scratch left after the resume", str(api("scratch")))
         slow["fast"] = False
         logs = api("logs", 5000)
         errors = [l for l in logs if " - ERROR - " in l and "segment failed: " not in l]
