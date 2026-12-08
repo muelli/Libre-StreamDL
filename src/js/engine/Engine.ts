@@ -645,6 +645,8 @@ export class Engine {
     loader.trackChanged();
     // The extension follows the tracks too (audio only: the codec of the selected audio).
     setOutput(loader, format, audioOnly, separate);
+    // The names of the last save are no longer the names of the next one.
+    loader.savedNames = undefined;
     loader.updateSize();
     this.persist();
   }
