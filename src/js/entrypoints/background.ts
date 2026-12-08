@@ -90,6 +90,7 @@ function errStr(e: unknown): string {
 
 /** Open popups (and test pages that show popup.html). All of them get engine signals. */
 const ports = new Set<Browser.runtime.Port>();
+let portSeq = 0;
 
 function detectFiletype(contentType: string | undefined, req: iReq) {
   // No Content-Type (for example a 304 for a cached playlist): only URL rules can match.
@@ -323,7 +324,7 @@ const localHost: EngineHost = {
 
 const action = () => (browser as any).action ?? (browser as any).browserAction;
 const MENU_THIS = "streamdl-this", MENU_ALL = "streamdl-all", MENU_LIST = "streamdl-list";
-let prefs: Pick<Settings, "toolbarClick" | "contextMenu"> = { toolbarClick: "popup", contextMenu: true };
+let prefs: Pick<Settings, "toolbarClick" | "contextMenu" | "thumbnails"> = { toolbarClick: "popup", contextMenu: true, thumbnails: true };
 let prefsReady: Promise<void> = Promise.resolve();
 /** Tabs where a click on the button downloads: the id of the only item. */
 const quickItem = new Map<number, number>();
@@ -371,7 +372,7 @@ async function setQuick(tabId: number, items: any[]) {
 }
 
 function loadPrefs(): Promise<void> {
-  return prefsReady = loadSettings().then(s => { prefs = { toolbarClick: s.toolbarClick, contextMenu: s.contextMenu }; })
+  return prefsReady = loadSettings().then(s => { prefs = { toolbarClick: s.toolbarClick, contextMenu: s.contextMenu, thumbnails: s.thumbnails }; })
     .catch(e => Log(LogType.ERROR, "#SW", "could not read the settings: " + errStr(e)));
 }
 
@@ -547,6 +548,22 @@ function onContent(m: any, sender: any) {
     Log(LogType.TRACE, req.id, "DOM(" + it.tag + (top ? "" : ", frame " + sender.frameId) + "): " + it.url);
     enqueue(req);
   }
+}
+
+/** Longest thumbnail data URL (about 15 KB of JPEG). The content script makes them smaller. */
+const THUMB_MAX = 20 * 1024;
+
+/** A thumbnail from a page (content script). Only a small JPEG data URL passes. */
+function onThumb(m: any, sender: any) {
+  const tabId: number = sender?.tab?.id ?? -1;
+  const data = String(m.data ?? "");
+  if (tabId < 0 || blocked(sender.tab.url) || !prefs.thumbnails || data.length > THUMB_MAX || !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/.test(data))
+    return;
+  const urls = (Array.isArray(m.urls) ? m.urls : []).map(String).filter((u: string) => /^https?:/i.test(u)).slice(0, 20);
+  const kind = ["poster", "frame", "page"].includes(m.kind) ? m.kind : "frame";
+  // After the items that are on their way to the engine.
+  forwardChain = forwardChain.then(() => engineCall({ op: "thumb", tabId, urls, data, kind }))
+    .catch(e => Log(LogType.ERROR, "#SW", "thumb failed: " + errStr(e)));
 }
 
 /** Total size of a response: the Content-Range total for partial responses, else Content-Length. */
@@ -732,6 +749,10 @@ export default defineBackground(() => {
       onContent(signal, _sender);
       return;
     }
+    if (signal.type == "content-thumb") {
+      onThumb(signal, _sender);
+      return;
+    }
     // From the offscreen engine.
     if (signal.target !== "sw")
       return;
@@ -753,6 +774,9 @@ export default defineBackground(() => {
   // Popup: a port. Its commands go to the engine.
   browser.runtime.onConnect.addListener(port => {
     ports.add(port);
+    // Previews of this popup. They stop when it closes, so that no request stays.
+    const portId = ++portSeq;
+    const previewing = new Set<string>();
     // Send the full list to this popup. Later changes come as signals.
     annotatedList().then(entries => { try { port.postMessage({ type: "list", data: entries }); } catch { } })
       .catch(e => Log(LogType.ERROR, "#SW", "list failed: " + errStr(e)));
@@ -787,6 +811,17 @@ export default defineBackground(() => {
             return entry && engineCall({ op: "redownload", entry });
           }).catch(e => Log(LogType.ERROR, "#SW", "redownload failed: " + errStr(e)));
           return;
+        case "preview": {
+          const token = portId + ":" + id;
+          previewing.add(token);
+          engineCall({ op: "preview", id, token })
+            .catch(e => ({ ok: false, code: "failed", message: errStr(e).split("\n")[0] }))
+            .then(r => { try { port.postMessage({ type: "preview", data: { downloadId: id, ...r } }); } catch { } })
+            .finally(() => previewing.delete(token));
+          return;
+        }
+        case "previewStop":
+          cmd = { op: "previewStop", token: portId + ":" + id }; break;
         case "sendLogs":
           Promise.all([engineCall({ op: "logs", n: 5000 }).catch(() => []), Promise.resolve(Logs)])
             .then(([e, sw]) => port.postMessage({ type: "logs", data: [...sw, ...e].sort() }));
@@ -798,6 +833,9 @@ export default defineBackground(() => {
 
     port.onDisconnect.addListener(() => {
       ports.delete(port);
+      for (const token of previewing)
+        engineCall({ op: "previewStop", token }).catch(e => Log(LogType.ERROR, "#SW", "previewStop failed: " + errStr(e)));
+      previewing.clear();
       // The list closed: give the quick download back to the tabs.
       for (const tabId of forced) {
         forced.delete(tabId);
@@ -886,7 +924,9 @@ export default defineBackground(() => {
       clearHistory().catch(e => Log(LogType.ERROR, "#SW", "history clear failed: " + errStr(e)));
     if (area === "local" && changes[RULES_KEY])
       applyRules().catch(e => Log(LogType.ERROR, "#SW", "applying the hide rules failed: " + errStr(e)));
-    if (area === "local" && (changes.toolbarClick || changes.contextMenu))
+    if (area === "local" && changes.thumbnails?.newValue === false)
+      engineCall({ op: "clearThumbs" }).catch(e => Log(LogType.ERROR, "#SW", "clearThumbs failed: " + errStr(e)));
+    if (area === "local" && (changes.toolbarClick || changes.contextMenu || changes.thumbnails))
       loadPrefs().then(() => Promise.all([changes.contextMenu && setupMenus(), changes.toolbarClick && refreshAllTabs()]))
         .catch(e => Log(LogType.ERROR, "#SW", "applying the settings failed: " + errStr(e)));
   });
@@ -988,6 +1028,11 @@ export default defineBackground(() => {
     /** Open popups and list windows (connected ports). */
     lists: () => ports.size,
     commands: () => browser.commands.getAll(),
+    /** Preview of item `id` without its data: { ok, size } or { ok: false, code, message }. `maxBytes` lowers the cap. */
+    preview: (id: number, maxBytes?: number) => engineCall({ op: "preview", id, token: "api:" + id, maxBytes, noData: true }),
+    previewStop: (id: number) => engineCall({ op: "previewStop", token: "api:" + id }),
+    /** Previews that still run in the engine. */
+    previews: () => engineCall({ op: "previews" }),
     /** Files the browser downloaded (chrome.downloads), for tests. */
     downloads: () => browser.downloads.search({}),
     /** Stored download history, newest first. */

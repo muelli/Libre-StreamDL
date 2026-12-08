@@ -48,6 +48,8 @@ export interface Settings {
   toolbarClick: "popup" | "quick";
   /** Entries in the context menu of pages, media elements and links. */
   contextMenu: boolean;
+  /** Thumbnails in the popup from pixels that the page already has (poster, video frame). Never a new request. */
+  thumbnails: boolean;
 }
 
 export const DEFAULTS: Settings = {
@@ -63,7 +65,8 @@ export const DEFAULTS: Settings = {
   outputFormat: "mp4",
   liveFromStart: false,
   toolbarClick: "popup",
-  contextMenu: true
+  contextMenu: true,
+  thumbnails: true
 };
 
 const clamp = (v: unknown, lo: number, hi: number, d: number) => {
@@ -86,7 +89,8 @@ export function normalize(raw: Record<string, any>): Settings {
     outputFormat: raw.outputFormat === "mkv" ? "mkv" : "mp4",
     liveFromStart: !!raw.liveFromStart,
     toolbarClick: raw.toolbarClick === "quick" ? "quick" : "popup",
-    contextMenu: raw.contextMenu === undefined ? DEFAULTS.contextMenu : !!raw.contextMenu
+    contextMenu: raw.contextMenu === undefined ? DEFAULTS.contextMenu : !!raw.contextMenu,
+    thumbnails: raw.thumbnails === undefined ? DEFAULTS.thumbnails : !!raw.thumbnails
   };
 }
 

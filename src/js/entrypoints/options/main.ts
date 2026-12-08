@@ -49,6 +49,7 @@ function show(s: Settings) {
   field<HTMLSelectElement>("outputFormat").value = s.outputFormat;
   field<HTMLSelectElement>("toolbarClick").value = s.toolbarClick;
   field("contextMenu").checked = s.contextMenu;
+  field("thumbnails").checked = s.thumbnails;
   example(s);
   applyTheme(s.theme);
 }
@@ -72,7 +73,8 @@ function read(): Settings {
     theme: field<HTMLSelectElement>("theme").value,
     outputFormat: field<HTMLSelectElement>("outputFormat").value,
     toolbarClick: field<HTMLSelectElement>("toolbarClick").value,
-    contextMenu: field("contextMenu").checked
+    contextMenu: field("contextMenu").checked,
+    thumbnails: field("thumbnails").checked
   });
 }
 

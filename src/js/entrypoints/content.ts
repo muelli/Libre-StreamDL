@@ -45,6 +45,8 @@
  * - The page language and the site rule (sites.ts): title, URL patterns.
  * - All of this again after a single-page-app navigation.
  * - On request: does a media element of the old URL still play the same source (a query rewrite, not a new page)?
+ * - Thumbnails (settings: thumbnails): a same-origin poster or og:image from the HTTP cache only, else one frame
+ *   of the playing video. A tainted canvas or an image that is not in the cache gives none. No new request.
  * The script only reads. It does not change the page or inject page scripts.
  */
 import { DEFAULT_MAX_LINKS, matchesAny, ruleFor, ruleTitle, type SiteRule } from "../../sites";
@@ -68,6 +70,8 @@ export default defineContentScript({
     let linkCount = 0;
     let linksWanted = false;
     browser.storage.local.get("links").then(v => { linksWanted = v.links !== false; if (linksWanted) soon(); }).catch(() => { });
+    let thumbsWanted = false;
+    browser.storage.local.get("thumbnails").then(v => { thumbsWanted = v.thumbnails !== false; if (thumbsWanted) soon(); }).catch(() => { });
 
     // Sites without detection (hiderules.ts): the script sends nothing there.
     // Until the rules are read (off undefined), messages wait in `held`, so that the first scan is not late.
@@ -153,7 +157,92 @@ export default defineContentScript({
         titleSent = true;
         send({ media, ...(newMse && { mse: true }), ...(newDrm && { drm: true }), ...info });
       }
+      if (thumbsWanted)
+        posters();
     }
+
+    // ---- thumbnails ----
+    const THUMB_WIDTH = 160, THUMB_MAX = 20 * 1024, POSTER_TRIES = 5;
+    /** Elements with a thumbnail sent, or with no thumbnail possible. */
+    const posterDone = new WeakSet<Element>(), frameDone = new WeakSet<Element>();
+    const posterTries = new WeakMap<Element, number>();
+    let ogDone = false;
+
+    /** A small JPEG data URL. A cross-origin source taints the canvas: toDataURL then throws. */
+    function jpeg(src: CanvasImageSource, w: number, h: number): string | undefined {
+      if (!w || !h)
+        return undefined;
+      const c = document.createElement("canvas");
+      c.width = THUMB_WIDTH;
+      c.height = Math.max(1, Math.min(THUMB_WIDTH, Math.round(THUMB_WIDTH * h / w)));
+      c.getContext("2d")!.drawImage(src, 0, 0, c.width, c.height);
+      for (const q of [0.7, 0.5, 0.3]) {
+        const url = c.toDataURL("image/jpeg", q);
+        if (url.length <= THUMB_MAX)
+          return url;
+      }
+      return undefined;
+    }
+
+    /**
+     * An image that the page loaded, from the HTTP cache. only-if-cached never goes to the network.
+     * It needs the same origin. Another origin would also taint the canvas.
+     */
+    async function cachedImage(src: string): Promise<string | undefined> {
+      let u: URL;
+      try { u = new URL(src, location.href); } catch { return undefined; }
+      if (u.origin !== location.origin)
+        return undefined;
+      // Firefox does not find the poster of a <video> this way (not the same cache entry). There the frame applies.
+      const res = await fetch(u.href, { cache: "only-if-cached", mode: "same-origin", credentials: "same-origin" });
+      if (!res.ok)
+        return undefined;
+      const bmp = await createImageBitmap(await res.blob());
+      try {
+        return jpeg(bmp, bmp.width, bmp.height);
+      } finally {
+        bmp.close();
+      }
+    }
+
+    function sendThumb(el: Element | null, data: string, kind: string) {
+      const urls = el ? urlsOf(el as HTMLMediaElement).map(x => x.url).filter(u => /^https?:/i.test(u)) : [];
+      post({ type: "content-thumb", urls, data, kind });
+    }
+
+    /** Posters (and og:image of the top frame). The poster can still load: a few tries with the scans. */
+    function posters() {
+      for (const el of document.querySelectorAll<HTMLVideoElement>("video[poster]")) {
+        const tries = posterTries.get(el) ?? 0;
+        if (posterDone.has(el) || tries >= POSTER_TRIES)
+          continue;
+        posterTries.set(el, tries + 1);
+        cachedImage(el.poster).then(data => {
+          if (data && !posterDone.has(el)) {
+            posterDone.add(el);
+            sendThumb(el, data, "poster");
+          }
+        }).catch(() => { });
+      }
+      const og = window === window.top && !ogDone ? metaOf("og:image") : undefined;
+      if (og) {
+        ogDone = true;
+        cachedImage(og).then(data => { if (data) sendThumb(null, data, "page"); }).catch(() => { });
+      }
+    }
+
+    // One frame of each playing video, when it has a picture. Not for a video with a poster thumbnail.
+    document.addEventListener("timeupdate", ev => {
+      const el = ev.target as HTMLVideoElement;
+      if (!thumbsWanted || el?.localName !== "video" || frameDone.has(el) || posterDone.has(el) || el.videoWidth === 0 || el.readyState < 2 || el.currentTime < 0.3)
+        return;
+      frameDone.add(el);
+      try {
+        const data = jpeg(el, el.videoWidth, el.videoHeight);
+        if (data)
+          sendThumb(el, data, "frame");
+      } catch { /* tainted canvas: no thumbnail */ }
+    }, true);
 
     let timer: ReturnType<typeof setTimeout> | undefined;
     const soon = () => { timer ??= setTimeout(() => { timer = undefined; scan(); }, 200); };
@@ -197,7 +286,12 @@ export default defineContentScript({
       }
     };
     browser.storage.local.get(RULES_KEY).then(v => setRules(v[RULES_KEY]), () => setRules(undefined));
-    browser.storage.onChanged.addListener((c: any, area: string) => { if (area === "local" && c[RULES_KEY]) setRules(c[RULES_KEY].newValue); });
+    browser.storage.onChanged.addListener((c: any, area: string) => {
+      if (area === "local" && c[RULES_KEY])
+        setRules(c[RULES_KEY].newValue);
+      if (area === "local" && c.thumbnails)
+        thumbsWanted = c.thumbnails.newValue !== false;
+    });
 
     // A script can set og:title after load.
     if (window === window.top)
