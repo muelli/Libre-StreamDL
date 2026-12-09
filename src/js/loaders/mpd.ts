@@ -25,7 +25,7 @@ import { LIVE_EDGE_SEGMENTS, Loader, Segment, Track, liveFromStart } from "./Loa
 import { Log, LogType, safeFetch } from "../common";
 import { hooks } from "../engine/hooks";
 import { mergeWebVtt, ttmlToVtt } from "./webvtt";
-import { initTimescale, wvttToVtt } from "./wvtt";
+import { type WvttCue, initTimescale, wvttCues, wvttVtt } from "./wvtt";
 import { isCues, parseCues, webmInit } from "./webm";
 
 /**
@@ -718,6 +718,7 @@ export class MPDLoader extends Loader {
     const vtts: string[] = [];
     const shifts: number[] = [];
     let timescale: number | undefined;
+    const cues: WvttCue[] = [];
     for (const s of track.segments) {
       if (s.duration === undefined && format !== "wvtt")
         continue;   // stpp init segment: no samples (wvtt: it has the timescale)
@@ -725,10 +726,8 @@ export class MPDLoader extends Loader {
       if (format === "wvtt") {
         const bytes = new Uint8Array(await res.arrayBuffer());
         timescale = initTimescale(bytes) ?? timescale;
-        if (s.duration !== undefined) {   // the init segment has no samples
-          vtts.push(wvttToVtt(bytes, timescale));
-          shifts.push(s.offset ?? 0);
-        }
+        if (s.duration !== undefined)   // the init segment has no samples
+          cues.push(...wvttCues(bytes, timescale).map(c => ({ ...c, start: c.start + (s.offset ?? 0), end: c.end + (s.offset ?? 0) })));
         continue;
       }
       const docs = format === "stpp" ? stppDocuments(new Uint8Array(await res.arrayBuffer())) : [await res.text()];
@@ -738,6 +737,8 @@ export class MPDLoader extends Loader {
       }
     }
     // The cues have no time map, so the video origin does not apply.
+    if (format === "wvtt")
+      return () => wvttVtt(cues);
     return () => mergeWebVtt(vtts, 0, shifts);
   }
 
