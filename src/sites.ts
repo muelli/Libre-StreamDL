@@ -50,7 +50,16 @@ export interface SiteRule {
   group?: { key: string, label?: string };
   /** Most links to media files that the page can list (default DEFAULT_MAX_LINKS). For list pages. */
   maxLinks?: number;
+  /**
+   * Subtitles that the site gives as WebVTT files in a JSON API (PeerTube). `page`: regular expression for the page URL,
+   * its first group is `$1` in `api` (relative to the page). `list`, `url`, `lang`, `label`: paths of the JSON
+   * (dots, no code) to the array, the file URL, the language tag and the name of each entry.
+   */
+  captions?: { page: string, api: string, list: string, url: string, lang: string, label: string };
 }
+
+/** A `captions` rule for one page: the absolute API URL and the paths. */
+export type CaptionsSpec = Omit<NonNullable<SiteRule["captions"]>, "page">;
 
 export const DEFAULT_MAX_LINKS = 30;
 
@@ -93,7 +102,12 @@ export const SITES: SiteRule[] = [
     id: "peertube",
     meta: ["og:platform", "PeerTube"],
     // The P2P loader fetches the fMP4 files of the HLS playlists with ranges. They are never a video of their own.
-    ignore: ["/static/streaming-playlists/hls/.*-fragmented\\.mp4$", "/lazy-static/"]
+    ignore: ["/static/streaming-playlists/hls/.*-fragmented\\.mp4$", "/lazy-static/"],
+    // Captions are WebVTT files that only the API lists (the HLS playlists have no subtitle renditions).
+    captions: {
+      page: "/(?:w|videos/watch|videos/embed)/([\\w-]+)", api: "/api/v1/videos/$1/captions",
+      list: "data", url: "captionPath", lang: "language.id", label: "language.label"
+    }
   }
 ];
 
@@ -143,6 +157,33 @@ export function ruleFor(url: string | undefined, metaOf?: (name: string) => stri
     return r;
   }
   return undefined;
+}
+
+/** The captions API of a page by the rule: its absolute URL and the JSON paths. Undefined when the rule or the page does not fit. */
+export function captionsFor(rule: SiteRule | undefined, page: string | undefined): CaptionsSpec | undefined {
+  if (!rule?.captions || !page)
+    return undefined;
+  try {
+    const { page: re, api, ...paths } = rule.captions;
+    const m = new RegExp(re, "i").exec(new URL(page).pathname);
+    return m ? { ...paths, api: new URL(api.replace("$1", encodeURIComponent(m[1])), page).href } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The value at a dotted path of a JSON object ("language.id"). */
+export function jsonGet(obj: unknown, path: string): unknown {
+  let v: any = obj;
+  for (const k of path.split("."))
+    v = v?.[k];
+  return v;
+}
+
+/** The text at a dotted path. Empty when there is none. */
+export function jsonPath(obj: unknown, path: string): string {
+  const v = jsonGet(obj, path);
+  return typeof v === "string" || typeof v === "number" ? String(v) : "";
 }
 
 /** True when one of the patterns matches the URL. A bad pattern never matches. */

@@ -373,6 +373,21 @@ export class M3U8Loader extends Loader {
       this.subtitleTracks.push(track);
     }
 
+    // CEA-608/708 closed captions are in the video data (EXT-X-MEDIA TYPE=CLOSED-CAPTIONS). They are listed, but not extracted.
+    const closed: any = (m.mediaGroups as any)?.["CLOSED-CAPTIONS"] ?? {};
+    const seen = new Set<string>();
+    for (const group of Object.keys(closed))
+      for (const [name, r] of Object.entries<any>(closed[group])) {
+        const id = [name, r.instreamId, r.language].join("|");
+        if (seen.has(id))
+          continue;
+        seen.add(id);
+        this.subtitleTracks.push({
+          name: `${name} (${/^SERVICE/i.test(r.instreamId ?? "") ? "CEA-708" : "CEA-608"}) [not supported]`, segments: [], lang: r.language,
+          unsupported: "closed captions inside the video (CEA-608/708) are not extracted yet."
+        });
+      }
+
     // Defaults: the best quality without protection. If it needs audio, its audio rendition
     // (DEFAULT=YES in its group first, else the first audio track).
     let best = this.muxTracks.videoTracks.findIndex(t => !this.protectedTracks.has(t));

@@ -45,6 +45,7 @@ import { mergeWebVtt } from "./webvtt";
 import { TextTrack, fragmentedTextTrack, parseVttCues, topBoxes, trailingTextTrack } from "./mp4text";
 import { DEFAULT_TEMPLATE, fileNameFrom } from "../filename";
 import { ALL_FORMATS, Conversion, Input, Mp4OutputFormat, Output, StreamTarget } from "mediabunny";
+import { type CaptionsSpec, jsonGet, jsonPath } from "../../sites";
 import { type OutputChoice, type OutputPart, type PieceSink, initOutput, partName, planOutput, splitAv, withExt } from "../output";
 
 export interface Segment {
@@ -1197,6 +1198,28 @@ export class Loader {
     for (const s of track.segments)
       texts.push(await (await safeFetch(s.url, this.referer)).text());
     return origin => mergeWebVtt(texts, origin, track.segments.map(s => s.offset ?? 0));
+  }
+
+  /**
+   * Adds the subtitles that a site lists in a JSON API (site rule `captions`): one WebVTT file for each entry.
+   * A language that the item already has stays as it is. A failure only means: no extra subtitles.
+   */
+  async addCaptions(spec: CaptionsSpec) {
+    try {
+      await hooks.host.setReferer([spec.api], this.referer);
+      const json = await (await safeFetch(spec.api, this.referer)).json();
+      const have = new Set(this.subtitleTracks.map(t => (t.lang ?? "").split("-")[0].toLowerCase()).filter(Boolean));
+      const list = jsonGet(json, spec.list);
+      for (const c of Array.isArray(list) ? list : []) {
+        const file = jsonPath(c, spec.url);
+        const lang = jsonPath(c, spec.lang);
+        if (!file || have.has(lang.split("-")[0].toLowerCase()))
+          continue;
+        this.subtitleTracks.push({ name: jsonPath(c, spec.label) || lang || "Subtitles", lang, segments: [{ url: new URL(file, spec.api).href, alotted: false }] });
+      }
+    } catch (e: any) {
+      Log(LogType.TRACE, "#loader", "no captions from " + spec.api + ": " + (e?.message ?? e));
+    }
   }
 
   /** The cues of the current subtitle on the output timeline. Undefined when it has no cues. */
