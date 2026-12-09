@@ -608,6 +608,12 @@
  "noticeGone": {
   "message": "Die behaltenen Teildaten sind weg: Der Download begann neu."
  },
+ "noticeMkvAuto": {
+  "message": "Der Stream hat $1. MP4-Player spielen das oft nicht ab, daher wird die Datei als MKV gespeichert."
+ },
+ "noticeMkvAdvised": {
+  "message": "Der Stream hat $1. MP4-Player spielen das oft nicht ab. MKV ist die bessere Wahl."
+ },
  "optKeepPartialDays": {
   "message": "Teil-Downloads behalten (Tage)"
  },

@@ -26,6 +26,7 @@ import { Log, LogType, safeFetch } from "../common";
 import { hooks } from "../engine/hooks";
 import { mergeWebVtt, ttmlToVtt } from "./webvtt";
 import { initTimescale, wvttToVtt } from "./wvtt";
+import { isCues, parseCues, webmInit } from "./webm";
 
 /**
  * MPEG-DASH (.mpd).
@@ -573,21 +574,46 @@ export class MPDLoader extends Loader {
       if (!index)
         throw new Error("SegmentBase: bad indexRange");
       await hooks.host.setReferer([base], this.referer);
-      const res = await safeFetch(base, this.referer, { headers: { Range: `bytes=${index.start}-${index.end}` } });
-      let bytes = new Uint8Array(await res.arrayBuffer());
-      if (res.status === 200)   // the server ignored the Range header
-        bytes = bytes.subarray(index.start, index.end + 1);
-      init(base, range(initEl?.getAttribute("range")) ?? { start: 0, end: index.start - 1 });
+      const { bytes, total } = await this.readRange(base, index);
+      const initRange = range(initEl?.getAttribute("range")) ?? { start: 0, end: index.start - 1 };
+      init(base, initRange);
       let t = periodStart;
-      for (const s of parseSidx(bytes, index.start)) {
-        out.push({ url: base, range: s.range, alotted: false, duration: s.duration, time: t });
-        t += s.duration;
-      }
+      if (isCues(bytes)) {
+        // WebM: the Cues list the clusters. The init range gives the unit of their times.
+        const w = webmInit((await this.readRange(base, initRange)).bytes);
+        const cues = parseCues(bytes);
+        const seconds = (ticks: number) => ticks * w.nsPerTick / 1e9;
+        const end = isFinite(periodDuration) ? periodDuration : w.duration !== undefined ? seconds(w.duration) : NaN;
+        cues.forEach((c, i) => {
+          const start = w.segmentData + c.pos;
+          // The last cluster ends where the Cues start (Cues at the end), else at the end of the file.
+          const last = index.start > start ? index.start - 1 : total - 1;
+          const stop = i + 1 < cues.length ? w.segmentData + cues[i + 1].pos - 1 : last;
+          if (!isFinite(stop))
+            throw new Error("WebM: the size of the file is unknown (no Content-Range)");
+          const duration = i + 1 < cues.length ? seconds(cues[i + 1].time - c.time) : Math.max(0, end - seconds(c.time));
+          out.push({ url: base, range: { start, end: stop }, alotted: false, duration, time: t });
+          t += duration;
+        });
+      } else
+        for (const s of parseSidx(bytes, index.start)) {
+          out.push({ url: base, range: s.range, alotted: false, duration: s.duration, time: t });
+          t += s.duration;
+        }
     } else {
       // No segment information (or SegmentBase without an index): the BaseURL is one full file.
       out.push({ url: base, alotted: false, duration: isFinite(periodDuration) ? periodDuration : 0, time: periodStart });
     }
     return out;
+  }
+
+  /** The bytes of a range of a file, and the size of the file (NaN when unknown). A server can ignore the Range header. */
+  private async readRange(url: string, r: { start: number, end: number }): Promise<{ bytes: Uint8Array, total: number }> {
+    const res = await safeFetch(url, this.referer, { headers: { Range: `bytes=${r.start}-${r.end}` } });
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (res.status === 200)
+      return { bytes: bytes.subarray(r.start, r.end + 1), total: bytes.length };
+    return { bytes, total: Number(/\/(\d+)$/.exec(res.headers.get("content-range") ?? "")?.[1]) || NaN };
   }
 
   /** The segments of a track over all periods: from `like`, continued by the matching representation of each later period. */
@@ -658,7 +684,7 @@ export class MPDLoader extends Loader {
     if (best < 0)
       best = 0;
     const add = (list: Track[], t: TrackInfo) => {
-      const track: Track = { name: t.name, segments: t.segments, bandwidth: t.rep.bandwidth || undefined, lang: t.rep.lang || undefined, isDefault: t.rep.main };
+      const track: Track = { name: t.name, segments: t.segments, bandwidth: t.rep.bandwidth || undefined, lang: t.rep.lang || undefined, isDefault: t.rep.main, codecs: t.rep.codecs || undefined };
       list.push(track);
       this.repOf.set(track, t.rep);
       if (t.isProtected)

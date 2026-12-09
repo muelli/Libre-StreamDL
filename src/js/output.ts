@@ -47,6 +47,10 @@ export interface OutputInfo {
   audioSeparate: boolean;
   /** The choice "keep separate" (two files). It applies only with a separate audio track and without audio only. */
   separate: boolean;
+  /** Codecs of the selected tracks that MP4 players mostly cannot play (VP8, Vorbis). Empty for others. */
+  mkvCodecs: string[];
+  /** The container is MKV because of `mkvCodecs`: the user did not choose one. */
+  mkvAuto: boolean;
 }
 
 /** Plain files with a picture. Audio only remuxes them. Other plain files are saved as they are. */
@@ -64,7 +68,23 @@ export function audioExt(codec: string | undefined): string {
   return codec === "mp3" ? "mp3" : codec === "aac" || !codec ? "m4a" : "mka";
 }
 
+/** WebM codecs that MP4 players mostly cannot play. VP9, AV1 and Opus play in MP4. */
+const MKV_CODEC = /^(vp0?8\b|vorbis)/i;
+
 const isStream = (l: Loader) => l.remux;
+
+/** The selected tracks that need MKV for most players: names such as "VP8" and "Vorbis". */
+function mkvCodecs(l: Loader): string[] {
+  if (l.output.audioOnly)
+    return [];
+  const names = [l.videoTrack, l.audioTrack].flatMap(t => t?.codecs ? [t.codecs.split(".")[0]] : []);
+  return names.filter(c => MKV_CODEC.test(c)).map(c => /^vp/i.test(c) ? "VP8" : "Vorbis");
+}
+
+/** The container of the output. A choice of the user stands. Else MKV when MP4 players could not play the codecs. */
+export function containerOf(l: Loader): Container {
+  return l.output.container === "mp4" && !l.outputChosen && mkvCodecs(l).length > 0 ? "mkv" : l.output.container;
+}
 const isVideoFile = (l: Loader) => !l.remux && VIDEO_EXTS.has(l.nativeExt ?? "");
 
 /** The audio track that audio only saves: the selected separate audio, else the audio in the video. */
@@ -96,7 +116,7 @@ export function partName(name: string, part: OutputPart, ext: string): string {
 export function outputNames(l: Loader): string[] {
   if (!splitAv(l))
     return [l.fileName];
-  return [partName(l.fileName, "video", l.output.container), partName(l.fileName, "audio", audioExt(guessAudioCodec(l)))];
+  return [partName(l.fileName, "video", containerOf(l)), partName(l.fileName, "audio", audioExt(guessAudioCodec(l)))];
 }
 
 /** The extension that the output gets, as far as known before the download. */
@@ -104,7 +124,7 @@ function expectedExt(l: Loader): string {
   if (l.output.audioOnly && (isStream(l) || isVideoFile(l)))
     return audioExt(guessAudioCodec(l));
   if (isStream(l))
-    return l.output.container;
+    return containerOf(l);
   return l.nativeExt || extOf(l.fileName) || "mp4";
 }
 
@@ -136,8 +156,9 @@ export function setOutput(l: Loader, container?: unknown, audioOnly?: unknown, s
 
 export function outputInfo(l: Loader): OutputInfo {
   return {
-    format: l.output.container, audioOnly: l.output.audioOnly, formats: isStream(l),
-    audioOnlyOffered: isStream(l) || isVideoFile(l), audioSeparate: !!audioSource(l), separate: l.output.separate
+    format: containerOf(l), audioOnly: l.output.audioOnly, formats: isStream(l),
+    audioOnlyOffered: isStream(l) || isVideoFile(l), audioSeparate: !!audioSource(l), separate: l.output.separate,
+    mkvCodecs: [...new Set(mkvCodecs(l))], mkvAuto: containerOf(l) !== l.output.container
   };
 }
 
@@ -170,7 +191,7 @@ export interface PieceSink {
 export async function planOutput(l: Loader, parts: Blob[], writable: FileSystemWritableFileStream,
   text: () => TextTrack | undefined, part: OutputPart): Promise<{ ext: string, sink?: PieceSink }> {
   if (part !== "audio")
-    return l.output.container === "mkv" ? { ext: "mkv", sink: new MkvJoiner(writable, text) } : { ext: "mp4" };
+    return containerOf(l) === "mkv" ? { ext: "mkv", sink: new MkvJoiner(writable, text) } : { ext: "mp4" };
   const codec = await probeAudioCodec(parts);
   if (!codec)
     throw new Error("the stream has no audio track");

@@ -95,6 +95,8 @@ export interface Track {
   isDefault?: boolean,
   /** Audio: HLS rendition group. */
   group?: string,
+  /** Codec string of a DASH representation (@codecs). */
+  codecs?: string,
   /** A subtitle track that cannot be converted. The start fails with this text. */
   unsupported?: string
 }
@@ -795,13 +797,13 @@ export class Loader {
     }, { highWaterMark: 1 }), { chunked: true, chunkSize: WRITE_CHUNK });
   }
 
-  /** An fMP4 init segment (ftyp/moov first) goes before each piece of its track. It is not remuxed alone. */
+  /** An fMP4 or WebM init segment (ftyp/moov or the EBML header first) goes before each piece of its track. It is not remuxed alone. */
   private async isInit(part: Blob): Promise<boolean> {
-    if (part.size < 8 || this.durationOf.has(part))   // a media segment (it has a duration), also when it is a full MP4 file
+    if (part.size < 8 || this.durationOf.has(part))   // a media segment (it has a duration), also when it is a full file
       return false;
-    const b = new Uint8Array(await part.slice(4, 8).arrayBuffer());
-    const type = String.fromCharCode(...b);
-    return type === "ftyp" || type === "moov";
+    const b = new Uint8Array(await part.slice(0, 8).arrayBuffer());
+    const type = String.fromCharCode(...b.subarray(4));
+    return type === "ftyp" || type === "moov" || (b[0] === 0x1A && b[1] === 0x45 && b[2] === 0xDF && b[3] === 0xA3);
   }
 
   /**
