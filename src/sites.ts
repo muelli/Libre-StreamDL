@@ -69,9 +69,9 @@ export const SITES: SiteRule[] = [
     id: "archive.org",
     hosts: ["archive.org"],
     title: { selector: "[itemprop=name]", meta: "og:title", strip: " : .*$" },
-    // Derivatives: <name>.mp4, <name>_512kb.mp4, <name>.ia.mp4, <name>.ogv. Mirrors use /<n>/items/<id>/.
+    // Derivatives: <name>.mp4, <name>_512kb.mp4, <name>.ia.mp4, <name>.ogv, audio <name>_64kb.mp3, <name>.ogg. Mirrors use /<n>/items/<id>/.
     group: {
-      key: "/(?:download|items)/([^/]+)/(?:.*/)?([^/]+?)(?:_\\d+kb|\\.ia|_archive)?\\.(?:mp4|m4v|ogv|webm|mpeg|mpg|avi|mov|mkv)$",
+      key: "/(?:download|items)/([^/]+)/(?:.*/)?([^/]+?)(?:_\\d+kb|\\.ia|_archive)?\\.(?:mp4|m4v|ogv|webm|mpeg|mpg|avi|mov|mkv|mp3|ogg|opus|flac|m4a)$",
       label: "/([^/]+)$"
     },
     // Download pages (/download/<id>/) list all files of an item.

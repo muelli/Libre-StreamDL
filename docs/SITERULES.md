@@ -61,7 +61,7 @@ link and as a redirected request.
 | Rule | Checked with | What it does |
 |---|---|---|
 | `commons` | commons.wikimedia.org/wiki/File:Cat_behaviour_-_self-grooming.webm | title from the heading without "File:" and extension; transcodes (`/transcoded/.../<file>.<key>`) and the original are one item, qualities named by the transcode key |
-| `archive.org` | archive.org/details/DuckandC1951 | title from the item name; `<name>.mp4`, `<name>_512kb.mp4`, `<name>.ia.mp4`, `<name>.ogv` (also from mirrors `/<n>/items/<id>/`) are one item; download pages (`/download/<id>/`) list up to 500 files |
+| `archive.org` | archive.org/details/DuckandC1951 | title from the item name; `<name>.mp4`, `<name>_512kb.mp4`, `<name>.ia.mp4`, `<name>.ogv`, audio `<name>_64kb.mp3` and `<name>.ogg` (also from mirrors `/<n>/items/<id>/`) are one item; download pages (`/download/<id>/`) list up to 500 files |
 | `media.ccc.de` | media.ccc.de/v/fsck-2026-160-... | `h264-hd`, `h264-sd`, `webm-hd`, `webm-sd` of one talk (also from mirrors) are one item; `mp3` and `opus` are one audio item; CDN folder lists up to 500 files |
 | `peertube` | peertube.tv (meta `og:platform` = PeerTube) | the fMP4 files that the P2P loader fetches for HLS are never items |
 
