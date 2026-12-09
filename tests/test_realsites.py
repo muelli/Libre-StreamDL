@@ -87,6 +87,33 @@ SITES = [
          url="https://peertube.tv/w/a9656f39-0499-48bc-96ae-cdd83426d56c",
          click=[".vjs-big-play-button"], want=r"master\.m3u8",
          expect=dict(type="VIDEO_M3U8_REMOTE", video=2, audio=1, subs=1, vcodec="h264", acodec="aac")),
+    dict(name="peertube-clipplace", player="PeerTube on clip.place (HLS fMP4, caption)", variants=[dict(name="mkv", fmt="mkv"), dict(name="audio", audio_only=True)], 
+         url="https://clip.place/w/7N2w9PASj74rnAsg6jMcYa", click=[".vjs-big-play-button"], want=r"master\.m3u8",
+         expect=dict(type="VIDEO_M3U8_REMOTE", video=2, subs=1, vcodec="h264", acodec="aac")),
+    dict(name="peertube-framatube", player="PeerTube on framatube.org (HLS fMP4, many caption languages)",
+         url="https://framatube.org/w/9c9de5e8-0a1e-484a-b099-e80766180a6d", click=[".vjs-big-play-button"], want=r"master\.m3u8",
+         expect=dict(type="VIDEO_M3U8_REMOTE", video=2, vcodec="h264", acodec="aac")),
+    dict(name="peertube-blender", player="PeerTube on video.blender.org (CC BY-SA, 11 s, no audio track?)",
+         url="https://video.blender.org/w/2b0eadea-17ac-4c08-90ec-fc603d7effa4", click=[".vjs-big-play-button"],
+         want=r"master\.m3u8|\.mp4", expect=dict(video=1, vcodec="h264", acodec=None)),
+    dict(name="archive-audio", player="archive.org (LibriVox audiobook, MP3 files)", url="https://archive.org/details/great_panjandrum_0906_librivox",
+         click=[".jw-display-icon-container", "button[aria-label='Play']"], want=r"great_panjandrum_0906_librivox/[^/]*\.mp3$",
+         expect=dict(type="AUDIO_FILE", video=3, acodec="mp3")),
+    dict(name="commons-audio", player="Wikimedia Commons audio file (native <audio>, Ogg Vorbis)",
+         url="https://commons.wikimedia.org/wiki/File:En-Butterfly(Loona_song)-article.ogg",
+         click=[".mw-tmh-play", "a.mw-tmh-play", ".vjs-big-play-button"], want=r"upload\.wikimedia\.org/.*\.(ogg|oga|mp3)",
+         expect=dict(type="AUDIO_FILE", video=0, acodec="vorbis")),
+    dict(name="ard-mediathek", player="ARD Mediathek (own player, HLS/MP4), tagesschau in 100 Sekunden", variants=[dict(name="mkv", fmt="mkv"), dict(name="audio", audio_only=True), dict(name="separate", separate=True)], 
+         url="https://www.ardmediathek.de/video/tagesschau24/tagesschau-in-100-sekunden/tagesschau24/Y3JpZDovL3RhZ2Vzc2NoYXUuZGUvNTFhMmZjNjEtMGM2Yi00NzljLTlmMmQtMGVkMThkMGQ2ZDBk",
+         click=["button[aria-label*='Play']", "button[aria-label*='abspielen']", "[class*=play]"], want=r"\.(m3u8|mp4|mpd)",
+         expect=dict(video=1, vcodec="h264", acodec="aac")),
+    dict(name="tagesschau", player="tagesschau.de (own player, MP4 and HLS)", url="https://www.tagesschau.de/tagesschau/video-1697718.html",
+         click=["button[aria-label*='Play']", "button[aria-label*='abspielen']", "[class*=play]"], want=r"\.(m3u8|mp4|mpd)",
+         expect=dict(video=1, vcodec="h264", acodec="aac")),
+    dict(name="zdf", player="ZDF Mediathek (own player, HLS/MP4), heute news clip", decline=["button:has-text('Ablehnen')"], url="https://www.zdf.de/video/heute-nachrichten/aufruf-widerstand-afd-video-100.html",
+         click=["xy:64,540"], want=r"akamaihd\.net/.*\.(webm|mp4)",
+         source_decode_errors=True,   # The bytes equal the source file (same size); its Opus packets are bad.
+         expect=dict(type="VIDEO_FILE", vcodec="vp9", acodec="opus")),
     dict(name="vimeo", player="Vimeo embed (own player), CC BY Big Buck Bunny",
          url="https://player.vimeo.com/video/1084537",
          click=["button.vp-big-play-button", "button[aria-label='Play']", ".play"], want=r"\.(json|m3u8|mpd)",
@@ -176,6 +203,7 @@ with sync_playwright() as p:
         rows.append(row)
         print(f"\n=== {name}: {site['url']}", flush=True)
         api("clearLogs")
+        st = ""
         pg = ctx.new_page()
         try:
             pg.goto(site["url"], wait_until="domcontentloaded", timeout=45_000)
@@ -185,7 +213,22 @@ with sync_playwright() as p:
             continue
         t_play = time.time()
         time.sleep(3)
+        # A cookie banner: decline the optional cookies (the choice that shares least) before play.
+        for sel in site.get("decline", []):
+            try:
+                loc = pg.locator(sel).first
+                if loc.is_visible(timeout=1500):
+                    loc.click(timeout=3000)
+                    print("  declined with", sel)
+                    time.sleep(1.5)
+                    break
+            except Exception:
+                pass
         for sel in site.get("click", []):
+            if sel.startswith("xy:"):   # A play control that no selector finds: click at x,y.
+                pg.mouse.click(*map(int, sel[3:].split(",")))
+                print("  clicked at", sel[3:])
+                break
             try:
                 loc = pg.locator(sel).first
                 if loc.is_visible(timeout=1500):
@@ -226,7 +269,7 @@ with sync_playwright() as p:
         items = mine()
         hit = next((i for i in items if re.search(site["want"], i["url"]) and i["state"] != 0), None) \
             or next((i for i in items if i["type"] in STREAM_TYPES), None) or (items[0] if items else None)
-        row["items"] = [f"{i['type']} {i['url'][:90]} ({i['via']})" for i in items]
+        row["items"] = [f"{i['type']} {i['url'][:220]} ({i['via']})" for i in items]
         row["badge"] = api("badge", tab)
         codec = pg.evaluate("() => window.MediaSource ? MediaSource.isTypeSupported('video/mp4; codecs=\"avc1.42E01E\"') : null")
         print(f"  tab {tab}: {len(items)} item(s), badge {row['badge']!r}; MSE H.264 support: {codec}")
@@ -337,7 +380,7 @@ with sync_playwright() as p:
                     if hit["live"] and dur > args.live_seconds + 40:
                         row["problems"].append(f"live: {dur:.0f} s of media for {args.live_seconds:.0f} s of recording (not from the live edge)")
                     r = subprocess.run(["ffmpeg", "-v", "error", "-i", f, "-f", "null", "-"], capture_output=True, text=True)
-                    if r.stderr.strip():
+                    if r.stderr.strip() and not site.get("source_decode_errors"):
                         row["problems"].append("decode errors: " + r.stderr.strip().splitlines()[0][:120])
                     if not args.keep:
                         os.remove(f)
@@ -345,6 +388,41 @@ with sync_playwright() as p:
                     row["problems"].append("no finished browser download")
             else:
                 row["problems"].append(f"item not ready (state {STATES.get(hit['state'])}): {hit.get('error') or ''}"[:200])
+        # Other outputs of the same item (same choices): MKV, audio only, video and audio as two files.
+        if hit and site.get("variants") and st == "COMPLETED" and not hit["live"]:
+            for var in site["variants"]:
+                api("output", hit["id"], var.get("fmt", "mp4"), bool(var.get("audio_only")), bool(var.get("separate")))
+                before = {d["id"] for d in api("downloads")}
+                api("start", hit["id"])
+                t0 = time.time()
+                while STATES.get(api("get", hit["id"])["state"]) not in ("COMPLETED", "FAILED", "STOPPED", "IDLE") and time.time() - t0 < 150:
+                    time.sleep(1)
+                last = api("get", hit["id"])
+                vst = STATES.get(last["state"])
+                new = []
+                for _ in range(20):
+                    new = [d for d in api("downloads") if d["id"] not in before and d["state"] == "complete"]
+                    if new:
+                        break
+                    time.sleep(0.5)
+                vname = var["name"]
+                desc = []
+                for d in new:
+                    info = probe(d["filename"])
+                    kinds = ",".join(s2["codec_type"][0] + ":" + s2["codec_name"] for s2 in info.get("streams", []))
+                    desc.append(f"{os.path.splitext(d['filename'])[1]} {os.path.getsize(d['filename']) / 2**20:.1f} MB {float(info.get('format', {}).get('duration', 0) or 0):.1f} s [{kinds}]")
+                    if not info:
+                        row["problems"].append(f"{vname}: ffprobe cannot read the file")
+                    if var.get("audio_only") and any(s2["codec_type"] == "video" for s2 in info.get("streams", [])):
+                        row["problems"].append(f"{vname}: video stream in an audio only file")
+                    if var.get("fmt") == "mkv" and "matroska" not in info.get("format", {}).get("format_name", ""):
+                        row["problems"].append(f"{vname}: not Matroska")
+                    if not args.keep:
+                        os.remove(d["filename"])
+                if vst != "COMPLETED" or len(new) != (2 if var.get("separate") else 1):
+                    row["problems"].append(f"{vname}: {vst}, {len(new)} file(s) {last.get('error') or ''}"[:200])
+                row.setdefault("variants", []).append(f"{vname}: {'; '.join(desc) or vst}")
+                print(f"  variant {vname}: {vst}; {'; '.join(desc)}", flush=True)
         logs = api("logs", 5000)
         row["trace"] = [l for l in logs if re.search(r" - (ERROR|WARN) - |REMOVE|KEEP|SPA navigation", l)][-12:]
         for l in row["trace"]:

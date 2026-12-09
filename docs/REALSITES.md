@@ -75,3 +75,23 @@ Gaps 1, 2, 5 and 6 of the first run are fixed (see above). Open:
 4. Vimeo not testable headless (bot check); the JSON-DASH loader has no real-site check.
 5. List pages that link to video pages (media.ccc.de conference pages, archive.org collections) offer nothing for
    "download all": following those links is crawling.
+
+## Third run: more public sites (2026-12-09)
+
+`tests/isolated.sh tests/test_realsites.py --site peertube-clipplace,peertube-framatube,peertube-blender,archive-audio,commons-audio,ard-mediathek,tagesschau,zdf`.
+The script now also saves MKV, audio only and two separate files (`variants`) and can decline a cookie banner (`decline`).
+
+| Site | Result | Notes |
+|---|---|---|
+| clip.place (PeerTube, "What is PeerTube?") | OK: 480p H.264 + AAC, 5.9 MB, 114 s, English subtitle (tx3g in MP4, subrip in MKV); audio only AAC 1.8 MB | HLS master with a subtitle rendition and muxed audio (no separate audio group, so "separate files" is not offered) |
+| framatube.org (PeerTube 6) | OK: 240p H.264 + AAC, 3.6 MB, 114 s | the master has no subtitle renditions; the 34 captions are WebVTT files from the API (`/lazy-static/video-captions/`) and are not offered (open gap 7) |
+| video.blender.org (PeerTube, 8 s) | OK: 720p H.264 + AAC, web video file (`object-storage/web_videos`), 1 MB | plain MP4, not HLS |
+| archive.org audio (LibriVox) | OK: MP3 64 kb, 68 s | before the fix: 20 items (MP3 and Ogg of each chapter); now 10, each with MP3 and Ogg as qualities (rule `archive.org`) |
+| Wikimedia Commons audio | OK: Ogg Vorbis, 1.8 MB, 265 s | native `<audio>` |
+| ARD Mediathek (tagesschau in 100 Sekunden) | OK: 270p H.264 + AAC, 8 MB, 119 s; MKV, audio only and two files OK | before the fix: a second item for the I-frame playlist `iframes-f1-v1-a1.m3u8` (fixed: playlists of `EXT-X-I-FRAME-STREAM-INF` belong to the master) |
+| tagesschau.de | OK: 270p H.264 + AAC, 49 MB (stopped at the cap) | same I-frame item (fixed) |
+| ZDF Mediathek | OK: one progressive WebM (VP9 1080p + Opus, 52.6 MB, 101 s), saved byte for byte | no HLS: the player uses a plain file; ffmpeg reports bad Opus packets in the source itself; consent banner declined, the play control needs a click by position |
+| DW | not tested | the video page URLs from the site listing answered 404 |
+| podcast page (Logbuch Netzpolitik) | not tested | the page has no player that starts without a site specific click |
+
+7. HLS: subtitles that a site gives only as WebVTT files outside the playlist (PeerTube `<track>`/API captions) are not offered.
