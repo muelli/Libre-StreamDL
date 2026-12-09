@@ -1268,6 +1268,11 @@ media_srv.cors = True
 page_srv, page_port = serve(args.fixtures, page_extra)
 print(f"page origin http://127.0.0.1:{page_port}, media origin http://127.0.0.1:{media_port} (403 without the page as Referer)")
 
+# The big fixtures make files of more than 1 GB, and the browser keeps a scratch copy. A full /tmp (tmpfs) makes
+# the browser fail with FILE_FAILED, and the recovery checks then fail with no clear reason. Stop at once instead.
+_free_gb = shutil.disk_usage(tempfile.gettempdir()).free / 2**30
+if _free_gb < 4:
+    sys.exit(f"only {_free_gb:.1f} GB free in {tempfile.gettempdir()}; free space or set TMPDIR to a larger disk (tests/isolated.sh passes it on)")
 profile = tempfile.mkdtemp(prefix="streamdl-test-profile-")
 dl_dir = tempfile.mkdtemp(prefix="streamdl-test-downloads-")
 M = f"http://127.0.0.1:{media_port}/"

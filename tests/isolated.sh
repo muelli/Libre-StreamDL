@@ -4,5 +4,5 @@
 # Use it for browser tests. It removes stale geckodriver, Firefox and Chromium processes.
 set -euo pipefail
 exec systemd-run --user --pipe --wait --collect --quiet \
-  -p KillMode=control-group -p WorkingDirectory="$PWD" -E PATH -E HOME -E COREPACK_HOME -E CI \
+  -p KillMode=control-group -p WorkingDirectory="$PWD" -E PATH -E HOME -E COREPACK_HOME -E CI -E TMPDIR \
   -p MemoryMax="${ISOLATED_MEMORY_MAX:-6G}" "$@"
