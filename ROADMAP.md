@@ -27,7 +27,7 @@ that passes unattended; a step is not done before that.
 ## 3. HLS completeness
 - [x] Live and event playlists (poll until ENDLIST or stop, 4 h cap), `EXT-X-DISCONTINUITY`. (2026-12-04)
 - [x] `EXT-X-MEDIA` subtitle renditions offered as `.vtt` (segmented WebVTT merged, X-TIMESTAMP-MAP applied). (2026-12-04)
-- [x] Subtitles embedded into the MP4 as a tx3g text track (mediabunny 1.66.5 writes only `wvtt`, which ffmpeg/mpv do
+- [x] Subtitles embedded into the MP4 as a tx3g text track (mediabunny 1.66.3 writes only `wvtt`, which ffmpeg/mpv do
   not read); `.vtt` side file only as fallback. Tests: hlssubs (unchunked), dashsubs (chunked). (2026-12-05)
 - [x] AES-128 with `EXT-X-KEY` only where the key is an ordinary URL in the playlist; SAMPLE-AES/DRM key formats marked and
   refused, nothing DRM-related. `EXT-X-BYTERANGE`/`EXT-X-MAP` byte ranges, audio-group naming/defaults, quality names.

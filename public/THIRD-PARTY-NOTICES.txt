@@ -8,7 +8,7 @@ the built extension under their own licences, reproduced here.
 
 
 ------------------------------------------------------------------------------
-mediabunny 1.66.5 (MPL-2.0)
+mediabunny 1.66.3 (MPL-2.0)
 media demuxing/muxing (remux to MP4); whole library code
 https://mediabunny.dev/
 ------------------------------------------------------------------------------

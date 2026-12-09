@@ -27,7 +27,7 @@ Determined from the source maps of a production build (`wxt build -b firefox` wi
 
 | Package | Version | Licence | What is bundled | Compatible with AGPL-3.0-or-later? |
 |---|---|---|---|---|
-| mediabunny | 1.66.5 | MPL-2.0 | demuxers/MP4 muxer (most of `background.js`) | yes: MPL-2.0 without the "Incompatible With Secondary Licenses" notice (checked: no Exhibit B in the package's sources); GPL/AGPL are Secondary Licenses (MPL 2.0 §3.3). MPL files must stay available as source under MPL: they are unmodified on npm and in our sources zip via the lockfile. |
+| mediabunny | 1.66.3 | MPL-2.0 | demuxers/MP4 muxer (most of `background.js`) | yes: MPL-2.0 without the "Incompatible With Secondary Licenses" notice (checked: no Exhibit B in the package's sources); GPL/AGPL are Secondary Licenses (MPL 2.0 §3.3). MPL files must stay available as source under MPL: they are unmodified on npm and in our sources zip via the lockfile. |
 | m3u8-parser | 7.2.0 | Apache-2.0 | HLS parser | yes (Apache-2.0 is compatible with GPLv3/AGPLv3; no NOTICE file in the package) |
 | @videojs/vhs-utils | 4.1.2 | MIT | used by m3u8-parser | yes |
 | @babel/runtime | 7.29.7 | MIT | helpers used by m3u8-parser | yes |

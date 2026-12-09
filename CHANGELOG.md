@@ -111,7 +111,7 @@ the media you download.
 - Manifest: own add-on id (placeholder until chosen), `strict_min_version` 140, PNG icons 16-128.
 - No remote content: the ko-fi image the old popup loaded on every open is gone.
 - Code shipped unminified; third-party licence texts shipped in `THIRD-PARTY-NOTICES.txt`.
-- mediabunny 1.66.5 (was 1.55.7): bug fixes in the demuxers and muxers; no change to our code needed.
+- mediabunny 1.66.3 (was 1.55.7): bug fixes in the demuxers and muxers; no change to our code needed. Pinned: 1.66.4 and 1.66.5 write audio from MPEG-TS with a timestamp gap with a wrong composition offset (test "big", seconds of audio shift).
 
 ### Known limitations
 - Memory: bounded but not small (Firefox: about +450-650 MB peak for a 300 MB download).

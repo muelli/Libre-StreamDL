@@ -199,7 +199,7 @@ function mp3FrameLength(h: Uint8Array): number {
 
 /**
  * MP3 pieces are MP3 frames, so the join is a concatenation. Each piece starts with a Xing frame:
- * mediabunny 1.66.5 writes no packets when it is off. Its counts are for one piece only, so the join removes it, and an ID3 tag.
+ * mediabunny 1.66.3 writes no packets when it is off. Its counts are for one piece only, so the join removes it, and an ID3 tag.
  */
 class Mp3Joiner implements PieceSink {
   embedded = false;
