@@ -25,13 +25,14 @@ import { LIVE_EDGE_SEGMENTS, Loader, Segment, Track, liveFromStart } from "./Loa
 import { Log, LogType, safeFetch } from "../common";
 import { hooks } from "../engine/hooks";
 import { mergeWebVtt, ttmlToVtt } from "./webvtt";
+import { initTimescale, wvttToVtt } from "./wvtt";
 
 /**
  * MPEG-DASH (.mpd).
  * One item for each MPD. Video representations are the qualities (default: highest bandwidth).
  * Audio representations (separate AdaptationSets) are the audio tracks, plus a last "None".
- * Text representations are the subtitles: WebVTT files or segments, TTML files or segments, TTML in MP4 (stpp).
- * WebVTT in MP4 (wvtt) and other formats are listed with " [not supported]"; their start fails with a message.
+ * Text representations are the subtitles: WebVTT files or segments, WebVTT in MP4 (wvtt), TTML files or segments,
+ * TTML in MP4 (stpp). Other formats are listed with " [not supported]"; their start fails with a message.
  * Segment addressing: SegmentTemplate ($RepresentationID$, $Number$, $Time$, $Bandwidth$, %0Nd widths,
  * @duration or SegmentTimeline), SegmentList (media/mediaRange, Initialization sourceURL/range),
  * SegmentBase (indexRange: the sidx is fetched and split into byte-range segments), or a bare BaseURL (one file).
@@ -57,7 +58,7 @@ const LIVE_IDLE_SECONDS = 60;
 const LIVE_BACK_SECONDS = 30;
 
 type Kind = "video" | "audio" | "text" | "other";
-/** Subtitle formats. "wvtt" (WebVTT in MP4) and "" (unknown) are not supported. */
+/** Subtitle formats. "" (unknown) is not supported. */
 type TextFormat = "vtt" | "ttml" | "stpp" | "wvtt" | "";
 
 interface Rep {
@@ -76,7 +77,7 @@ interface Rep {
   isProtected: boolean,
   /** A video representation with audio in its codecs (sound in the video segments). */
   muxedAudio: boolean,
-  /** presentationTimeOffset in seconds. TTML times in stpp samples are media times, so they include it. */
+  /** presentationTimeOffset in seconds. Cue times in stpp and wvtt samples are media times, so they include it. */
   pto: number,
   segments: Segment[]
 }
@@ -434,8 +435,8 @@ export class MPDLoader extends Loader {
       for (const r of ok)
         for (const s of r.segments) {
           this.periodOf.set(s, start);
-          if (r.kind === "text")   // cue times are relative to the Period start (stpp: media time, so without the PTO)
-            s.offset = start - (textFormat(r) === "stpp" ? r.pto : 0);
+          if (r.kind === "text")   // cue times are relative to the Period start (stpp, wvtt: media time, so without the PTO)
+            s.offset = start - (["stpp", "wvtt"].includes(textFormat(r)) ? r.pto : 0);
         }
       out.push({ start, duration, reps: ok });
     }
@@ -674,27 +675,36 @@ export class MPDLoader extends Loader {
     for (const t of text) {
       const format = textFormat(t.rep);
       const track: Track = { name: t.name, segments: t.segments, lang: t.rep.lang };
-      if (format === "wvtt" || format === "") {
+      if (format === "") {
         track.name += " [not supported]";
-        track.unsupported = format === "wvtt" ? "WebVTT in MP4 segments (wvtt) is not supported yet."
-          : `the subtitle format (mimeType "${t.rep.mime}", codecs "${t.rep.codecs}") is not supported.`;
+        track.unsupported = `the subtitle format (mimeType "${t.rep.mime}", codecs "${t.rep.codecs}") is not supported.`;
       }
       this.textFormats.set(track, format);
       this.subtitleTracks.push(track);
     }
   }
 
-  /** Subtitles: WebVTT as for HLS, TTML converted to WebVTT. Cue times are relative to their Period start. */
+  /** Subtitles: WebVTT as for HLS, WebVTT in MP4 and TTML converted to WebVTT. Cue times are relative to their Period start. */
   protected async fetchSubtitle(track: Track): Promise<(origin: number) => string> {
     const format = this.textFormats.get(track);
     if (format === "vtt")
       return super.fetchSubtitle(track);
     const vtts: string[] = [];
     const shifts: number[] = [];
+    let timescale: number | undefined;
     for (const s of track.segments) {
-      if (s.duration === undefined)
-        continue;   // stpp init segment: no samples
+      if (s.duration === undefined && format !== "wvtt")
+        continue;   // stpp init segment: no samples (wvtt: it has the timescale)
       const res = await safeFetch(s.url, this.referer, s.range ? { headers: { Range: `bytes=${s.range.start}-${s.range.end}` } } : undefined);
+      if (format === "wvtt") {
+        const bytes = new Uint8Array(await res.arrayBuffer());
+        timescale = initTimescale(bytes) ?? timescale;
+        if (s.duration !== undefined) {   // the init segment has no samples
+          vtts.push(wvttToVtt(bytes, timescale));
+          shifts.push(s.offset ?? 0);
+        }
+        continue;
+      }
       const docs = format === "stpp" ? stppDocuments(new Uint8Array(await res.arrayBuffer())) : [await res.text()];
       for (const d of docs) {
         vtts.push(ttmlToVtt(d));
