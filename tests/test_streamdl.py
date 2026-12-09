@@ -1929,7 +1929,9 @@ with sync_playwright() as p:
             if it1b:
                 slow["fast"] = True
                 api("start", it1b["id"])
-                check(wait_state(it1b["id"], "COMPLETED", 60_000), "worker restart: a new download after the restart COMPLETED (Referer rule set)")
+                # The big file is 1.4 GB: on a slow disk it needs more than 60 s, as the first download above (120 s).
+                check(wait_state(it1b["id"], "COMPLETED", 120_000), "worker restart: a new download after the restart COMPLETED (Referer rule set)",
+                      str({k: api("get", it1b["id"]).get(k) for k in ("state", "error", "progress")})[:300])
                 api("remove", it1b["id"])
         pg1.close()
 
