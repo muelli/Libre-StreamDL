@@ -18,12 +18,18 @@ the media you download.
 ### Added
 - DASH (`.mpd`): SegmentTemplate (`$Number$`, `$Time$`, `$Bandwidth$`), SegmentTimeline, SegmentList, SegmentBase
   (`sidx`), BaseURL, multiple Periods; separate audio; ContentProtection marked "DRM" and refused. Subtitles from text
-  AdaptationSets (WebVTT file or segments, TTML file or segments, `stpp`). Live MPDs (`type="dynamic"`) recorded
+  AdaptationSets (WebVTT file or segments, WebVTT in MP4 `wvtt`, TTML file or segments, `stpp`). WebM representations
+  (VP8, VP9, AV1 with Opus or Vorbis) with a SegmentTemplate or a SegmentBase whose index is the Matroska Cues. Live MPDs (`type="dynamic"`) recorded
   until the MPD becomes static, Stop, 60 s without a new segment, or 4 h.
 - HLS: master playlists grouped into one item with qualities and audio renditions; fMP4 (`EXT-X-MAP`); AES-128 with
   the key URL from the playlist (explicit IV or from the sequence number); `EXT-X-BYTERANGE`; `EXT-X-DISCONTINUITY`;
   subtitle renditions; live/event playlists recorded until ENDLIST, Stop or 4 h. SAMPLE-AES and
   FairPlay/Widevine/PlayReady key formats are marked "DRM" and refused.
+- WebM streams are not re-encoded. VP9, AV1 and Opus go into MP4 or MKV. VP8 and Vorbis play in few MP4 players, so
+  MKV is the default container for them (the popup says why); a chosen MP4 stays MP4, with a note.
+- HLS closed captions (CEA-608/708, `EXT-X-MEDIA TYPE=CLOSED-CAPTIONS`) are listed as "[not supported]": they are
+  inside the video data and are not extracted. PeerTube: the captions that its API lists
+  (`/api/v1/videos/<id>/captions`, WebVTT files) are offered as subtitles (site rule field `captions`).
 - Subtitles embedded in the MP4 as a tx3g text track (plays in VLC, mpv, ffmpeg, QuickTime); a `.vtt` next to the
   video only when embedding fails.
 - Output format MP4 or MKV (option "Output format of streams", and for each item in the popup). MKV holds codecs that

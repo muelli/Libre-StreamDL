@@ -29,7 +29,11 @@ site. They ship with the extension. StreamDL never fetches rules or code from a 
   ignore: ["/previews/"],              // media URLs that are never listed or requested by StreamDL
   title: { selector: "h1.title", meta: "og:title", strip: " \\| Example$" },
   group: { key: "/video/(\\d+)/", label: "/(\\d+p)\\.mp4$" },
-  maxLinks: 500                        // more media links for list pages (default 30)
+  maxLinks: 500,                       // more media links for list pages (default 30)
+  captions: {                          // subtitle files that a JSON API lists (PeerTube)
+    page: "/w/([\\w-]+)", api: "/api/v1/videos/$1/captions",
+    list: "data", url: "captionPath", lang: "language.id", label: "language.label"
+  }
 }
 ```
 
@@ -48,6 +52,7 @@ never matches; it does not break detection.
 | `group.key` | plain files | files of one tab whose URLs give the same key (all capture groups) are one item; each file is one quality |
 | `group.label` | plain files | the first capture group names the quality; without it the height and type in the URL, else the file name |
 | `maxLinks` | link scan | most media links that the page can list |
+| `captions` | engine, after the item is read | `page` (regular expression on the page path; group 1 is `$1`) gives the API URL `api` (relative to the page). The JSON at `list` (dotted path) is an array. Each entry is a WebVTT file (`url`) with a language (`lang`) and a name (`label`), offered as a subtitle. A language that the item has already is skipped. A failed request only means no extra subtitles |
 
 Group keys apply to the URL without query and fragment. Video and audio files never share an item, even with the
 same key. Two files with the same file name in one group are one file (mirrors).
@@ -63,7 +68,7 @@ link and as a redirected request.
 | `commons` | commons.wikimedia.org/wiki/File:Cat_behaviour_-_self-grooming.webm | title from the heading without "File:" and extension; transcodes (`/transcoded/.../<file>.<key>`) and the original are one item, qualities named by the transcode key |
 | `archive.org` | archive.org/details/DuckandC1951 | title from the item name; `<name>.mp4`, `<name>_512kb.mp4`, `<name>.ia.mp4`, `<name>.ogv`, audio `<name>_64kb.mp3` and `<name>.ogg` (also from mirrors `/<n>/items/<id>/`) are one item; download pages (`/download/<id>/`) list up to 500 files |
 | `media.ccc.de` | media.ccc.de/v/fsck-2026-160-... | `h264-hd`, `h264-sd`, `webm-hd`, `webm-sd` of one talk (also from mirrors) are one item; `mp3` and `opus` are one audio item; CDN folder lists up to 500 files |
-| `peertube` | peertube.tv (meta `og:platform` = PeerTube) | the fMP4 files that the P2P loader fetches for HLS are never items |
+| `peertube` | peertube.tv (meta `og:platform` = PeerTube) | the fMP4 files that the P2P loader fetches for HLS are never items; the WebVTT captions of the API (`/api/v1/videos/<id>/captions`) are offered as subtitles |
 
 Other sites are for the maintainer to add, with free or public content to test them.
 

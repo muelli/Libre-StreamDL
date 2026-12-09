@@ -69,9 +69,9 @@ grouped), the preselected audio language, the item stays 8 s after play (URL rew
 
 Gaps 1, 2, 5 and 6 of the first run are fixed (see above). Open:
 
-1. DASH `wvtt` subtitles (Shaka demo, many DASH packagers).
-2. WebM DASH (Cues index) representations are skipped.
-3. HLS CEA-608/708 closed captions not offered.
+1. DASH `wvtt` subtitles: implemented (2026-12-09), tested with fixtures only; check the Shaka demo again.
+2. WebM DASH (Cues index): implemented (2026-12-09), tested with fixtures only; check the Shaka demo again.
+3. HLS CEA-608/708 closed captions: listed as "[not supported]"; not extracted (see ROADMAP).
 4. Vimeo not testable headless (bot check); the JSON-DASH loader has no real-site check.
 5. List pages that link to video pages (media.ccc.de conference pages, archive.org collections) offer nothing for
    "download all": following those links is crawling.
@@ -94,4 +94,5 @@ The script now also saves MKV, audio only and two separate files (`variants`) an
 | DW | not tested | the video page URLs from the site listing answered 404 |
 | podcast page (Logbuch Netzpolitik) | not tested | the page has no player that starts without a site specific click |
 
-7. HLS: subtitles that a site gives only as WebVTT files outside the playlist (PeerTube `<track>`/API captions) are not offered.
+7. HLS: subtitles that a site gives only as WebVTT files outside the playlist: fixed for PeerTube (2026-12-09), which
+   lists them in `/api/v1/videos/<id>/captions` (site rule field `captions`). Other sites with such files are not covered.

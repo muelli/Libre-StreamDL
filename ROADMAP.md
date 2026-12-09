@@ -15,12 +15,18 @@ that passes unattended; a step is not done before that.
   downloaded. Fixtures (ffmpeg `-f dash`) in `tests/test_streamdl.py` (dash*), `tests/test_firefox.py --fmt dash|dashsb`. (2026-12-04)
 - [ ] Check the existing Vimeo JSON-DASH loader with a fixture too (currently untested).
 - [x] DASH subtitles: text AdaptationSets offered as subtitles (WebVTT file/segments, TTML file/segments, `stpp`);
-  `wvtt` listed as not supported (start fails with the reason). Tests: `tests/test_streamdl.py` (dashsubs). (2026-12-05)
+  other formats listed as not supported (start fails with the reason). Tests: `tests/test_streamdl.py` (dashsubs). (2026-12-05)
 - [x] DASH live (`type="dynamic"`): MPD read again, new segments appended (SegmentTimeline, SegmentTemplate `@duration`
   from `availabilityStartTime`), until static, Stop, 60 s without a segment, or 4 h. Tests: dashlive (timeline, number,
   user stop). (2026-12-05)
-- [ ] DASH `wvtt` (WebVTT in MP4) subtitles; subtitles of live MPDs. Real site: Shaka demo Angel One (docs/REALSITES.md).
-- [ ] WebM DASH (Cues index instead of `sidx`): such representations are skipped (Angel One VP9/Opus).
+- [x] DASH `wvtt` (WebVTT in MP4): samples (`vttc`) read from the fragments, a cue split at a fragment boundary joined;
+  into MP4 (tx3g) and MKV. Tests: dashsubs (segments `it`, one file `pt`, MKV). The fixtures are written by the test
+  script (ffmpeg cannot write `wvtt` in MP4). Not checked on a real site yet (Shaka demo Angel One). (2026-12-09)
+- [ ] Subtitles of live MPDs.
+- [x] WebM DASH: SegmentTemplate (EBML init segment before each piece) and SegmentBase with the Matroska Cues as index
+  (ranges per cluster); VP9/AV1/Opus into MP4 or MKV, VP8/Vorbis default to MKV with a note in the popup; no
+  re-encoding. Tests: dashwebm, dashwebmsb, dashvp8, dashav1; `tests/test_firefox.py --fmt dashwebm`. (2026-12-09)
+- [ ] `.webm` as output container (MKV is written for WebM codecs).
 - [x] Default audio track by the page language, then the browser language (HLS and DASH); among the matches the
   selected track, its group, then DEFAULT=YES / `Role` main. Tests: `tests/test_streamdl.py --only-sites`. (2026-12-07)
 
@@ -36,7 +42,11 @@ that passes unattended; a step is not done before that.
 - [ ] Live A+V alignment by `EXT-X-PROGRAM-DATE-TIME`; LL-HLS.
 - [x] Live recording (HLS and DASH) from the live edge (3 segments back); option "from the start of the time-shift
   window". Tests: `--only-sites` (dvre/dvrs, HLS and DASH). (2026-12-07)
-- [ ] CEA-608/708 closed captions (`CLOSED-CAPTIONS`) offered as subtitles.
+- [x] CEA-608/708 closed captions (`EXT-X-MEDIA TYPE=CLOSED-CAPTIONS`) listed as "[not supported]" with the reason.
+  Extraction needs a decoder for the SEI data in the video (H.264/H.265 NAL parsing and the 608 control codes);
+  not done. (2026-12-09)
+- [x] PeerTube captions from the API (`/api/v1/videos/<id>/captions`, WebVTT files) as subtitles, by the site rule
+  field `captions`. Test: peertube page in `tests/test_streamdl.py`. (2026-12-09)
 
 ## 4. Detection beyond network requests
 - [x] Content script in all frames: `<video>`/`<audio>` src/currentSrc and `<source>` (also preload="none", inserted
