@@ -20,7 +20,7 @@
  */
 
 // Subtitles as an MP4 text track (3GPP timed text, "tx3g").
-// mediabunny 1.55.7 writes subtitles only as WebVTT in MP4 ("wvtt"). ffmpeg, mpv and many players cannot read that.
+// mediabunny 1.66.5 writes subtitles only as WebVTT in MP4 ("wvtt"). ffmpeg, mpv and many players cannot read that.
 // tx3g plays in VLC, mpv, ffmpeg-based players and QuickTime. So we add the track to the finished MP4 ourselves.
 
 export interface Cue { start: number, end: number, text: string }
