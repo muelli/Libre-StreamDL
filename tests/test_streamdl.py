@@ -1030,7 +1030,12 @@ open(os.path.join(args.fixtures, "std", "master3.m3u8"), "w").write("\n".join([
     '#EXT-X-STREAM-INF:BANDWIDTH=400000,RESOLUTION=320x180,CODECS="avc1.64000d,mp4a.40.2",AUDIO="aac"', "hi.m3u8?backup=1",
     '#EXT-X-STREAM-INF:BANDWIDTH=550000,RESOLUTION=320x180,CODECS="avc1.64000d,ec-3",AUDIO="ec3"', "hi.m3u8",
     '#EXT-X-STREAM-INF:BANDWIDTH=200000,RESOLUTION=160x90,CODECS="avc1.64000d,ec-3",AUDIO="ec3"', "lo.m3u8",
-    '#EXT-X-STREAM-INF:BANDWIDTH=150000,RESOLUTION=160x90,CODECS="avc1.64000d,mp4a.40.2",AUDIO="aac"', "lo.m3u8", ""]))
+    '#EXT-X-STREAM-INF:BANDWIDTH=150000,RESOLUTION=160x90,CODECS="avc1.64000d,mp4a.40.2",AUDIO="aac"', "lo.m3u8",
+    '#EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=40000,RESOLUTION=320x180,CODECS="avc1.64000d",URI="iframes.m3u8"', ""]))
+# The I-frame playlist that a player loads next to the master (trick play). It is no item.
+open(os.path.join(args.fixtures, "std", "iframes.m3u8"), "w").write("\n".join([
+    "#EXTM3U", "#EXT-X-VERSION:4", "#EXT-X-TARGETDURATION:2", "#EXT-X-I-FRAMES-ONLY",
+    "#EXTINF:2.0,", "#EXT-X-BYTERANGE:1000@0", "seg0.ts", "#EXT-X-ENDLIST", ""]))
 print("fixtures:", args.fixtures, f"({sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(args.fixtures) for f in fs) // 1024} kB)")
 BIG_URL = "big/index.m3u8"
 big_dir = os.path.join(args.fixtures, "big")
@@ -1650,6 +1655,9 @@ with sync_playwright() as p:
         check(q["video"] == ["180p 400k", "90p 150k"], "master3: one quality for each video playlist (no copy for each audio group, no backup)", str(q["video"]))
         check(q["audio"] == ["English (AAC)", "English (AC-3)", "English (E-AC-3)", "None"], "master3: one audio name in three groups, named by codec", str(q["audio"]))
         check(m3["selected"]["audio"] == 0, "master3: the AAC audio preselected", str(m3["selected"]))
+        sw.evaluate("([u, t, r]) => globalThis.__streamdl.detect(u, 'application/x-mpegURL', t, r)", [M + "std/iframes.m3u8", m3_tab, m3_page])
+        time.sleep(2)
+        check(not any(i["url"] == M + "std/iframes.m3u8" for i in listing()), "master3: the I-frame playlist of the master is no item")
     m3pg.close()
 
     # ------------------------------------------------------------------------------------------ step 5: usability

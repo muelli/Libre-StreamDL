@@ -247,6 +247,10 @@ export class M3U8Loader extends Loader {
   private async fromMaster(m: Manifest) {
     type Layer = { name: string, url: string, bandwidth: number, height: number, kind: "video" | "audio" | "both", audioGroup?: string, attrs: string, aac: boolean, info?: MediaInfo & { lastMap: string } };
     const layers: Layer[] = [];
+    // The I-frame playlists are for fast seek in players. They are no stream of their own.
+    for (const f of (m as any).iFramePlaylists ?? [])
+      if (f.uri)
+        this.playlistUrls.push(new URL(f.uri, this.playlistUrl).href);
 
     const families = new Set(m.playlists!.map(p => String((p.attributes as any)?.CODECS ?? "").split(",").map(c => c.trim()).find(c => VIDEO_CODEC.test(c))?.split(".")[0]).filter(Boolean));
     for (const p of m.playlists!) {
