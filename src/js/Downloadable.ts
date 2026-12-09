@@ -170,8 +170,10 @@ export class Downloadable {
     this.tabTitle = tabTitle;
     try {
       await this.loader.fetch(tabTitle);
-      if (this.captions && !this.restore)
+      if (this.captions && !this.restore) {
         await this.loader.addCaptions(this.captions);
+        this.update();   // the item is listed already: show the new subtitles
+      }
       if (this.langs?.length && !this.restore)
         this.loader.preferLanguage(this.langs);
     } catch (e: any) {

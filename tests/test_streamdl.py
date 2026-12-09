@@ -531,15 +531,64 @@ def dvr_playlist(variant: str) -> str:
     return "\n".join(lines) + "\n"
 
 
-DASH2_KEY = ".done-dash4"
+DASH2_KEY = ".done-dash5"
 # Subtitle languages of dashsubs: AdaptationSet format, cue texts (times of SUBS_CUES).
 DSUBS = {"en": ("vtt file", ["One", "Span", "Two", "Three"]), "de": ("vtt segments", ["Eins", "Spanne", "Zwei", "Drei"]),
-         "fr": ("TTML file", ["Un", "Pont", "Deux", "Trois"]), "es": ("stpp segments", ["Uno", "Puente", "Dos", "Tres"])}
+         "fr": ("TTML file", ["Un", "Pont", "Deux", "Trois"]), "es": ("stpp segments", ["Uno", "Puente", "Dos", "Tres"]),
+         "it": ("wvtt segments", ["Uno", "Ponte", "Due", "Tre"]), "pt": ("wvtt file", ["Um", "Ponte", "Dois", "Tres"])}
+DSUBS_LANG = {"en": "eng", "de": "deu", "fr": "fra", "es": "spa", "it": "ita", "pt": "por"}
 DLIVE_SEGMENTS, DLIVE_STOP_SEGMENTS = 6, 10
 
 
-def mp4box(t: str, payload: bytes) -> bytes:
+def mp4box(t: str, *parts: bytes) -> bytes:
+    payload = b"".join(parts)
     return (8 + len(payload)).to_bytes(4, "big") + t.encode() + payload
+
+
+def full_box(t: str, version: int, flags: int, *parts: bytes) -> bytes:
+    return mp4box(t, bytes([version]) + flags.to_bytes(3, "big") + b"".join(parts))
+
+
+def u32(*v: int) -> bytes:
+    return b"".join(x.to_bytes(4, "big") for x in v)
+
+
+def wvtt_init(timescale: int = 1000) -> bytes:
+    """ftyp + moov of a WebVTT text track (ffmpeg cannot write wvtt in MP4)."""
+    matrix = u32(0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x40000000)
+    mvhd = full_box("mvhd", 0, 0, u32(0, 0, 1000, 0, 0x10000), b"\x01\x00" + bytes(10), matrix, bytes(24), u32(2))
+    tkhd = full_box("tkhd", 0, 3, u32(0, 0, 1, 0, 0), bytes(8), bytes(8), matrix, u32(0, 0))
+    mdhd = full_box("mdhd", 0, 0, u32(0, 0, timescale, 0), b"\x55\xc4\x00\x00")
+    hdlr = full_box("hdlr", 0, 0, u32(0), b"text", bytes(12), b"\0")
+    dinf = mp4box("dinf", full_box("dref", 0, 0, u32(1), full_box("url ", 0, 1)))
+    entry = mp4box("wvtt", bytes(6) + b"\x00\x01" + mp4box("vttC", b"WEBVTT"))
+    stbl = mp4box("stbl", full_box("stsd", 0, 0, u32(1), entry), full_box("stts", 0, 0, u32(0)), full_box("stsc", 0, 0, u32(0)),
+                  full_box("stsz", 0, 0, u32(0, 0)), full_box("stco", 0, 0, u32(0)))
+    minf = mp4box("minf", full_box("nmhd", 0, 0), dinf, stbl)
+    trak = mp4box("trak", tkhd, mp4box("mdia", mdhd, hdlr, minf))
+    mvex = mp4box("mvex", full_box("trex", 0, 0, u32(1, 1, 0, 0, 0)))
+    return mp4box("ftyp", b"iso6\0\0\0\0iso6") + mp4box("moov", mvhd + trak + mvex)
+
+
+def wvtt_fragment(seq: int, start: int, cues: list[tuple[int, int, str, str]], end: int) -> bytes:
+    """moof + mdat for the time span [start, end) in ms. `cues`: (start, end, text, iden) in ms, clipped to the span. Gaps are vtte samples."""
+    samples: list[tuple[int, bytes]] = []
+    t = start
+    for a, b, text, iden in sorted(cues):
+        if a > t:
+            samples.append((a - t, mp4box("vtte", b"")))
+        payload = (mp4box("iden", iden.encode()) if iden else b"") + mp4box("payl", text.encode())
+        samples.append((b - a, mp4box("vttc", payload)))
+        t = b
+    if t < end:
+        samples.append((end - t, mp4box("vtte", b"")))
+    def moof(offset: int) -> bytes:
+        trun = full_box("trun", 0, 0x301, u32(len(samples), offset), *(u32(d, len(s)) for d, s in samples))
+        tfhd = full_box("tfhd", 0, 0x20000, u32(1))
+        tfdt = full_box("tfdt", 1, 0, start.to_bytes(8, "big"))
+        return mp4box("moof", full_box("mfhd", 0, 0, u32(seq)), mp4box("traf", tfhd, tfdt, trun))
+    head = moof(0)
+    return moof(len(head) + 8) + mp4box("mdat", b"".join(s for _, s in samples))
 
 
 def make_dash2_fixtures(d: str) -> None:
@@ -586,6 +635,24 @@ def make_dash2_fixtures(d: str) -> None:
         doc = ('<?xml version="1.0" encoding="UTF-8"?><tt xmlns="http://www.w3.org/ns/ttml" xml:lang="es"><body><div>' +
                "".join(f'<p begin="{ts(a)}" end="{ts(b)}">{t}</p>' for a, b, t in part) + "</div></body></tt>")
         open(os.path.join(sd, f"stpp_{k + 1}.m4s"), "wb").write(mp4box("moof", b"\0" * 8) + mp4box("mdat", doc.encode()))
+    # wvtt: 3 s segments with fragments in media time (cues that cross a boundary are split, as a packager does it). Init: timescale 1000.
+    ms = lambda c: (round(c[0] * 1000), round(c[1] * 1000))
+    it = [(*ms(c), txt, "") for c, txt in zip(SUBS_CUES, DSUBS["it"][1])]
+    open(os.path.join(sd, "wvtt_init.mp4"), "wb").write(wvtt_init())
+    for k in range(4):
+        a, b = 3000 * k, 3000 * (k + 1)
+        part = [(max(x, a), min(y, b), txt, "") for x, y, txt, _ in it if x < b and y > a]
+        open(os.path.join(sd, f"wvtt_{k + 1}.m4s"), "wb").write(wvtt_fragment(k + 1, a, part, b))
+    # pt: one MP4 file (moov and fragments), with identifiers, timescale 90000 (the track has its own timescale), two fragments.
+    pt = [(*ms(c), txt, f"p{i}") for i, (c, txt) in enumerate(zip(SUBS_CUES, DSUBS["pt"][1]))]
+    allf = wvtt_init(90000)
+    for k in range(2):
+        a, b = 3000 * k, 3000 * (k + 1)
+        part = [(max(x, a), min(y, b), txt, iden) for x, y, txt, iden in pt if x < b and y > a]
+        frag = wvtt_fragment(k + 1, a * 90, [(x * 90, y * 90, t, i) for x, y, t, i in part], b * 90)
+        allf += frag
+    open(os.path.join(sd, "wvtt_all.mp4"), "wb").write(allf)
+    open(os.path.join(sd, "subs_sv.foo"), "w").write("not a subtitle format")
     text_sets = (
         '<AdaptationSet id="2" contentType="text" mimeType="text/vtt" lang="en"><Representation id="sub_en" bandwidth="256">'
         '<BaseURL>subs_en.vtt</BaseURL></Representation></AdaptationSet>\n'
@@ -597,7 +664,11 @@ def make_dash2_fixtures(d: str) -> None:
         '<SegmentTemplate timescale="1000" duration="3000" startNumber="1" initialization="stpp_init.mp4" media="stpp_$Number$.m4s"/>'
         '</Representation></AdaptationSet>\n'
         '<AdaptationSet id="6" contentType="text" mimeType="application/mp4" codecs="wvtt" lang="it"><Representation id="sub_it" bandwidth="256">'
-        '<SegmentTemplate timescale="1" duration="6" media="wvtt_$Number$.m4s"/></Representation></AdaptationSet>\n')
+        '<SegmentTemplate timescale="1000" duration="3000" startNumber="1" initialization="wvtt_init.mp4" media="wvtt_$Number$.m4s"/></Representation></AdaptationSet>\n'
+        '<AdaptationSet id="7" contentType="text" mimeType="application/mp4" codecs="wvtt" lang="pt"><Representation id="sub_pt" bandwidth="256">'
+        '<BaseURL>wvtt_all.mp4</BaseURL></Representation></AdaptationSet>\n'
+        '<AdaptationSet id="8" contentType="text" mimeType="application/x-foo" lang="sv"><Representation id="sub_sv" bandwidth="256">'
+        '<BaseURL>subs_sv.foo</BaseURL></Representation></AdaptationSet>\n')
     x = open(os.path.join(sd, "manifest.mpd")).read()
     open(os.path.join(sd, "manifest.mpd"), "w").write(x.replace("</Period>", text_sets + "</Period>"))
 
@@ -620,6 +691,90 @@ def make_dash2_fixtures(d: str) -> None:
     os.rename(os.path.join(dl, "manifest.mpd"), os.path.join(dl, "template.xml"))
     shutil.rmtree(tmp)
     open(os.path.join(d, DASH2_KEY), "w").write("ok")
+
+
+DASH3_KEY = ".done-dash3-1"
+DASH3_DIRS = ("dashwebm", "dashwebmsb", "dashvp8", "dashav1", "cc", "ptv")
+
+
+def make_dash3_fixtures(d: str) -> None:
+    """WebM DASH: dashwebm (template + timeline, 1 s), dashwebmsb (SegmentBase, Cues index), dashvp8 (VP8 + Vorbis), dashav1.
+    HLS: cc (CEA-608 in EXT-X-MEDIA, no subtitle file), ptv (a plain playlist for the PeerTube page)."""
+    if os.path.exists(os.path.join(d, DASH3_KEY)):
+        return
+    for sub_ in DASH3_DIRS:
+        shutil.rmtree(os.path.join(d, sub_), ignore_errors=True)
+        os.makedirs(os.path.join(d, sub_))
+    tmp = os.path.join(d, "dash3-src")
+    os.makedirs(tmp, exist_ok=True)
+
+    def src(name, seconds, size, video, audio):
+        out = os.path.join(tmp, name)
+        ffrun("-f", "lavfi", "-i", f"testsrc2=size={size}:rate=25", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+              *video, *audio, "-t", str(seconds), out)
+        return out
+    vp9 = ["-c:v", "libvpx-vp9", "-b:v", "200k", "-g", "25", "-keyint_min", "25", "-deadline", "realtime", "-cpu-used", "8", "-pix_fmt", "yuv420p"]
+    vp8 = ["-c:v", "libvpx", "-b:v", "200k", "-g", "50", "-deadline", "realtime", "-cpu-used", "8", "-pix_fmt", "yuv420p"]
+    av1 = ["-c:v", "libsvtav1", "-preset", "12", "-g", "50", "-pix_fmt", "yuv420p"]
+    opus = ["-c:a", "libopus", "-b:a", "48k"]
+    vorbis = ["-c:a", "libvorbis", "-b:a", "64k"]
+    sets = ["-adaptation_sets", "id=0,streams=v id=1,streams=a"]
+    w10 = src("w10.webm", 10, "320x180", vp9, opus)
+
+    # dashwebm: 10 segments of 1 s (the chunked remux). A WebVTT file is added as a subtitle.
+    wd = os.path.join(d, "dashwebm")
+    ffrun("-i", w10, "-map", "0:v", "-map", "0:a", "-c", "copy", "-f", "dash", "-seg_duration", "1", "-use_template", "1", "-use_timeline", "1",
+          *sets, os.path.join(wd, "manifest.mpd"))
+    def ts(t):
+        return f"00:00:{int(t):02d}.{round((t % 1) * 1000):03d}"
+    open(os.path.join(wd, "subs_en.vtt"), "w").write("WEBVTT\n\n" + "\n\n".join(
+        f"{ts(a)} --> {ts(b)}\n{t}" for (a, b, _), t in zip(SUBS_CUES, DSUBS["en"][1])) + "\n")
+    x = open(os.path.join(wd, "manifest.mpd")).read()
+    open(os.path.join(wd, "manifest.mpd"), "w").write(x.replace("</Period>",
+         '<AdaptationSet id="2" contentType="text" mimeType="text/vtt" lang="en"><Representation id="sub_en" bandwidth="256">'
+         '<BaseURL>subs_en.vtt</BaseURL></Representation></AdaptationSet>\n</Period>'))
+
+    # dashwebmsb: one WebM file for each of video and audio, clusters of 1 s, Cues at the end (SegmentBase@indexRange).
+    sb = os.path.join(d, "dashwebmsb")
+    ffrun("-i", w10, "-map", "0:v", "-c:v", "copy", "-f", "webm", "-dash", "1", "-cluster_time_limit", "1000", os.path.join(sb, "video.webm"))
+    ffrun("-i", w10, "-map", "0:a", "-c:a", "copy", "-f", "webm", "-dash", "1", "-cluster_time_limit", "1000", os.path.join(sb, "audio.webm"))
+    ffrun("-f", "webm_dash_manifest", "-i", os.path.join(sb, "video.webm"), "-f", "webm_dash_manifest", "-i", os.path.join(sb, "audio.webm"),
+          "-c", "copy", "-map", "0", "-map", "1", "-f", "webm_dash_manifest", "-adaptation_sets", "id=0,streams=0 id=1,streams=1", os.path.join(sb, "manifest.mpd"))
+
+    # dashvp8: VP8 + Vorbis, 3 segments of 2 s. MP4 players mostly cannot play these, so the default container is MKV.
+    v8 = src("v8.webm", 6, "320x180", vp8, vorbis)
+    ffrun("-i", v8, "-map", "0:v", "-map", "0:a", "-c", "copy", "-f", "dash", "-seg_duration", "2", "-use_template", "1", "-use_timeline", "1",
+          *sets, os.path.join(d, "dashvp8", "manifest.mpd"))
+
+    # dashav1: AV1 + Opus, 2 segments of 2 s.
+    a1 = src("a1.webm", 4, "160x90", av1, opus)
+    ffrun("-i", a1, "-map", "0:v", "-map", "0:a", "-c", "copy", "-f", "dash", "-seg_duration", "2", "-use_template", "1", "-use_timeline", "1",
+          *sets, os.path.join(d, "dashav1", "manifest.mpd"))
+
+    # cc: a master with CEA-608 closed captions (EXT-X-MEDIA TYPE=CLOSED-CAPTIONS). The captions are in the video, not in a file.
+    # ptv: a plain playlist (the PeerTube page test). Both reuse the video-only segments of akamai.
+    ak = os.path.join(d, "akamai")
+    for sub_ in ("cc", "ptv"):
+        for f in sorted(os.listdir(ak)):
+            if f.startswith("v_") and f.endswith(".ts"):
+                shutil.copy(os.path.join(ak, f), os.path.join(d, sub_, f))
+    shutil.copy(os.path.join(ak, "video.m3u8"), os.path.join(d, "cc", "video.m3u8"))
+    shutil.copy(os.path.join(ak, "video.m3u8"), os.path.join(d, "ptv", "index.m3u8"))
+    open(os.path.join(d, "cc", "master.m3u8"), "w").write(
+        '#EXTM3U\n#EXT-X-MEDIA:TYPE=CLOSED-CAPTIONS,GROUP-ID="cc",NAME="English",LANGUAGE="en",DEFAULT=YES,INSTREAM-ID="CC1"\n'
+        '#EXT-X-MEDIA:TYPE=CLOSED-CAPTIONS,GROUP-ID="cc",NAME="Espanol",LANGUAGE="es",INSTREAM-ID="CC3"\n'
+        '#EXT-X-STREAM-INF:BANDWIDTH=400000,RESOLUTION=320x180,CODECS="avc1.64000d",CLOSED-CAPTIONS="cc"\nvideo.m3u8\n')
+    shutil.rmtree(tmp)
+    open(os.path.join(d, DASH3_KEY), "w").write("ok")
+
+
+# PeerTube test page: /w/<id> (meta og:platform), the captions API of its origin and the caption files.
+PT_CAPTIONS = {"en": ("English", DSUBS["en"][1]), "fr": ("Fran\u00e7ais", DSUBS["fr"][1])}
+
+
+def pt_vtt(lang: str) -> str:
+    ts = lambda t: f"00:00:{int(t):02d}.{round((t % 1) * 1000):03d}"
+    return "WEBVTT\n\n" + "\n\n".join(f"{ts(a)} --> {ts(b)}\n{t}" for (a, b, _), t in zip(SUBS_CUES, PT_CAPTIONS[lang][1])) + "\n"
 
 
 # Clock start of each live MPD variant (None: not started, two segments are available).
@@ -1013,6 +1168,7 @@ make_fixtures(args.fixtures)
 make_dash_fixtures(args.fixtures)
 make_hls3_fixtures(args.fixtures)
 make_dash2_fixtures(args.fixtures)
+make_dash3_fixtures(args.fixtures)
 make_det_fixtures(args.fixtures)
 for _poster in ("poster.jpg", "poster2.jpg"):
     if not os.path.exists(os.path.join(args.fixtures, "det", _poster)):
@@ -1236,10 +1392,32 @@ def page_extra(h, method):
         if method == "GET":
             h.wfile.write(body)
         return True
-    if u.path == "/page.html":
+    cm = re.fullmatch(r"/api/v1/videos/([\w-]+)/captions", u.path)
+    if cm:
+        body = json.dumps({"total": len(PT_CAPTIONS), "data": [
+            {"language": {"id": k, "label": v[0]}, "captionPath": f"/lazy-static/video-captions/{cm.group(1)}-{k}.vtt"} for k, v in PT_CAPTIONS.items()]}).encode()
+        h.send_response(200)
+        h.send_header("Content-Type", "application/json")
+        h.send_header("Content-Length", str(len(body)))
+        h.end_headers()
+        if method == "GET":
+            h.wfile.write(body)
+        return True
+    vm = re.fullmatch(r"/lazy-static/video-captions/[\w-]+-(en|fr)\.vtt", u.path)
+    if vm:
+        body = pt_vtt(vm.group(1)).encode()
+        h.send_response(200)
+        h.send_header("Content-Type", "text/vtt; charset=utf-8")
+        h.send_header("Content-Length", str(len(body)))
+        h.end_headers()
+        if method == "GET":
+            h.wfile.write(body)
+        return True
+    if u.path == "/page.html" or re.fullmatch(r"/w/[\w-]+", u.path):
         q = parse_qs(u.query)
         lang = re.sub(r"[^A-Za-z-]", "", q.get("lang", [""])[0])
-        body = (PAGE.replace("<!doctype html>", "<!doctype html>" + (f'<html lang="{lang}">' if lang else "")).replace("%TITLE%", q["title"][0]).replace("%MEDIA%", json.dumps(f"http://127.0.0.1:{media_port}/"))
+        peertube = '<meta property="og:platform" content="PeerTube">' if u.path.startswith("/w/") else ""
+        body = (PAGE.replace("<!doctype html>", "<!doctype html>" + (f'<html lang="{lang}">' if lang else "") + peertube).replace("%TITLE%", q["title"][0]).replace("%MEDIA%", json.dumps(f"http://127.0.0.1:{media_port}/"))
                 .replace("%ENTRY%", json.dumps(q["u"]))).encode()
         h.send_response(200)
         h.send_header("Content-Type", "text/html; charset=utf-8")
@@ -2248,7 +2426,8 @@ with sync_playwright() as p:
         # Popup: format picker and audio only, the shown name follows them.
         ak = oitem("akamai/master.m3u8", "application/x-mpegURL")
         if ak:
-            check(ak["output"] == {"format": "mp4", "audioOnly": False, "formats": True, "audioOnlyOffered": True, "audioSeparate": True, "separate": False},
+            check(ak["output"] == {"format": "mp4", "audioOnly": False, "formats": True, "audioOnlyOffered": True, "audioSeparate": True, "separate": False,
+                                   "mkvCodecs": [], "mkvAuto": False},
                   "akamai: output info (MP4 default, audio only offered, separate audio)", str(ak.get("output")))
             pp = popup(-1)
             pp.locator("#view-all").click()
@@ -4099,8 +4278,8 @@ with sync_playwright() as p:
 
     ds = open_item("dashsubs", "dashsubs/manifest.mpd")
     if ds:
-        check(ds["qualities"].get("subtitles") == ["en", "de", "fr", "es", "it [not supported]"] and ds["selected"].get("subtitle") == -1,
-              "dashsubs: text AdaptationSets offered as subtitles (wvtt marked not supported), none preselected", f"{ds['qualities']} {ds['selected']}")
+        check(ds["qualities"].get("subtitles") == ["en", "de", "fr", "es", "it", "pt", "sv [not supported]"] and ds["selected"].get("subtitle") == -1,
+              "dashsubs: text AdaptationSets offered as subtitles (an unknown format marked not supported), none preselected", f"{ds['qualities']} {ds['selected']}")
         v, a = ds["selected"]["video"], ds["selected"]["audio"]
         for i, (lang, (fmt, texts)) in enumerate(DSUBS.items()):
             label = f"dashsubs {lang} ({fmt})"
@@ -4109,11 +4288,11 @@ with sync_playwright() as p:
             if files:
                 if i == 0:
                     verify_media(files[0], "dashsubs (10 x 1 s: chunked remux, subtitle in the fragmented MP4)", 180, True, 9.5, 10.5)
-                check_embedded_subs(files[0], label, {"en": "eng", "de": "deu", "fr": "fra", "es": "spa"}[lang],
+                check_embedded_subs(files[0], label, DSUBS_LANG[lang],
                                     [(s, e, t) for (s, e, _), t in zip(SUBS_CUES, texts)])
-        run_download(ds, "dashsubs it (wvtt): start refused", (v, a, 4), "FAILED")
+        run_download(ds, "dashsubs sv (unknown format): start refused", (v, a, 6), "FAILED")
         err = next((i.get("error") for i in listing() if i["id"] == ds["id"]), "")
-        check("wvtt" in err and "not supported" in err, "dashsubs it (wvtt): the error names the unsupported format", err)
+        check("application/x-foo" in err and "not supported" in err, "dashsubs sv (unknown format): the error names the unsupported format", err)
 
     for variant, label in (("live", "dashlive (SegmentTimeline, $Number$, window of 3)"),
                            ("num", "dashlive num (SegmentTemplate@duration from availabilityStartTime)")):
@@ -4143,6 +4322,158 @@ with sync_playwright() as p:
     check(not errors, "dash subtitles/live: no ERROR lines in the trace log", "\n    " + "\n    ".join(e[:300] for e in errors[:8]))
     check(media_log["denied"] == denied2, "dash subtitles/live: no request refused by the media origin", str(media_log["denied_urls"][-3:]))
 
+    def streams3_sections():
+        """WebM DASH (template, SegmentBase with Cues, VP8 + Vorbis, AV1), WebVTT in MP4 as MKV, CEA-608 listing, PeerTube captions."""
+        print("\n=== WebM DASH, WebVTT in MP4 as MKV, closed captions, PeerTube captions")
+        api("clearLogs")
+        denied3 = media_log["denied"]
+        en_cues = [(a, b, t) for (a, b, _), t in zip(SUBS_CUES, DSUBS["en"][1])]
+
+        def dl(it, label: str, select=None, fmt=None, audio_only=None, ext=None):
+            """Sets tracks and output, checks the shown name, downloads. Returns the file."""
+            if select is not None:
+                api("select", it["id"], *select)
+            if fmt is not None or audio_only is not None:
+                api("output", it["id"], fmt, audio_only)
+            shown = api("get", it["id"])["fileName"]
+            if ext:
+                check(shown.endswith("." + ext), f"{label}: the name shows .{ext} before the download", shown)
+            files = run_download(it, label)
+            check(len(files) == 1, f"{label}: one file saved", str([os.path.basename(f) for f in files]))
+            if ext and files:
+                check(files[0].endswith("." + ext), f"{label}: saved as .{ext}", files[0])
+            return files[0] if files else None
+
+        def codecs_of(path: str) -> list:
+            return [s_["codec_name"] for s_ in probe(path).get("streams", []) if s_["codec_type"] in ("video", "audio")]
+
+        # --- WebM with SegmentTemplate: VP9 + Opus, 10 segments of 1 s (chunked remux, the init segment goes before each piece)
+        wm = open_item("dashwebm", "dashwebm/manifest.mpd")
+        if wm:
+            q = wm["qualities"]
+            check(len(q["video"]) == 1 and q["audio"][0].startswith("opus") and q["audio"][-1] == "None" and q["subtitles"] == ["en"],
+                  "dashwebm: one VP9 quality, Opus audio, the WebVTT file as subtitle", str(q))
+            check(wm["output"]["format"] == "mp4" and wm["output"]["mkvCodecs"] == [] and not wm["output"]["mkvAuto"],
+                  "dashwebm: VP9 and Opus go into MP4 (no MKV advice)", str(wm["output"]))
+            v, a = wm["selected"]["video"], wm["selected"]["audio"]
+            f = dl(wm, "dashwebm MP4 (VP9 + Opus)", ext="mp4")
+            if f:
+                verify_media(f, "dashwebm MP4 (10 x 1 s WebM segments)", 180, True, 9.5, 10.5, OPUS_NOISE)
+                check(codecs_of(f) == ["vp9", "opus"], "dashwebm MP4: codecs copied (vp9, opus)", str(codecs_of(f)))
+                verify_continuous(f, "dashwebm MP4", 250)
+            f = dl(wm, "dashwebm MKV + en", (v, a, 0), "mkv", ext="mkv")
+            if f:
+                verify_mkv(f, "dashwebm MKV (pieces joined)", 180, ["vp9", "opus"], 9.5, 10.5, OPUS_NOISE)
+                verify_continuous(f, "dashwebm MKV", 250)
+                check_embedded_subs(f, "dashwebm MKV (en as text track)", "eng", en_cues, "subrip")
+            f = dl(wm, "dashwebm audio only", (v, a, -1), "mp4", True, ext="mka")
+            if f:
+                verify_audio_only(f, "dashwebm audio only (Opus in Matroska)", "opus", 9.5, 10.5, OPUS_NOISE)
+            check(scratch_empty() == [], "dashwebm: scratch removed")
+
+        # --- WebM with SegmentBase: the Cues give the clusters (ranges of video.webm and audio.webm)
+        sb = open_item("dashwebmsb", "dashwebmsb/manifest.mpd")
+        if sb:
+            n0 = len(media_log["ranges"])
+            f = dl(sb, "dashwebmsb MP4 (SegmentBase, Cues index)", ext="mp4")
+            if f:
+                verify_media(f, "dashwebmsb MP4 (10 clusters of 1 s)", 180, True, 9.5, 10.5, OPUS_NOISE)
+                check(codecs_of(f) == ["vp9", "opus"], "dashwebmsb MP4: codecs copied (vp9, opus)", str(codecs_of(f)))
+                verify_continuous(f, "dashwebmsb MP4", 250)
+            got = [r for p_, r in media_log["ranges"][n0:] if p_.startswith("/dashwebmsb/") and r]
+            check(len(got) >= 20, "dashwebmsb: index, init and each cluster were read as byte ranges", f"{len(got)} ranges")
+            f = dl(sb, "dashwebmsb MKV", fmt="mkv", ext="mkv")
+            if f:
+                verify_mkv(f, "dashwebmsb MKV", 180, ["vp9", "opus"], 9.5, 10.5, OPUS_NOISE)
+
+        # --- VP8 + Vorbis: MP4 players mostly cannot play them, so the default is MKV and the popup says so
+        v8 = open_item("dashvp8", "dashvp8/manifest.mpd")
+        if v8:
+            o = v8["output"]
+            check(o["format"] == "mkv" and o["mkvAuto"] and o["mkvCodecs"] == ["VP8", "Vorbis"] and v8["fileName"].endswith(".mkv"),
+                  "dashvp8: MKV is the default container (VP8, Vorbis) and the name shows .mkv", f"{o} {v8['fileName']}")
+            pp = popup(-1)
+            pp.locator("#view-all").click()
+            e = entry(pp, v8["id"])
+            note = (e.locator(".error").text_content() or "") if e.locator(".error").is_visible() else ""
+            check("VP8 + Vorbis" in note and "MKV" in note, "dashvp8: the popup tells why the file is MKV", note)
+            check(e.locator(".q-format").input_value() == "mkv", "dashvp8: the format picker shows MKV", e.locator(".q-format").input_value())
+            pp.close()
+            f = dl(v8, "dashvp8 default (MKV)", ext="mkv")
+            if f:
+                verify_mkv(f, "dashvp8 MKV (VP8 + Vorbis copied)", 180, ["vp8", "vorbis"], 5.5, 6.5)
+            api("output", v8["id"], "mp4")
+            o = api("get", v8["id"])["output"]
+            check(o["format"] == "mp4" and not o["mkvAuto"] and o["mkvCodecs"] == ["VP8", "Vorbis"], "dashvp8: a chosen MP4 stays MP4", str(o))
+            pp = popup(-1)
+            pp.locator("#view-all").click()
+            note = (entry(pp, v8["id"]).locator(".error").text_content() or "")
+            check("MKV is the better choice" in note, "dashvp8: with MP4 chosen the popup advises MKV", note)
+            pp.close()
+            f = dl(v8, "dashvp8 chosen MP4", ext="mp4")
+            if f:
+                check(codecs_of(f) == ["vp8", "vorbis"], "dashvp8 MP4: codecs copied (vp8, vorbis)", str(codecs_of(f)))
+
+        # --- AV1 + Opus
+        a1 = open_item("dashav1", "dashav1/manifest.mpd")
+        if a1:
+            f = dl(a1, "dashav1 MP4 (AV1 + Opus)", ext="mp4")
+            if f:
+                verify_media(f, "dashav1 MP4", 90, True, 3.5, 4.5, OPUS_NOISE)
+                check(codecs_of(f) == ["av1", "opus"], "dashav1 MP4: codecs copied (av1, opus)", str(codecs_of(f)))
+
+        # --- WebVTT in MP4 (wvtt) as MKV: the item of the subtitle section (it: segments, pt: one file with identifiers)
+        if ds:
+            v, a = ds["selected"]["video"], ds["selected"]["audio"]
+            for k, lang in ((4, "it"), (5, "pt")):
+                f = dl(ds, f"dashsubs {lang} (wvtt) MKV", (v, a, k), "mkv", ext="mkv")
+                if f:
+                    check_embedded_subs(f, f"dashsubs {lang} (wvtt) MKV", DSUBS_LANG[lang],
+                                        [(x, y, t) for (x, y, _), t in zip(SUBS_CUES, DSUBS[lang][1])], "subrip")
+
+        # --- CEA-608: listed as not supported, the video downloads without it
+        cc = open_item("cc", "cc/master.m3u8")
+        if cc:
+            check(cc["qualities"].get("subtitles") == ["English (CEA-608) [not supported]", "Espanol (CEA-608) [not supported]"] and cc["selected"].get("subtitle") == -1,
+                  "cc: CLOSED-CAPTIONS listed as subtitles marked not supported, none preselected", str(cc["qualities"]))
+            f = dl(cc, "cc video without the captions", ext="mp4")
+            if f:
+                verify_media(f, "cc", 180, False, 5.5, 6.5)
+            run_download(cc, "cc: the caption track: start refused", (cc["selected"]["video"], cc["selected"]["audio"], 0), "FAILED")
+            err = next((i.get("error") for i in listing() if i["id"] == cc["id"]), "")
+            check("CEA-608" in err and "not extracted" in err, "cc: the error names the closed captions", err)
+
+        # --- PeerTube page: the API lists WebVTT files that become subtitles
+        def pt_item(page_id: str, url: str, want_subs: list):
+            pg = ctx.new_page()
+            pg.goto(f"http://127.0.0.1:{page_port}/w/{page_id}?title=pt{page_id}&u={url}")
+            try:
+                pg.wait_for_function("document.title.includes('[')", timeout=20_000)
+            except Exception:
+                pass
+            tab = api("tabIdOf", f"title=pt{page_id}&")
+            it = wait_for(lambda: (lambda i: i if i and i["qualities"].get("subtitles") == want_subs else None)(
+                next((x for x in listing() if x["url"] == M + url and x["tabId"] == tab and x["state"] == 1), None)), 15)
+            pg.close()
+            check(bool(it), f"peertube {page_id}: listed with the subtitles {want_subs}", str(next((x["qualities"] for x in listing() if x["url"] == M + url and x["tabId"] == tab), None)))
+            return it
+
+        pt = pt_item("abc123", "ptv/index.m3u8", ["English", "Fran\u00e7ais"])
+        if pt:
+            f = dl(pt, "peertube captions: French", (pt["selected"]["video"], pt["selected"]["audio"], 1), ext="mp4")
+            if f:
+                check_embedded_subs(f, "peertube captions: French WebVTT file embedded", "fra", [(x, y, t) for (x, y, _), t in zip(SUBS_CUES, PT_CAPTIONS["fr"][1])])
+        # A language that the playlist has already (hlssubs: English, Deutsch) is not listed twice.
+        pt2 = pt_item("def456", SUBS_URL, ["English", "Deutsch", "Fran\u00e7ais"])
+        if pt2:
+            check(pt2["qualities"]["subtitles"].count("English") == 1, "peertube captions: English of the playlist is not repeated", str(pt2["qualities"]))
+
+        logs7 = api("logs", 5000)
+        errors = [l for l in logs7 if " - ERROR - " in l]
+        check(not errors, "streams3: no ERROR lines in the trace log", "\n    " + "\n    ".join(e[:300] for e in errors[:8]))
+        check(media_log["denied"] == denied3, "streams3: no request refused by the media origin", str(media_log["denied_urls"][-3:]))
+
+    streams3_sections()
     output_sections()
     separate_sections()
     new_sections()
