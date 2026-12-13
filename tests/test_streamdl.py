@@ -48,11 +48,12 @@ ap.add_argument("--only-rules", action="store_true", help="only the hide rules a
 ap.add_argument("--only-actions", action="store_true", help="only the toolbar button, context menu and shortcuts; implies --quick")
 ap.add_argument("--only-preview", action="store_true", help="only the thumbnails and the preview; implies --quick")
 ap.add_argument("--only-separate", action="store_true", help="only video and audio kept separate (two files); implies --quick")
+ap.add_argument("--only-streams3", action="store_true", help="only WebM DASH, WebVTT as MKV, closed captions and PeerTube captions; implies --quick")
 ap.add_argument("--only-mobile", action="store_true",
                 help="only Firefox for Android readiness: layout at 360 px with touch, guards for missing APIs; implies --quick")
 args = ap.parse_args()
 args.quick = args.quick or args.only_output or args.only_sites or args.only_rules or args.only_actions or args.only_preview or args.only_separate \
-    or args.only_mobile
+    or args.only_mobile or args.only_streams3
 
 FAILURES: list[str] = []
 
@@ -1195,7 +1196,7 @@ open(os.path.join(args.fixtures, "std", "iframes.m3u8"), "w").write("\n".join([
 print("fixtures:", args.fixtures, f"({sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(args.fixtures) for f in fs) // 1024} kB)")
 BIG_URL = "big/index.m3u8"
 big_dir = os.path.join(args.fixtures, "big")
-if not args.only_sites and not args.only_rules and not args.only_actions:
+if not args.only_sites and not args.only_rules and not args.only_actions and not args.only_streams3:
     print("generating the big fixture (about 300 MB, deleted at exit) ...", flush=True)
     make_big_fixture(big_dir)
     # A plain file of 60 s (about 45 MB) for the Range continuation after a restart.
@@ -1506,7 +1507,7 @@ with sync_playwright() as p:
     def listing():
         return sw.evaluate("() => globalThis.__streamdl.list()")
 
-    if args.quick and not args.only_sites and not args.only_rules and not args.only_actions:
+    if args.quick and not args.only_sites and not args.only_rules and not args.only_actions and not args.only_streams3:
         # Later sections need std and the DRM-marked MPD.
         for name, entry, n in [x for x in SCENARIOS if x[0] in ("std", "dashdrm")]:
             pg = ctx.new_page()
@@ -3840,6 +3841,194 @@ with sync_playwright() as p:
         check(not errors, "mobile: no ERROR lines in the trace log (except the expected closed save page)",
               "\n    " + "\n    ".join(e[:300] for e in errors[:8]))
 
+    def open_item(name: str, url: str):
+        """Loads the player page for `url`. Returns its item once it is fetched (IDLE)."""
+        pg = ctx.new_page()
+        pg.goto(f"http://127.0.0.1:{page_port}/page.html?title={name}&u={url}")
+        try:
+            pg.wait_for_function("document.title.includes('[')", timeout=20_000)
+        except Exception:
+            pass
+        it = wait_for(lambda: next((i for i in listing() if i["url"] == M + url and i["state"] == 1), None), 15)
+        pg.close()
+        check(bool(it), f"{name}: listed and fetched")
+        return it
+
+    def run_download(it, label: str, select=None, state: str = "COMPLETED", during=None):
+        """Starts `it` and waits for `state`. Returns the files saved by it."""
+        before = {d["id"] for d in api("downloads")}
+        if select is not None:
+            api("select", it["id"], *select)
+        api("start", it["id"])
+        if during:
+            during()
+        ok = wait_state(it["id"], state, 60_000)
+        check(ok, f"{label}: {state}", "" if ok else str(next((i.get("error") for i in listing() if i["id"] == it["id"]), "")))
+        new = wait_for(lambda: [d for d in api("downloads") if d["id"] not in before and d["state"] == "complete"], 10) or []
+        return [d["filename"] for d in new]
+
+    def streams3_sections():
+        """WebM DASH (template, SegmentBase with Cues, VP8 + Vorbis, AV1), WebVTT in MP4 as MKV, CEA-608 listing, PeerTube captions."""
+        print("\n=== WebM DASH, WebVTT in MP4 as MKV, closed captions, PeerTube captions")
+        api("clearLogs")
+        denied3 = media_log["denied"]
+        en_cues = [(a, b, t) for (a, b, _), t in zip(SUBS_CUES, DSUBS["en"][1])]
+
+        def dl(it, label: str, select=None, fmt=None, audio_only=None, ext=None):
+            """Sets tracks and output, checks the shown name, downloads. Returns the file."""
+            if select is not None:
+                api("select", it["id"], *select)
+            if fmt is not None or audio_only is not None:
+                api("output", it["id"], fmt, audio_only)
+            shown = api("get", it["id"])["fileName"]
+            if ext:
+                check(shown.endswith("." + ext), f"{label}: the name shows .{ext} before the download", shown)
+            files = run_download(it, label)
+            check(len(files) == 1, f"{label}: one file saved", str([os.path.basename(f) for f in files]))
+            if ext and files:
+                # The path in the downloads directory is a UUID (blob URL). The saved name is in the item.
+                saved = api("get", it["id"])["fileName"]
+                check(saved.endswith("." + ext), f"{label}: saved as .{ext}", saved)
+            return files[0] if files else None
+
+        def codecs_of(path: str) -> list:
+            return [s_["codec_name"] for s_ in probe(path).get("streams", []) if s_["codec_type"] in ("video", "audio")]
+
+        # --- WebM with SegmentTemplate: VP9 + Opus, 10 segments of 1 s (chunked remux, the init segment goes before each piece)
+        wm = open_item("dashwebm", "dashwebm/manifest.mpd")
+        if wm:
+            q = wm["qualities"]
+            check(len(q["video"]) == 1 and q["audio"][0].startswith("opus") and q["audio"][-1] == "None" and q["subtitles"] == ["en"],
+                  "dashwebm: one VP9 quality, Opus audio, the WebVTT file as subtitle", str(q))
+            check(wm["output"]["format"] == "mp4" and wm["output"]["mkvCodecs"] == [] and not wm["output"]["mkvAuto"],
+                  "dashwebm: VP9 and Opus go into MP4 (no MKV advice)", str(wm["output"]))
+            v, a = wm["selected"]["video"], wm["selected"]["audio"]
+            f = dl(wm, "dashwebm MP4 (VP9 + Opus)", ext="mp4")
+            if f:
+                verify_media(f, "dashwebm MP4 (10 x 1 s WebM segments)", 180, True, 9.5, 10.5, OPUS_NOISE)
+                check(codecs_of(f) == ["vp9", "opus"], "dashwebm MP4: codecs copied (vp9, opus)", str(codecs_of(f)))
+                verify_continuous(f, "dashwebm MP4", 250)
+            f = dl(wm, "dashwebm MKV + en", (v, a, 0), "mkv", ext="mkv")
+            if f:
+                verify_mkv(f, "dashwebm MKV (pieces joined)", 180, ["vp9", "opus"], 9.5, 10.5, OPUS_NOISE)
+                verify_continuous(f, "dashwebm MKV", 250)
+                check_embedded_subs(f, "dashwebm MKV (en as text track)", "eng", en_cues, "subrip")
+            f = dl(wm, "dashwebm audio only", (v, a, -1), "mp4", True, ext="mka")
+            if f:
+                verify_audio_only(f, "dashwebm audio only (Opus in Matroska)", "opus", 9.5, 10.5, OPUS_NOISE)
+            check(scratch_empty() == [], "dashwebm: scratch removed")
+
+        # --- WebM with SegmentBase: the Cues give the clusters (ranges of video.webm and audio.webm)
+        sb = open_item("dashwebmsb", "dashwebmsb/manifest.mpd")
+        if sb:
+            n0 = len(media_log["ranges"])
+            f = dl(sb, "dashwebmsb MP4 (SegmentBase, Cues index)", ext="mp4")
+            if f:
+                verify_media(f, "dashwebmsb MP4 (10 clusters of 1 s)", 180, True, 9.5, 10.5, OPUS_NOISE)
+                check(codecs_of(f) == ["vp9", "opus"], "dashwebmsb MP4: codecs copied (vp9, opus)", str(codecs_of(f)))
+                verify_continuous(f, "dashwebmsb MP4", 250)
+            got = [r for p_, r in media_log["ranges"][n0:] if p_.startswith("/dashwebmsb/") and r]
+            check(len(got) >= 20, "dashwebmsb: index, init and each cluster were read as byte ranges", f"{len(got)} ranges")
+            f = dl(sb, "dashwebmsb MKV", fmt="mkv", ext="mkv")
+            if f:
+                verify_mkv(f, "dashwebmsb MKV", 180, ["vp9", "opus"], 9.5, 10.5, OPUS_NOISE)
+
+        # --- VP8 + Vorbis: MP4 players mostly cannot play them, so the default is MKV and the popup says so
+        v8 = open_item("dashvp8", "dashvp8/manifest.mpd")
+        if v8:
+            o = v8["output"]
+            check(o["format"] == "mkv" and o["mkvAuto"] and o["mkvCodecs"] == ["VP8", "Vorbis"] and v8["fileName"].endswith(".mkv"),
+                  "dashvp8: MKV is the default container (VP8, Vorbis) and the name shows .mkv", f"{o} {v8['fileName']}")
+            pp = popup(-1)
+            pp.locator("#view-all").click()
+            e = entry(pp, v8["id"])
+            note = (e.locator(".error").text_content() or "") if e.locator(".error").is_visible() else ""
+            check("VP8 + Vorbis" in note and "MKV" in note, "dashvp8: the popup tells why the file is MKV", note)
+            check(e.locator(".q-format").input_value() == "mkv", "dashvp8: the format picker shows MKV", e.locator(".q-format").input_value())
+            pp.close()
+            f = dl(v8, "dashvp8 default (MKV)", ext="mkv")
+            if f:
+                verify_mkv(f, "dashvp8 MKV (VP8 + Vorbis copied)", 180, ["vp8", "vorbis"], 5.5, 6.5)
+            api("output", v8["id"], "mp4")
+            o = api("get", v8["id"])["output"]
+            check(o["format"] == "mp4" and not o["mkvAuto"] and o["mkvCodecs"] == ["VP8", "Vorbis"], "dashvp8: a chosen MP4 stays MP4", str(o))
+            pp = popup(-1)
+            pp.locator("#view-all").click()
+            note = (entry(pp, v8["id"]).locator(".error").text_content() or "")
+            check("MKV is the better choice" in note, "dashvp8: with MP4 chosen the popup advises MKV", note)
+            pp.close()
+            f = dl(v8, "dashvp8 chosen MP4", ext="mp4")
+            if f:
+                check(codecs_of(f) == ["vp8", "vorbis"], "dashvp8 MP4: codecs copied (vp8, vorbis)", str(codecs_of(f)))
+
+        # --- AV1 + Opus
+        a1 = open_item("dashav1", "dashav1/manifest.mpd")
+        if a1:
+            f = dl(a1, "dashav1 MP4 (AV1 + Opus)", ext="mp4")
+            if f:
+                verify_media(f, "dashav1 MP4", 90, True, 3.5, 4.5, OPUS_NOISE)
+                check(codecs_of(f) == ["av1", "opus"], "dashav1 MP4: codecs copied (av1, opus)", str(codecs_of(f)))
+
+        # --- WebVTT in MP4 (wvtt) as MKV: the item of the subtitle section (it: segments, pt: one file with identifiers)
+        if ds:
+            v, a = ds["selected"]["video"], ds["selected"]["audio"]
+            for k, lang in ((4, "it"), (5, "pt")):
+                f = dl(ds, f"dashsubs {lang} (wvtt) MKV", (v, a, k), "mkv", ext="mkv")
+                if f:
+                    check_embedded_subs(f, f"dashsubs {lang} (wvtt) MKV", DSUBS_LANG[lang],
+                                        [(x, y, t) for (x, y, _), t in zip(SUBS_CUES, DSUBS[lang][1])], "subrip")
+
+        # --- CEA-608: listed as not supported, the video downloads without it
+        cc = open_item("cc", "cc/master.m3u8")
+        if cc:
+            check(cc["qualities"].get("subtitles") == ["English (CEA-608) [not supported]", "Espanol (CEA-608) [not supported]"] and cc["selected"].get("subtitle") == -1,
+                  "cc: CLOSED-CAPTIONS listed as subtitles marked not supported, none preselected", str(cc["qualities"]))
+            f = dl(cc, "cc video without the captions", ext="mp4")
+            if f:
+                verify_media(f, "cc", 180, False, 5.5, 6.5)
+            run_download(cc, "cc: the caption track: start refused", (cc["selected"]["video"], cc["selected"]["audio"], 0), "FAILED")
+            err = next((i.get("error") for i in listing() if i["id"] == cc["id"]), "")
+            check("CEA-608" in err and "not extracted" in err, "cc: the error names the closed captions", err)
+
+        # --- PeerTube page: the API lists WebVTT files that become subtitles
+        def pt_item(page_id: str, url: str, want_subs: list):
+            pg = ctx.new_page()
+            pg.goto(f"http://127.0.0.1:{page_port}/w/{page_id}?title=pt{page_id}&u={url}")
+            try:
+                pg.wait_for_function("document.title.includes('[')", timeout=20_000)
+            except Exception:
+                pass
+            tab = api("tabIdOf", f"title=pt{page_id}&")
+            it = wait_for(lambda: (lambda i: i if i and i["qualities"].get("subtitles") == want_subs else None)(
+                next((x for x in listing() if x["url"] == M + url and x["tabId"] == tab and x["state"] == 1), None)), 15)
+            pg.close()
+            check(bool(it), f"peertube {page_id}: listed with the subtitles {want_subs}", str(next((x["qualities"] for x in listing() if x["url"] == M + url and x["tabId"] == tab), None)))
+            return it
+
+        pt = pt_item("abc123", "ptv/index.m3u8", ["English", "Fran\u00e7ais"])
+        if pt:
+            f = dl(pt, "peertube captions: French", (pt["selected"]["video"], pt["selected"]["audio"], 1), ext="mp4")
+            if f:
+                check_embedded_subs(f, "peertube captions: French WebVTT file embedded", "fra", [(x, y, t) for (x, y, _), t in zip(SUBS_CUES, PT_CAPTIONS["fr"][1])])
+        # A language that the playlist has already (hlssubs: English, Deutsch) is not listed twice.
+        pt2 = pt_item("def456", SUBS_URL, ["English", "Deutsch", "Fran\u00e7ais"])
+        if pt2:
+            check(pt2["qualities"]["subtitles"].count("English") == 1, "peertube captions: English of the playlist is not repeated", str(pt2["qualities"]))
+
+        logs7 = api("logs", 5000)
+        errors = [l for l in logs7 if " - ERROR - " in l]
+        check(not errors, "streams3: no ERROR lines in the trace log", "\n    " + "\n    ".join(e[:300] for e in errors[:8]))
+        check(media_log["denied"] == denied3, "streams3: no request refused by the media origin", str(media_log["denied_urls"][-3:]))
+
+    if args.only_streams3:
+        ds = open_item("dashsubs", "dashsubs/manifest.mpd")
+        streams3_sections()
+        ctx.close()
+        shutil.rmtree(profile, ignore_errors=True)
+        shutil.rmtree(dl_dir, ignore_errors=True)
+        print("\n" + ("ALL PASSED" if not FAILURES else f"{len(FAILURES)} FAILED:\n  - " + "\n  - ".join(FAILURES)))
+        sys.exit(1 if FAILURES else 0)
+
     if args.only_mobile:
         mobile_sections()
         ctx.close()
@@ -4257,32 +4446,6 @@ with sync_playwright() as p:
     api("clearLogs")
     denied2 = media_log["denied"]
 
-    def open_item(name: str, url: str):
-        """Loads the player page for `url`. Returns its item once it is fetched (IDLE)."""
-        pg = ctx.new_page()
-        pg.goto(f"http://127.0.0.1:{page_port}/page.html?title={name}&u={url}")
-        try:
-            pg.wait_for_function("document.title.includes('[')", timeout=20_000)
-        except Exception:
-            pass
-        it = wait_for(lambda: next((i for i in listing() if i["url"] == M + url and i["state"] == 1), None), 15)
-        pg.close()
-        check(bool(it), f"{name}: listed and fetched")
-        return it
-
-    def run_download(it, label: str, select=None, state: str = "COMPLETED", during=None):
-        """Starts `it` and waits for `state`. Returns the files saved by it."""
-        before = {d["id"] for d in api("downloads")}
-        if select is not None:
-            api("select", it["id"], *select)
-        api("start", it["id"])
-        if during:
-            during()
-        ok = wait_state(it["id"], state, 60_000)
-        check(ok, f"{label}: {state}", "" if ok else str(next((i.get("error") for i in listing() if i["id"] == it["id"]), "")))
-        new = wait_for(lambda: [d for d in api("downloads") if d["id"] not in before and d["state"] == "complete"], 10) or []
-        return [d["filename"] for d in new]
-
     ds = open_item("dashsubs", "dashsubs/manifest.mpd")
     if ds:
         check(ds["qualities"].get("subtitles") == ["en", "de", "fr", "es", "it", "pt", "sv [not supported]"] and ds["selected"].get("subtitle") == -1,
@@ -4328,157 +4491,6 @@ with sync_playwright() as p:
     errors = [l for l in logs6 if " - ERROR - " in l]
     check(not errors, "dash subtitles/live: no ERROR lines in the trace log", "\n    " + "\n    ".join(e[:300] for e in errors[:8]))
     check(media_log["denied"] == denied2, "dash subtitles/live: no request refused by the media origin", str(media_log["denied_urls"][-3:]))
-
-    def streams3_sections():
-        """WebM DASH (template, SegmentBase with Cues, VP8 + Vorbis, AV1), WebVTT in MP4 as MKV, CEA-608 listing, PeerTube captions."""
-        print("\n=== WebM DASH, WebVTT in MP4 as MKV, closed captions, PeerTube captions")
-        api("clearLogs")
-        denied3 = media_log["denied"]
-        en_cues = [(a, b, t) for (a, b, _), t in zip(SUBS_CUES, DSUBS["en"][1])]
-
-        def dl(it, label: str, select=None, fmt=None, audio_only=None, ext=None):
-            """Sets tracks and output, checks the shown name, downloads. Returns the file."""
-            if select is not None:
-                api("select", it["id"], *select)
-            if fmt is not None or audio_only is not None:
-                api("output", it["id"], fmt, audio_only)
-            shown = api("get", it["id"])["fileName"]
-            if ext:
-                check(shown.endswith("." + ext), f"{label}: the name shows .{ext} before the download", shown)
-            files = run_download(it, label)
-            check(len(files) == 1, f"{label}: one file saved", str([os.path.basename(f) for f in files]))
-            if ext and files:
-                check(files[0].endswith("." + ext), f"{label}: saved as .{ext}", files[0])
-            return files[0] if files else None
-
-        def codecs_of(path: str) -> list:
-            return [s_["codec_name"] for s_ in probe(path).get("streams", []) if s_["codec_type"] in ("video", "audio")]
-
-        # --- WebM with SegmentTemplate: VP9 + Opus, 10 segments of 1 s (chunked remux, the init segment goes before each piece)
-        wm = open_item("dashwebm", "dashwebm/manifest.mpd")
-        if wm:
-            q = wm["qualities"]
-            check(len(q["video"]) == 1 and q["audio"][0].startswith("opus") and q["audio"][-1] == "None" and q["subtitles"] == ["en"],
-                  "dashwebm: one VP9 quality, Opus audio, the WebVTT file as subtitle", str(q))
-            check(wm["output"]["format"] == "mp4" and wm["output"]["mkvCodecs"] == [] and not wm["output"]["mkvAuto"],
-                  "dashwebm: VP9 and Opus go into MP4 (no MKV advice)", str(wm["output"]))
-            v, a = wm["selected"]["video"], wm["selected"]["audio"]
-            f = dl(wm, "dashwebm MP4 (VP9 + Opus)", ext="mp4")
-            if f:
-                verify_media(f, "dashwebm MP4 (10 x 1 s WebM segments)", 180, True, 9.5, 10.5, OPUS_NOISE)
-                check(codecs_of(f) == ["vp9", "opus"], "dashwebm MP4: codecs copied (vp9, opus)", str(codecs_of(f)))
-                verify_continuous(f, "dashwebm MP4", 250)
-            f = dl(wm, "dashwebm MKV + en", (v, a, 0), "mkv", ext="mkv")
-            if f:
-                verify_mkv(f, "dashwebm MKV (pieces joined)", 180, ["vp9", "opus"], 9.5, 10.5, OPUS_NOISE)
-                verify_continuous(f, "dashwebm MKV", 250)
-                check_embedded_subs(f, "dashwebm MKV (en as text track)", "eng", en_cues, "subrip")
-            f = dl(wm, "dashwebm audio only", (v, a, -1), "mp4", True, ext="mka")
-            if f:
-                verify_audio_only(f, "dashwebm audio only (Opus in Matroska)", "opus", 9.5, 10.5, OPUS_NOISE)
-            check(scratch_empty() == [], "dashwebm: scratch removed")
-
-        # --- WebM with SegmentBase: the Cues give the clusters (ranges of video.webm and audio.webm)
-        sb = open_item("dashwebmsb", "dashwebmsb/manifest.mpd")
-        if sb:
-            n0 = len(media_log["ranges"])
-            f = dl(sb, "dashwebmsb MP4 (SegmentBase, Cues index)", ext="mp4")
-            if f:
-                verify_media(f, "dashwebmsb MP4 (10 clusters of 1 s)", 180, True, 9.5, 10.5, OPUS_NOISE)
-                check(codecs_of(f) == ["vp9", "opus"], "dashwebmsb MP4: codecs copied (vp9, opus)", str(codecs_of(f)))
-                verify_continuous(f, "dashwebmsb MP4", 250)
-            got = [r for p_, r in media_log["ranges"][n0:] if p_.startswith("/dashwebmsb/") and r]
-            check(len(got) >= 20, "dashwebmsb: index, init and each cluster were read as byte ranges", f"{len(got)} ranges")
-            f = dl(sb, "dashwebmsb MKV", fmt="mkv", ext="mkv")
-            if f:
-                verify_mkv(f, "dashwebmsb MKV", 180, ["vp9", "opus"], 9.5, 10.5, OPUS_NOISE)
-
-        # --- VP8 + Vorbis: MP4 players mostly cannot play them, so the default is MKV and the popup says so
-        v8 = open_item("dashvp8", "dashvp8/manifest.mpd")
-        if v8:
-            o = v8["output"]
-            check(o["format"] == "mkv" and o["mkvAuto"] and o["mkvCodecs"] == ["VP8", "Vorbis"] and v8["fileName"].endswith(".mkv"),
-                  "dashvp8: MKV is the default container (VP8, Vorbis) and the name shows .mkv", f"{o} {v8['fileName']}")
-            pp = popup(-1)
-            pp.locator("#view-all").click()
-            e = entry(pp, v8["id"])
-            note = (e.locator(".error").text_content() or "") if e.locator(".error").is_visible() else ""
-            check("VP8 + Vorbis" in note and "MKV" in note, "dashvp8: the popup tells why the file is MKV", note)
-            check(e.locator(".q-format").input_value() == "mkv", "dashvp8: the format picker shows MKV", e.locator(".q-format").input_value())
-            pp.close()
-            f = dl(v8, "dashvp8 default (MKV)", ext="mkv")
-            if f:
-                verify_mkv(f, "dashvp8 MKV (VP8 + Vorbis copied)", 180, ["vp8", "vorbis"], 5.5, 6.5)
-            api("output", v8["id"], "mp4")
-            o = api("get", v8["id"])["output"]
-            check(o["format"] == "mp4" and not o["mkvAuto"] and o["mkvCodecs"] == ["VP8", "Vorbis"], "dashvp8: a chosen MP4 stays MP4", str(o))
-            pp = popup(-1)
-            pp.locator("#view-all").click()
-            note = (entry(pp, v8["id"]).locator(".error").text_content() or "")
-            check("MKV is the better choice" in note, "dashvp8: with MP4 chosen the popup advises MKV", note)
-            pp.close()
-            f = dl(v8, "dashvp8 chosen MP4", ext="mp4")
-            if f:
-                check(codecs_of(f) == ["vp8", "vorbis"], "dashvp8 MP4: codecs copied (vp8, vorbis)", str(codecs_of(f)))
-
-        # --- AV1 + Opus
-        a1 = open_item("dashav1", "dashav1/manifest.mpd")
-        if a1:
-            f = dl(a1, "dashav1 MP4 (AV1 + Opus)", ext="mp4")
-            if f:
-                verify_media(f, "dashav1 MP4", 90, True, 3.5, 4.5, OPUS_NOISE)
-                check(codecs_of(f) == ["av1", "opus"], "dashav1 MP4: codecs copied (av1, opus)", str(codecs_of(f)))
-
-        # --- WebVTT in MP4 (wvtt) as MKV: the item of the subtitle section (it: segments, pt: one file with identifiers)
-        if ds:
-            v, a = ds["selected"]["video"], ds["selected"]["audio"]
-            for k, lang in ((4, "it"), (5, "pt")):
-                f = dl(ds, f"dashsubs {lang} (wvtt) MKV", (v, a, k), "mkv", ext="mkv")
-                if f:
-                    check_embedded_subs(f, f"dashsubs {lang} (wvtt) MKV", DSUBS_LANG[lang],
-                                        [(x, y, t) for (x, y, _), t in zip(SUBS_CUES, DSUBS[lang][1])], "subrip")
-
-        # --- CEA-608: listed as not supported, the video downloads without it
-        cc = open_item("cc", "cc/master.m3u8")
-        if cc:
-            check(cc["qualities"].get("subtitles") == ["English (CEA-608) [not supported]", "Espanol (CEA-608) [not supported]"] and cc["selected"].get("subtitle") == -1,
-                  "cc: CLOSED-CAPTIONS listed as subtitles marked not supported, none preselected", str(cc["qualities"]))
-            f = dl(cc, "cc video without the captions", ext="mp4")
-            if f:
-                verify_media(f, "cc", 180, False, 5.5, 6.5)
-            run_download(cc, "cc: the caption track: start refused", (cc["selected"]["video"], cc["selected"]["audio"], 0), "FAILED")
-            err = next((i.get("error") for i in listing() if i["id"] == cc["id"]), "")
-            check("CEA-608" in err and "not extracted" in err, "cc: the error names the closed captions", err)
-
-        # --- PeerTube page: the API lists WebVTT files that become subtitles
-        def pt_item(page_id: str, url: str, want_subs: list):
-            pg = ctx.new_page()
-            pg.goto(f"http://127.0.0.1:{page_port}/w/{page_id}?title=pt{page_id}&u={url}")
-            try:
-                pg.wait_for_function("document.title.includes('[')", timeout=20_000)
-            except Exception:
-                pass
-            tab = api("tabIdOf", f"title=pt{page_id}&")
-            it = wait_for(lambda: (lambda i: i if i and i["qualities"].get("subtitles") == want_subs else None)(
-                next((x for x in listing() if x["url"] == M + url and x["tabId"] == tab and x["state"] == 1), None)), 15)
-            pg.close()
-            check(bool(it), f"peertube {page_id}: listed with the subtitles {want_subs}", str(next((x["qualities"] for x in listing() if x["url"] == M + url and x["tabId"] == tab), None)))
-            return it
-
-        pt = pt_item("abc123", "ptv/index.m3u8", ["English", "Fran\u00e7ais"])
-        if pt:
-            f = dl(pt, "peertube captions: French", (pt["selected"]["video"], pt["selected"]["audio"], 1), ext="mp4")
-            if f:
-                check_embedded_subs(f, "peertube captions: French WebVTT file embedded", "fra", [(x, y, t) for (x, y, _), t in zip(SUBS_CUES, PT_CAPTIONS["fr"][1])])
-        # A language that the playlist has already (hlssubs: English, Deutsch) is not listed twice.
-        pt2 = pt_item("def456", SUBS_URL, ["English", "Deutsch", "Fran\u00e7ais"])
-        if pt2:
-            check(pt2["qualities"]["subtitles"].count("English") == 1, "peertube captions: English of the playlist is not repeated", str(pt2["qualities"]))
-
-        logs7 = api("logs", 5000)
-        errors = [l for l in logs7 if " - ERROR - " in l]
-        check(not errors, "streams3: no ERROR lines in the trace log", "\n    " + "\n    ".join(e[:300] for e in errors[:8]))
-        check(media_log["denied"] == denied3, "streams3: no request refused by the media origin", str(media_log["denied_urls"][-3:]))
 
     streams3_sections()
     output_sections()
