@@ -22,7 +22,11 @@ that passes unattended; a step is not done before that.
 - [x] DASH `wvtt` (WebVTT in MP4): samples (`vttc`) read from the fragments, a cue split at a fragment boundary joined;
   into MP4 (tx3g) and MKV. Tests: dashsubs (segments `it`, one file `pt`, MKV). The fixtures are written by the test
   script (ffmpeg cannot write `wvtt` in MP4). Not checked on a real site yet (Shaka demo Angel One). (2026-12-09)
-- [ ] Subtitles of live MPDs.
+- [x] Subtitles of live streams: HLS WebVTT rendition (sliding window) and DASH text sets (WebVTT, wvtt, TTML) of a
+  dynamic MPD. The subtitle playlist is read with the video playlist and each segment is kept at once, as the window
+  drops it; cue times move by the start of the recording; MP4 (tx3g) and MKV. Tests: `tests/test_streamdl.py
+  --only-live-subs` (livesubs: ENDLIST in MP4 and MKV, user stop; dashlive subs: WebVTT and wvtt). (2026-12-13)
+- [ ] Live subtitles: one more subtitle read after Stop, and the subtitle playlist that ends later than the video.
 - [x] WebM DASH: SegmentTemplate (EBML init segment before each piece) and SegmentBase with the Matroska Cues as index
   (ranges per cluster); VP9/AV1/Opus into MP4 or MKV, VP8/Vorbis default to MKV with a note in the popup; no
   re-encoding. Tests: dashwebm, dashwebmsb, dashvp8, dashav1; `tests/test_firefox.py --fmt dashwebm`. (2026-12-09)

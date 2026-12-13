@@ -30,6 +30,9 @@ the media you download.
 - HLS closed captions (CEA-608/708, `EXT-X-MEDIA TYPE=CLOSED-CAPTIONS`) are listed as "[not supported]": they are
   inside the video data and are not extracted. PeerTube: the captions that its API lists
   (`/api/v1/videos/<id>/captions`, WebVTT files) are offered as subtitles (site rule field `captions`).
+- Subtitles of live recordings (HLS WebVTT rendition, DASH text sets of a dynamic MPD): the selected track is read at each
+  refresh and its cues are put on the timeline of the recording, once each, also after the window has slid. They go into
+  the MP4 (tx3g) or MKV like the subtitles of a normal stream.
 - Subtitles embedded in the MP4 as a tx3g text track (plays in VLC, mpv, ffmpeg, QuickTime); a `.vtt` next to the
   video only when embedding fails.
 - Output format MP4 or MKV (option "Output format of streams", and for each item in the popup). MKV holds codecs that
