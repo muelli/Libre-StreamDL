@@ -90,7 +90,7 @@ jobs:
 
   e2e-firefox:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -115,6 +115,27 @@ jobs:
         run: ./build-chrome.sh firefox
       - name: End-to-end test (HLS ts)
         run: uv run tests/test_firefox.py --ext .output-test/firefox-mv2 --fmt ts --segments 6
+      - name: End-to-end test (HLS fMP4)
+        if: ${{ !cancelled() }}
+        run: uv run tests/test_firefox.py --ext .output-test/firefox-mv2 --fmt fmp4 --segments 6
+      - name: End-to-end test (separate video and audio)
+        if: ${{ !cancelled() }}
+        run: uv run tests/test_firefox.py --ext .output-test/firefox-mv2 --fmt av --segments 6
+      - name: End-to-end test (AES-128)
+        if: ${{ !cancelled() }}
+        run: uv run tests/test_firefox.py --ext .output-test/firefox-mv2 --fmt aes --segments 6
+      - name: End-to-end test (DASH)
+        if: ${{ !cancelled() }}
+        run: uv run tests/test_firefox.py --ext .output-test/firefox-mv2 --fmt dash --segments 6
+      - name: End-to-end test (DASH SegmentBase)
+        if: ${{ !cancelled() }}
+        run: uv run tests/test_firefox.py --ext .output-test/firefox-mv2 --fmt dashsb --segments 6
+      - name: End-to-end test (WebM DASH)
+        if: ${{ !cancelled() }}
+        run: uv run tests/test_firefox.py --ext .output-test/firefox-mv2 --fmt dashwebm --segments 6
+      - name: End-to-end test (page-side detection)
+        if: ${{ !cancelled() }}
+        run: uv run tests/test_firefox.py --ext .output-test/firefox-mv2 --fmt detect --segments 6
       - name: End-to-end test (controls, popup, options)
         if: ${{ !cancelled() }}
         run: uv run tests/test_firefox.py --ext .output-test/firefox-mv2 --fmt control --segments 20
