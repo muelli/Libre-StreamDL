@@ -241,6 +241,8 @@ export class Loader {
   protected subtitleData = new Map<string, Uint8Array>();
   /** The selected subtitle belongs to a live recording: cues before the video start are cut, a lost segment is skipped. */
   protected subtitleLive = false;
+  /** Live: media time (seconds) of the start of the presentation, for subtitle times that count from there (DASH: the PTO). */
+  protected subtitleBase = 0;
   /** Input timestamp (seconds) that is 0 in the output video. Subtitle times move by this value. */
   protected videoOrigin = 0;
 
@@ -1215,7 +1217,13 @@ export class Loader {
           throw e;
         Log(LogType.WARN, "#loader", "live subtitle segment lost: " + s.url + ": " + (e?.message ?? e));
       }
-    return origin => mergeWebVtt(texts, origin, used.map(s => s.offset ?? 0), !this.subtitleLive);
+    // A live recording starts in the middle of the stream. Cue times without a time map count from the stream start.
+    return origin => mergeWebVtt(texts, origin, used.map(s => (s.offset ?? 0) - this.liveShift(origin)), !this.subtitleLive);
+  }
+
+  /** Seconds that a live recording starts after the start of the stream, as subtitle times see it. 0 otherwise. */
+  protected liveShift(origin: number): number {
+    return this.subtitleLive ? origin - this.subtitleBase : 0;
   }
 
   /** Bytes of a subtitle segment: kept from the live recording, else fetched now. */

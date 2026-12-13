@@ -404,8 +404,8 @@ export class MPDLoader extends Loader {
         const main = kids(as, "Role").some(r => r.getAttribute("value") === "main");
         for (const r of kids(as, "Representation")) {
           const kind = kindOf(as, r);
-          if (kind === "other" || (kind === "text" && clock)) {
-            Log(LogType.TRACE, "#mpd", "skipped AdaptationSet " + (as.getAttribute("id") ?? "") + " (" + (inherit([r, as], "mimeType") ?? as.getAttribute("contentType") ?? "?") + "): " + (kind === "text" ? "subtitles of a live MPD" : "not video, audio or text"));
+          if (kind === "other") {
+            Log(LogType.TRACE, "#mpd", "skipped AdaptationSet " + (as.getAttribute("id") ?? "") + " (" + (inherit([r, as], "mimeType") ?? as.getAttribute("contentType") ?? "?") + "): not video, audio or text");
             break;
           }
           const codecs = inherit([r, as], "codecs") ?? "";
@@ -706,6 +706,7 @@ export class MPDLoader extends Loader {
         track.unsupported = `the subtitle format (mimeType "${t.rep.mime}", codecs "${t.rep.codecs}") is not supported.`;
       }
       this.textFormats.set(track, format);
+      this.repOf.set(track, t.rep);
       this.subtitleTracks.push(track);
     }
   }
@@ -722,24 +723,34 @@ export class MPDLoader extends Loader {
     for (const s of track.segments) {
       if (s.duration === undefined && format !== "wvtt")
         continue;   // stpp init segment: no samples (wvtt: it has the timescale)
-      const res = await safeFetch(s.url, this.referer, s.range ? { headers: { Range: `bytes=${s.range.start}-${s.range.end}` } } : undefined);
+      let bytes: Uint8Array;
+      try {
+        bytes = await this.subtitleBytes(s);
+      } catch (e) {
+        if (!this.subtitleLive)
+          throw e;
+        Log(LogType.WARN, "#mpd", "live subtitle segment lost: " + s.url);
+        continue;
+      }
       if (format === "wvtt") {
-        const bytes = new Uint8Array(await res.arrayBuffer());
         timescale = initTimescale(bytes) ?? timescale;
         if (s.duration !== undefined)   // the init segment has no samples
           cues.push(...wvttCues(bytes, timescale).map(c => ({ ...c, start: c.start + (s.offset ?? 0), end: c.end + (s.offset ?? 0) })));
         continue;
       }
-      const docs = format === "stpp" ? stppDocuments(new Uint8Array(await res.arrayBuffer())) : [await res.text()];
+      const docs = format === "stpp" ? stppDocuments(bytes) : [new TextDecoder().decode(bytes)];
       for (const d of docs) {
         vtts.push(ttmlToVtt(d));
         shifts.push(s.offset ?? 0);
       }
     }
-    // The cues have no time map, so the video origin does not apply.
+    // The cues have no time map. Their times count from the Period start. A live recording starts later (`liveShift`).
     if (format === "wvtt")
-      return () => wvttVtt(cues);
-    return () => mergeWebVtt(vtts, 0, shifts);
+      return origin => {
+        const by = this.liveShift(origin);
+        return wvttVtt(cues.map(c => ({ ...c, start: Math.max(0, c.start - by), end: c.end - by })).filter(c => c.end > 0));
+      };
+    return origin => mergeWebVtt(vtts, 0, shifts.map(x => x - this.liveShift(origin)), !this.subtitleLive);
   }
 
   // ---- live ------------------------------------------------------------------------------------------------------
@@ -781,10 +792,20 @@ export class MPDLoader extends Loader {
     this.refreshUrl = location;
     const periods = await this.periods(mpd, finalUrl, clock);
     const added: string[] = [];
-    for (const track of [this.videoTrack, this.audioTrack]) {
+    const text = this.subtitleTracks[this.subtitleSelected];
+    const textLike = text && !text.unsupported ? this.repOf.get(text) : undefined;
+    if (initial) {
+      this.subtitleData.clear();
+      this.subtitleLive = !!textLike;
+      this.subtitleBase = (this.videoTrack && this.repOf.get(this.videoTrack)?.pto) || 0;
+    }
+    /** Presentation time of the first video segment of the recording: the subtitle starts there. */
+    let videoStart = -Infinity;
+    for (const track of [this.videoTrack, this.audioTrack, ...(textLike ? [text] : [])]) {
       const like = track && this.repOf.get(track);
       if (!like)
         continue;
+      const isText = track === text;
       const segments = this.continued(periods, like).segments;
       let state = this.liveTracks.get(track);
       if (initial || !state) {
@@ -794,7 +815,15 @@ export class MPDLoader extends Loader {
       }
       let fresh = segments.filter(s => !state!.seen.has(keyOf(s)));
       const media = fresh.filter(s => s.duration !== undefined);
-      if (initial && !this.fromStart && dynamic && media.length > LIVE_EDGE_SEGMENTS) {
+      if (initial && !this.fromStart && dynamic && isText) {
+        // The subtitle covers the video span. A segment that ends before it is not read. A file without segments stays.
+        const cut = media.find(s => !s.duration || (s.time ?? Infinity) + s.duration > videoStart);
+        const at = cut ? fresh.indexOf(cut) : fresh.length;
+        const init = fresh.slice(0, at).filter(s => s.duration === undefined).at(-1);
+        for (const s of fresh.slice(0, at))
+          state.seen.add(keyOf(s));
+        fresh = [...(init ? [init] : []), ...fresh.slice(at)];
+      } else if (initial && !this.fromStart && dynamic && media.length > LIVE_EDGE_SEGMENTS) {
         // Start at the live edge. The init segment before the first kept segment stays.
         const cut = fresh.indexOf(media[media.length - LIVE_EDGE_SEGMENTS]);
         const init = fresh.slice(0, cut).filter(s => s.duration === undefined).at(-1);
@@ -802,10 +831,12 @@ export class MPDLoader extends Loader {
           state.seen.add(keyOf(s));
         fresh = [...(init ? [init] : []), ...fresh.slice(cut)];
       }
+      if (initial && track === this.videoTrack)
+        videoStart = fresh.find(s => s.duration !== undefined)?.time ?? -Infinity;
       if (initial)
-        Log(LogType.TRACE, "#mpd", `live: the recording starts ${this.fromStart ? "at the start of the window" : "at the live edge"} (${fresh.filter(s => s.duration !== undefined).length} of ${media.length} segments)`);
+        Log(LogType.TRACE, "#mpd", `live: the recording starts ${this.fromStart ? "at the start of the window" : "at the live edge"} (${fresh.filter(s => s.duration !== undefined).length} of ${media.length} segments${isText ? ", subtitle" : ""})`);
       const firstMedia = fresh.find(s => s.duration !== undefined);
-      if (firstMedia && state.period !== undefined) {
+      if (!isText && firstMedia && state.period !== undefined) {
         const period = this.periodOf.get(firstMedia) ?? 0;
         if (period !== state.period)
           firstMedia.discontinuity = true;
@@ -824,8 +855,12 @@ export class MPDLoader extends Loader {
             this.liveSeconds += s.duration;
         }
         track.segments.push(s);
-        added.push(s.url);
+        if (!isText)
+          added.push(s.url);
       }
+      // The MPD drops old segments, so the subtitle segments are read now.
+      if (isText)
+        await this.prefetchSubtitle(fresh);
     }
     if (added.length > 0)
       this.lastNew = Date.now();

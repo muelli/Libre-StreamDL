@@ -747,6 +747,25 @@ def make_dash2_fixtures(d: str) -> None:
     open(os.path.join(d, DASH2_KEY), "w").write("ok")
 
 
+DLS_KEY = ".done-dashlivesubs1"
+
+
+def make_dashlivesubs_fixtures(d: str) -> None:
+    """Subtitle segments for the MPD dashlive/subs.mpd: dsub-N.vtt (WebVTT) and dsub_init.mp4 + dsub-N.m4s (wvtt) for the 1 s segment N."""
+    if os.path.exists(os.path.join(d, DLS_KEY)):
+        return
+    dd = os.path.join(d, "dashlive")
+    ts = lambda t: f"00:00:{int(t):02d}.{round((t % 1) * 1000):03d}"
+    open(os.path.join(dd, "dsub_init.mp4"), "wb").write(wvtt_init())
+    for k in range(DLIVE_STOP_SEGMENTS):
+        cues = [c for c in LS_CUES if c[0] < k + 1 and c[1] > k]
+        open(os.path.join(dd, f"dsub-{k + 1}.vtt"), "w").write(
+            "WEBVTT\n\n" + "\n\n".join(f"{ts(a_)} --> {ts(b_)}\n{t_}" for a_, b_, t_ in cues) + "\n")
+        part = [(round(max(a_, k) * 1000), round(min(b_, k + 1) * 1000), t_, "") for a_, b_, t_ in cues]
+        open(os.path.join(dd, f"dsub-{k + 1}.m4s"), "wb").write(wvtt_fragment(k + 1, k * 1000, part, (k + 1) * 1000))
+    open(os.path.join(d, DLS_KEY), "w").write("ok")
+
+
 DASH3_KEY = ".done-dash3-1"
 DASH3_DIRS = ("dashwebm", "dashwebmsb", "dashvp8", "dashav1", "cc", "ptv")
 
@@ -832,7 +851,7 @@ def pt_vtt(lang: str) -> str:
 
 
 # Clock start of each live MPD variant (None: not started, two segments are available).
-dlive_state: dict = {"live": None, "num": None, "stop": None, "dvre": None, "dvrs": None}
+dlive_state: dict = {"live": None, "num": None, "stop": None, "dvre": None, "dvrs": None, "subs": None}
 
 
 def dash_live_mpd(variant: str) -> str:
@@ -845,8 +864,8 @@ def dash_live_mpd(variant: str) -> str:
     x = open(os.path.join(d, "template.xml")).read()
     t0 = dlive_state[variant]
     dvr = variant.startswith("dvr")   # dvre, dvrs: a window of DVR_WINDOW segments at the start, static after DLIVE_STOP_SEGMENTS
-    total = DLIVE_STOP_SEGMENTS if variant == "stop" or dvr else DLIVE_SEGMENTS
-    n0, window = (DVR_WINDOW, DVR_WINDOW) if dvr else (2, 3)
+    total = DLIVE_STOP_SEGMENTS if variant in ("stop", "subs") or dvr else DLIVE_SEGMENTS
+    n0, window = (DVR_WINDOW, DVR_WINDOW) if dvr else (5, 3) if variant == "subs" else (2, 3)
     n = n0 if t0 is None else min(total, n0 + int(time.time() - t0))
     static = variant != "stop" and n == total
     iso = lambda t: time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(t)) + f".{int((t % 1) * 1000):03d}Z"
@@ -867,7 +886,18 @@ def dash_live_mpd(variant: str) -> str:
         ss = "".join(f'<S t="{t}" d="{dd}"/>' for t, dd in timeline[rep][first:n])
         return (f'{m.group(0)[:m.start(2) - m.start(0)]}<SegmentTemplate timescale="{ts_}" {names} startNumber="{first + 1}">'
                 f"<SegmentTimeline>{ss}</SegmentTimeline></SegmentTemplate>")
-    return re.sub(r'<Representation id="(\d+)".*?(<SegmentTemplate.*?</SegmentTemplate>)', template, x, flags=re.S)
+    x = re.sub(r'<Representation id="(\d+)".*?(<SegmentTemplate.*?</SegmentTemplate>)', template, x, flags=re.S)
+    if variant == "subs":
+        # Two text sets on the timeline of the video: WebVTT segments (en) and wvtt segments (it). Cue times count from the Period start.
+        first = max(0, n - window)
+        tl = "<SegmentTimeline>" + "".join(f'<S t="{i * 1000}" d="1000"/>' for i in range(first, n)) + "</SegmentTimeline>"
+        sets = (f'<AdaptationSet id="2" contentType="text" mimeType="text/vtt" lang="en"><Representation id="9" bandwidth="256">'
+                f'<SegmentTemplate timescale="1000" media="dsub-$Number$.vtt" startNumber="{first + 1}">{tl}</SegmentTemplate></Representation></AdaptationSet>'
+                f'<AdaptationSet id="3" contentType="text" mimeType="application/mp4" codecs="wvtt" lang="it"><Representation id="10" bandwidth="256">'
+                f'<SegmentTemplate timescale="1000" initialization="dsub_init.mp4" media="dsub-$Number$.m4s" startNumber="{first + 1}">{tl}</SegmentTemplate>'
+                f'</Representation></AdaptationSet>')
+        x = x.replace("</Period>", sets + "</Period>")
+    return x
 
 
 DET_KEY = ".done-det1"
@@ -1222,6 +1252,7 @@ make_fixtures(args.fixtures)
 make_dash_fixtures(args.fixtures)
 make_hls3_fixtures(args.fixtures)
 make_livesubs_fixtures(args.fixtures)
+make_dashlivesubs_fixtures(args.fixtures)
 make_dash2_fixtures(args.fixtures)
 make_dash3_fixtures(args.fixtures)
 make_det_fixtures(args.fixtures)
@@ -1391,7 +1422,7 @@ def media_extra(h, method):
     if re.fullmatch(r"/media/stream/\d+", path):
         serve_file(h, method, "plain.mp4")
         return True
-    lm = re.fullmatch(r"/dashlive/(live|num|stop|dvre|dvrs)\.mpd", path)
+    lm = re.fullmatch(r"/dashlive/(live|num|stop|dvre|dvrs|subs)\.mpd", path)
     hm = re.fullmatch(r"/live/(dvre|dvrs)\.m3u8", path)
     sm = re.fullmatch(r"/livesubs/(video|en)\.m3u8", path)
     if urlparse(h.path).path == "/live/index.m3u8" or lm or hm or sm:
@@ -3983,6 +4014,41 @@ with sync_playwright() as p:
             check(not missing, f"{label}: no cue is missing that the saved part covers (the window slid past them)", f"{missing} in {got}")
             check(not any(c[0] > dur + 0.5 for c in got), f"{label}: no cue after the end of the video ({dur:.1f} s)", str(got))
         check(scratch_empty() == [], f"{label}: scratch removed")
+
+
+        # --- live DASH (type=dynamic) with WebVTT segments (en) and wvtt segments (it): the cues count from the Period start
+        dd = os.path.join(args.fixtures, "dashlive")
+
+        def dexpect(k: int):
+            """Cues of LS_CUES on the output timeline when the video starts at segment number k + 1 (the output starts at the first sample)."""
+            def start(rep: str) -> float:
+                with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as td:
+                    f_ = os.path.join(td, "seg.mp4")
+                    open(f_, "wb").write(open(os.path.join(dd, f"init-stream{rep}.m4s"), "rb").read() + open(os.path.join(dd, f"chunk-stream{rep}-{k + 1:05d}.m4s"), "rb").read())
+                    return float(probe(f_)["streams"][0]["start_time"])
+            zero = min(start("0"), start("1"))
+            return [(max(0.0, a_ - zero), b_ - zero, t_) for a_, b_, t_ in LS_CUES if b_ > zero and a_ < DLIVE_STOP_SEGMENTS]
+
+        dsub = open_item("dashlive_subs", "dashlive/subs.mpd")
+        if dsub:
+            check(dsub.get("live") and dsub["qualities"].get("subtitles") == ["en", "it"] and dsub["selected"].get("subtitle") == -1,
+                  "dashlive subs: the text sets of a dynamic MPD are offered as subtitles", f"{dsub['qualities']} {dsub['selected']}")
+            dv, da = dsub["selected"]["video"], dsub["selected"]["audio"]
+            for lang, fmt, codec, label in (("en", "mp4", "mov_text", "WebVTT segments"), ("it", "mp4", "mov_text", "wvtt segments"), ("en", "mkv", "subrip", "WebVTT segments")):
+                name = f"dashlive subs {fmt.upper()} ({lang}, {label}) until the MPD is static"
+                api("select", dsub["id"], dv, da, 0 if lang == "en" else 1)
+                api("output", dsub["id"], fmt)
+                n0 = len(media_log["paths"])
+                dlive_state["subs"] = time.time()
+                files = run_download(dsub, name)
+                check(len(files) == 1, f"{name}: one file saved (the subtitle is inside)", str([os.path.basename(f) for f in files]))
+                segs = [int(m.group(1)) for p_ in media_log["paths"][n0:] if (m := re.fullmatch(r"/dashlive/chunk-stream0-(\d+)\.m4s", p_))]
+                if files and segs:
+                    k = min(segs) - 1
+                    check(k in (2, 3), f"{name}: the recording starts at the live edge (3 segments back)", str(sorted(set(segs))))
+                    verify_media(files[0], name, 180, True, DLIVE_STOP_SEGMENTS - k - 0.6, DLIVE_STOP_SEGMENTS - k + 0.6)
+                    check_embedded_subs(files[0], name, DSUBS_LANG[lang], dexpect(k), codec)
+                check(scratch_empty() == [], f"{name}: scratch removed")
 
         errors = [l for l in api("logs", 5000) if " - ERROR - " in l]
         check(not errors, "livesubs: no ERROR lines in the trace log", "\n    " + "\n    ".join(e[:300] for e in errors[:8]))
