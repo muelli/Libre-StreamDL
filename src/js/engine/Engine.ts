@@ -36,6 +36,7 @@
  */
 
 import { Downloadable } from "../Downloadable";
+import type { CaptionsSpec } from "../../sites";
 import { FileTypes } from "../FileTypes";
 import { DownloadStates } from "../DownloadStates";
 import { Log, LogType, safeFilename } from "../common";
@@ -68,6 +69,8 @@ export interface DetectedReq {
   label?: string;
   /** Preferred audio languages: the page language, then the browser language. */
   langs?: string[];
+  /** The site rule gives a captions API for the page (see SiteRule.captions). */
+  captions?: CaptionsSpec;
 }
 
 /** These states use one of the `maxDownloads` slots. */
@@ -409,6 +412,7 @@ export class Engine {
     d.groupKey = req.groupKey;
     d.label = req.label;
     d.langs = req.langs;
+    d.captions = req.captions;
     keys.slice(1).forEach(k => d.aliases.add(k));
     try {
       await hooks.host.setReferer([req.source], req.referer);

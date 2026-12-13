@@ -20,12 +20,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ap = argparse.ArgumentParser()
 ap.add_argument("--ext", default="", help="a test build (STREAMDL_TEST=1); default: build one into .output-test/firefox-mv2")
 ap.add_argument("--segments", type=int, default=6)
-ap.add_argument("--fmt", default="ts", choices=["ts", "aes", "fmp4", "av", "dash", "dashsb", "detect", "control"],
+ap.add_argument("--fmt", default="ts", choices=["ts", "aes", "fmp4", "av", "dash", "dashsb", "dashwebm", "detect", "control"],
                 help="ts/fmp4: one media playlist with muxed audio; aes: ts with every segment AES-128 encrypted (IV from the media "
                      "sequence number, starting at 3); av: master with a video-only .ts layer and an audio-only "
                      "ADTS layer (ID3-tagged, 20 s segments), remuxed from two inputs; dash: MPD with SegmentTemplate + "
                      "SegmentTimeline, separate video and audio AdaptationSets (320x180), a WebVTT text set (embedded as tx3g); dashsb: the same as one file per "
-                     "representation with SegmentBase@indexRange (byte-range requests); detect: page-side detection pages (media "
+                     "representation with SegmentBase@indexRange (byte-range requests); dashwebm: WebM (VP9 + Opus) with SegmentTemplate + SegmentTimeline, "
+                     "the init segment goes before each piece; detect: page-side detection pages (media "
                      "elements, iframe, MediaSource, tracking pixels, EME) opened one after another in one tab, list asserted per page; "
                      "control: the ts fixture served throttled (/slow/), pause/resume/cancel/remove mid-download with scratch "
                      "cleanup and no request left running, progress fields, then the popup and options pages (in an iframe of "
@@ -51,7 +52,7 @@ work = tempfile.mkdtemp(prefix="streamdl-ff-", dir=HERE)
 fx = os.path.join(work, "fx"); os.makedirs(fx)
 dls = os.path.join(work, "downloads"); os.makedirs(dls)
 base = os.path.join(fx, "base.ts")
-ENTRY = {"av": "master.m3u8", "dash": "manifest.mpd", "dashsb": "manifest.mpd"}.get(args.fmt, "index.m3u8")
+ENTRY = {"av": "master.m3u8", "dash": "manifest.mpd", "dashsb": "manifest.mpd", "dashwebm": "manifest.mpd"}.get(args.fmt, "index.m3u8")
 def make_det():
     det = os.path.join(fx, "det"); os.makedirs(det)
     ff("-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100",
@@ -66,14 +67,20 @@ def make_det():
     ff("-i", os.path.join(det, "a.mp4"), "-c", "copy", "-f", "hls", "-hls_time", "2", "-hls_playlist_type", "vod", os.path.join(fx, "hls", "index.m3u8"))
 
 
-if args.fmt in ("dash", "dashsb"):
+if args.fmt in ("dash", "dashsb", "dashwebm"):
     src = os.path.join(work, "src.mp4")
-    ff("-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100",
-       "-c:v", "libx264", "-preset", "veryfast", "-g", "25", "-keyint_min", "25", "-sc_threshold", "0", "-pix_fmt", "yuv420p",
-       "-c:a", "aac", "-b:a", "64k", "-t", str(args.segments * SEG_S), src)
+    codecs = ["-c:v", "libvpx-vp9", "-b:v", "200k", "-deadline", "realtime", "-cpu-used", "8", "-g", "25", "-keyint_min", "25", "-pix_fmt", "yuv420p",
+              "-c:a", "libopus", "-b:a", "48k"] if args.fmt == "dashwebm" else \
+        ["-c:v", "libx264", "-preset", "veryfast", "-g", "25", "-keyint_min", "25", "-sc_threshold", "0", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "64k"]
+    ff("-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+       *codecs, "-t", str(args.segments * SEG_S), src + (".webm" if args.fmt == "dashwebm" else ""))
+    if args.fmt == "dashwebm":
+        src += ".webm"
     dash = ["-i", src, "-map", "0:v", "-map", "0:a", "-c", "copy", "-f", "dash", "-seg_duration", str(SEG_S),
             "-adaptation_sets", "id=0,streams=v id=1,streams=a"]
-    if args.fmt == "dash":
+    if args.fmt == "dashwebm":
+        ff(*dash, "-use_template", "1", "-use_timeline", "1", os.path.join(fx, "manifest.mpd"))
+    elif args.fmt == "dash":
         ff(*dash, "-use_template", "1", "-use_timeline", "1", os.path.join(fx, "manifest.mpd"))
         # A WebVTT file as a text AdaptationSet. The test selects it: it must be in the MP4 (tx3g).
         open(os.path.join(fx, "subs.vtt"), "w").write(DASH_VTT)
@@ -230,7 +237,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                 slow["active"] -= 1
 
     def guess_type(self, path):
-        return {".m3u8": "application/vnd.apple.mpegurl", ".ts": "video/mp2t", ".aac": "audio/aac", ".m4s": "video/iso.segment", ".mp4": "video/mp4", ".mp3": "audio/mpeg", ".mpd": "application/dash+xml"}.get(os.path.splitext(path)[1], "application/octet-stream")
+        return {".m3u8": "application/vnd.apple.mpegurl", ".ts": "video/mp2t", ".aac": "audio/aac", ".m4s": "video/iso.segment", ".mp4": "video/mp4", ".mp3": "audio/mpeg", ".mpd": "application/dash+xml", ".webm": "video/webm"}.get(os.path.splitext(path)[1], "application/octet-stream")
 
     def end_headers(self):
         self.send_header("Access-Control-Allow-Origin", "*")
@@ -850,6 +857,8 @@ try:
                              "-of", "json", p], capture_output=True, text=True)
         info = json.loads(pr.stdout or "{}")
         dec = subprocess.run(["ffmpeg", "-v", "error", "-i", p, "-f", "null", "-"], capture_output=True, text=True)
+        # ffmpeg 8 prints this for every Opus track, also in files that it writes itself.
+        dec.stderr = "\n".join(l for l in dec.stderr.splitlines() if "Error parsing Opus packet header" not in l)
         print(f"{f}: {os.path.getsize(p) / 2**20:.1f} MB, duration {info.get('format', {}).get('duration')}, streams "
               f"{[(s.get('codec_type'), s.get('codec_name')) for s in info.get('streams', [])]}, decode errors: {len(dec.stderr.strip().splitlines())}")
         exp = args.segments * SEG_S
@@ -863,7 +872,7 @@ try:
             out_ok = want[0] in info.get("format", {}).get("format_name", "") and f.endswith(want[1])
             print(f"  output {args.output}: {info.get('format', {}).get('format_name')}, {f}: {'ok' if out_ok else 'WRONG'}")
             ok &= out_ok
-        if args.output == "audio" and args.fmt in ("av", "dash", "dashsb"):
+        if args.output == "audio" and args.fmt in ("av", "dash", "dashsb", "dashwebm"):
             video_req = [x for x in GOT if re.search(r"/v\d+\.ts|stream0", x)]
             print(f"  audio only: video requests {len(video_req)} (want 0)")
             ok &= not video_req
@@ -872,7 +881,7 @@ try:
             subs_ok = ("subrip" if args.output == "mkv" else "mov_text") in str(info) and "00:01.000 --> 00:02.500\nHello" in sub and "00:03.000 --> 00:04.000\nFirefox" in sub
             print(f"  subtitle ({'text track' if args.output == 'mkv' else 'tx3g'}) embedded with both cues: {'ok' if subs_ok else 'MISSING'}")
             ok &= subs_ok
-        if args.fmt in ("av", "dash", "dashsb") and args.output not in ("audio", "separate"):
+        if args.fmt in ("av", "dash", "dashsb", "dashwebm") and args.output not in ("audio", "separate"):
             sp = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,start_time,duration", "-of", "json", p],
                                            capture_output=True, text=True).stdout or "{}").get("streams", [])
             by = {st["codec_type"]: st for st in sp}

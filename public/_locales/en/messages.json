@@ -608,6 +608,12 @@
  "noticeGone": {
   "message": "The kept partial data is gone: the download started again from zero."
  },
+ "noticeMkvAuto": {
+  "message": "The stream has $1. MP4 players often cannot play this, so the file is saved as MKV."
+ },
+ "noticeMkvAdvised": {
+  "message": "The stream has $1. MP4 players often cannot play this. MKV is the better choice."
+ },
  "optKeepPartialDays": {
   "message": "Keep partial downloads (days)"
  },

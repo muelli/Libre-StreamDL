@@ -40,7 +40,7 @@ import { DownloadStates } from "../DownloadStates";
 import { t } from "../i18n";
 import { Log, LogType } from "../common";
 import { rules } from "../../siterules";
-import { groupKey, matchesAny, qualityLabel, ruleFor, type SiteRule } from "../../sites";
+import { captionsFor, groupKey, matchesAny, qualityLabel, ruleFor, type SiteRule } from "../../sites";
 import type { DetectedReq } from "../engine/Engine";
 // Only Chromium builds use chrome.* (no @types/chrome here).
 declare const chrome: any;
@@ -715,7 +715,8 @@ function enqueue(req: iReq) {
       id: req.id, source: req.source, referer: ruleReferer(rule, referer), tabId: req.tabId, tabTitle, fileType: req.fileType!, via: req.via, size: req.size,
       aliases: req.original && req.original !== req.source ? [req.original] : undefined,
       groupKey: group, label: group ? (ruleGroup ? qualityLabel(rule, req.source) : req.label || qualityLabel(undefined, req.source)) : undefined,
-      langs: [info?.lang ?? "", uiLanguage()].filter(Boolean)
+      langs: [info?.lang ?? "", uiLanguage()].filter(Boolean),
+      captions: captionsFor(rule, pageUrl)
     });
   }).catch(e => Log(LogType.ERROR, req.id, "forwarding to the engine failed: " + errStr(e)));
   return forwardChain;

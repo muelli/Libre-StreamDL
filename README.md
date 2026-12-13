@@ -21,8 +21,8 @@ Homepage, repository and issue tracker: https://github.com/muelli/Libre-StreamDL
 | HLS | master playlists as one item with qualities and audio tracks; MPEG-TS and fMP4 (`EXT-X-MAP`); separate audio renditions; `EXT-X-BYTERANGE`; `EXT-X-DISCONTINUITY`; ID3-tagged AAC/MP3 segments |
 | HLS AES-128 | `METHOD=AES-128` where the key is an ordinary URL in the playlist (explicit IV or from the sequence number), decrypted while downloading |
 | HLS live | live/event playlists recorded from the live edge (3 segments back, as a player does; option: from the start of the time-shift window) until the stream ends, you press Stop, or 4 h |
-| Subtitles | embedded as a text track: in the MP4 as tx3g (VLC, mpv, ffmpeg, QuickTime), in the MKV as S_TEXT/UTF8; from HLS WebVTT renditions (timestamps aligned), DASH WebVTT (file or segments), TTML (file or segments) and TTML in MP4 (`stpp`); a `.vtt` next to the video only when embedding fails |
-| DASH | SegmentTemplate (`$Number$`/`$Time$`/`$Bandwidth$`), SegmentTimeline, SegmentList, SegmentBase (`sidx`), BaseURL, multiple Periods, separate audio |
+| Subtitles | embedded as a text track: in the MP4 as tx3g (VLC, mpv, ffmpeg, QuickTime), in the MKV as S_TEXT/UTF8; from HLS WebVTT renditions (timestamps aligned), DASH WebVTT (file, segments or in MP4 as `wvtt`), TTML (file or segments) and TTML in MP4 (`stpp`), PeerTube caption files from its API; a `.vtt` next to the video only when embedding fails |
+| DASH | SegmentTemplate (`$Number$`/`$Time$`/`$Bandwidth$`), SegmentTimeline, SegmentList, SegmentBase (`sidx`, or the Cues of WebM), BaseURL, multiple Periods, separate audio; WebM (VP8/VP9/AV1, Opus/Vorbis) copied into MP4 or MKV (MKV by default for VP8 and Vorbis) |
 | DASH live | `type="dynamic"` MPDs (SegmentTimeline or SegmentTemplate `@duration`) recorded from the live edge (option: from the start of the time-shift window) until the MPD becomes static, you press Stop, no segment comes for 60 s, or 4 h |
 | Files | MP4/WebM/MKV/MOV, MP3/M4A/AAC/OGG/Opus/FLAC/WAV; size from the server; tiny files (< 64 KiB) ignored |
 | Detection | network requests plus `<video>`/`<audio>`/`<source>` in all frames (also added later), media links, single-page-app navigation (a player that only rewrites the query keeps its items); per-tab list with badge; names from `og:title` / page title; the `<source>` list of one video is one item with a quality for each file; one file seen as a link and as a redirected request is listed once; default audio track in the page language, else the browser language |
@@ -56,7 +56,8 @@ has a button for these settings.
 - A download interrupted by a browser or extension restart continues with "Resume" from its kept segments (plain
   files: from the kept bytes, if the server still has the same file). A live recording, or a playlist that changed in
   the meantime, starts again.
-- DASH WebVTT in MP4 segments (`wvtt`) is listed as not supported; subtitles of live streams are not recorded; HLS
+- HLS closed captions (CEA-608/708) are in the video data. They are listed as not supported, not extracted. Subtitles
+  of live streams are not recorded; HLS
   low-latency parts are not used; live A+V streams are not aligned by program date time.
 - Embedded subtitles keep text and timing only (no styles or positions). Browsers do not show MP4 text tracks.
 - Audio only from a stream that has sound and picture in the same segments (muxed HLS, plain MP4) downloads all

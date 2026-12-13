@@ -46,6 +46,7 @@ import { MPDLoader } from "./loaders/mpd";
 import { Log, LogType, errorText } from "./common";
 import { outputInfo, outputNames } from "./output";
 import type { KeptState } from "./history";
+import type { CaptionsSpec } from "../sites";
 
 function extOf(url: string, known: string[]): string | undefined {
   try {
@@ -72,6 +73,8 @@ export class Downloadable {
   groupKey?: string;
   label?: string;
   langs?: string[];
+  /** Captions API of the page (site rule). Its WebVTT files become subtitles once the item is read. */
+  captions?: CaptionsSpec;
   /** The user chose the tracks. The page language does not change them any more. */
   userSelected = false;
   /** Other URL keys of this item (before a redirect, qualities). The engine lists them only once. */
@@ -167,6 +170,10 @@ export class Downloadable {
     this.tabTitle = tabTitle;
     try {
       await this.loader.fetch(tabTitle);
+      if (this.captions && !this.restore) {
+        await this.loader.addCaptions(this.captions);
+        this.update();   // the item is listed already: show the new subtitles
+      }
       if (this.langs?.length && !this.restore)
         this.loader.preferLanguage(this.langs);
     } catch (e: any) {

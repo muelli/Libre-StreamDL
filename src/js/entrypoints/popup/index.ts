@@ -59,7 +59,7 @@ interface Entry {
   fileNames?: string[];
   qualities: { video: string[], audio: string[], subtitles: string[] };
   selected: { video: number, audio: number, subtitle: number };
-  output?: { format: string, audioOnly: boolean, formats: boolean, audioOnlyOffered: boolean, audioSeparate: boolean, separate: boolean };
+  output?: { format: string, audioOnly: boolean, formats: boolean, audioOnlyOffered: boolean, audioSeparate: boolean, separate: boolean, mkvCodecs: string[], mkvAuto: boolean };
   /** Pattern of the hide rule that hides the item (the background sets it). */
   hidden?: string;
   /** JPEG data URL from the page, or null. */
@@ -263,7 +263,10 @@ function draw(el: HTMLElement, e: Entry) {
 
   const err = el.querySelector<HTMLElement>(".error")!;
   const resumable = e.state === S.FAILED && !!e.kept && e.error.startsWith("Interrupted, can resume");
-  const notice = e.state !== S.FAILED && e.notice && NOTICES[e.notice] ? t(NOTICES[e.notice]) : "";
+  // VP8 and Vorbis (WebM): MP4 players mostly cannot play them. MKV is the default for them.
+  const codecs = !o?.audioOnly && o?.mkvCodecs?.length ? o.mkvCodecs.join(" + ") : "";
+  const codecNotice = codecs && (o!.mkvAuto || o!.format === "mp4") ? t(o!.mkvAuto ? "noticeMkvAuto" : "noticeMkvAdvised", codecs) : "";
+  const notice = e.state === S.FAILED ? "" : e.notice && NOTICES[e.notice] ? t(NOTICES[e.notice]) : codecNotice;
   err.hidden = !(e.state === S.FAILED && e.error) && !notice;
   err.textContent = resumable ? t("keptResumable", e.kept!.done, e.kept!.total, bytes(e.kept!.bytes)) : e.state === S.FAILED ? e.error : notice;
   err.classList.toggle("notice", !!notice);
