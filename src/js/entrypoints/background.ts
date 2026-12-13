@@ -601,6 +601,13 @@ function onContent(m: any, sender: any) {
   if (top && m.lang && Tabs.get(tabId)?.lang !== m.lang)
     forwardChain = forwardChain.then(() => engineCall({ op: "langs", tabId, langs: [m.lang, uiLanguage()] }))
       .catch(e => Log(LogType.ERROR, "#SW", "langs failed: " + errStr(e)));
+  // The page rule comes with the first report of the page. A player may request its playlist before that.
+  if (top && m.rule && Tabs.get(tabId)?.rule !== m.rule) {
+    const captions = captionsFor(ruleFor(sender.tab.url, undefined, m.rule), sender.tab.url);
+    if (captions)
+      forwardChain = forwardChain.then(() => engineCall({ op: "captions", tabId, captions }))
+        .catch(e => Log(LogType.ERROR, "#SW", "captions failed: " + errStr(e)));
+  }
   if (top && (m.title !== undefined || m.ogTitle !== undefined))
     Tabs.set(tabId, { title: m.title || undefined, ogTitle: m.ogTitle || undefined, ruleTitle: m.ruleTitle || undefined, rule: m.rule || undefined, lang: m.lang || undefined, at: Date.now() });
   // Also in the forward chain: a page change that waits there must not clear these marks of the new page.

@@ -533,6 +533,19 @@ export class Engine {
       }
   }
 
+  /** The site rule of the page is known now. Items of the tab that came first get its captions API. */
+  private async captions(tabId: number, spec: CaptionsSpec) {
+    for (const d of this.Downloadables)
+      if (d && d.tabId === tabId && !d.captions && STREAM_TYPES.has(d.type) && !d.restore && this.inactive(d)) {
+        d.captions = spec;
+        // Not fetched yet: start0 adds them after the fetch.
+        if (d.loader.fetched) {
+          await d.loader.addCaptions(spec);
+          d.update();
+        }
+      }
+  }
+
   /** The page language is known now. Items of the tab that the user did not change get the audio track in it. */
   private langs(tabId: number, langs: string[]) {
     for (const d of this.Downloadables)
@@ -797,6 +810,7 @@ export class Engine {
       case "clearTab": return this.queued(() => this.clearTab(Number(cmd.tabId), !!cmd.spa, (cmd.gone ?? []).map(String),
         cmd.before === undefined ? Infinity : Number(cmd.before)));
       case "mse": return this.queued(() => this.mse(Number(cmd.tabId)));
+      case "captions": return this.queued(() => this.captions(Number(cmd.tabId), cmd.captions as CaptionsSpec));
       case "langs": return this.queued(() => this.langs(Number(cmd.tabId), (cmd.langs ?? []).map(String)));
       case "drm": return this.queued(() => this.drm(Number(cmd.tabId)));
       case "tabs": return { mse: [...this.mseTabs.keys()], drm: [...this.drmTabs.keys()] };
