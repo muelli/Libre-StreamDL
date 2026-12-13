@@ -371,6 +371,7 @@ export class M3U8Loader extends Loader {
     for (const s of subtitles.filter(has)) {
       const track: Track = { name: s.name, segments: s.info!.segments, lang: s.language };
       this.subtitleTracks.push(track);
+      this.attach(track, s.url, s.info!);
     }
 
     // CEA-608/708 closed captions are in the video data (EXT-X-MEDIA TYPE=CLOSED-CAPTIONS). They are listed, but not extracted.
@@ -434,6 +435,7 @@ export class M3U8Loader extends Loader {
    */
   private async liveWindow(fromStart: boolean) {
     this.liveEnded = false;
+    let seconds = 0;
     for (const track of [this.videoTrack, this.audioTrack]) {
       const src = track && this.sources.get(track);
       if (!src || !src.live)
@@ -450,8 +452,67 @@ export class M3U8Loader extends Loader {
         ended: !info.live, lastSeq: kept.at(-1)?.seq ?? src.lastSeq, lastMap: info.lastMap,
         seconds: kept.reduce((t, s) => t + (s.duration ?? 0), 0), targetDuration: info.targetDuration
       });
+      seconds = Math.max(seconds, src.seconds);
     }
+    await this.liveSubtitleWindow(fromStart, seconds);
     this.updateSize();
+  }
+
+  /** The selected subtitle track if its playlist is live. */
+  private liveSubtitle(): { track: Track, src: Source } | undefined {
+    const track = this.subtitleTracks[this.subtitleSelected];
+    const src = track && this.sources.get(track);
+    return track && src?.live ? { track, src } : undefined;
+  }
+
+  /**
+   * The subtitle of a live recording. It starts as much before the live edge as the video, and one segment more
+   * (its segments may be longer or shorter). The cues before the video start are cut when the file is written.
+   * The segments are read now, because the playlist drops them.
+   */
+  private async liveSubtitleWindow(fromStart: boolean, seconds: number) {
+    this.subtitleData.clear();
+    this.subtitleLive = false;
+    const sub = this.liveSubtitle();
+    if (!sub)
+      return;
+    try {
+      const info = this.mediaInfo(parse(await this.fetchText(sub.src.url)), sub.src.url);
+      const media = info.segments.filter(s => s.seq !== undefined);
+      let from = 0;
+      if (!fromStart) {
+        let have = 0;
+        from = media.length;
+        while (from > 0 && have < seconds + info.targetDuration)
+          have += media[--from].duration ?? info.targetDuration;
+      }
+      sub.track.segments = media.slice(from);
+      Object.assign(sub.src, { ended: !info.live, lastSeq: media.at(-1)?.seq ?? sub.src.lastSeq, targetDuration: info.targetDuration });
+      this.subtitleLive = true;
+      await this.prefetchSubtitle(sub.track.segments);
+    } catch (e: any) {
+      Log(LogType.WARN, "#m3u8", "live subtitle playlist failed: " + (e?.message ?? e));
+    }
+  }
+
+  /** Reads the playlist of the live subtitle again and keeps the new segments. */
+  private async refreshSubtitle() {
+    const sub = this.liveSubtitle();
+    if (!sub || sub.src.ended || !this.subtitleLive)
+      return;
+    try {
+      const info = this.mediaInfo(parse(await this.fetchText(sub.src.url)), sub.src.url, sub.src.lastSeq);
+      const media = info.segments.filter(s => s.seq !== undefined);
+      if (this.liveEnded)
+        return;
+      sub.track.segments.push(...media);
+      sub.src.lastSeq = media.at(-1)?.seq ?? sub.src.lastSeq;
+      if (!info.live)
+        sub.src.ended = true;
+      await this.prefetchSubtitle(media);
+    } catch (e: any) {
+      Log(LogType.WARN, "#m3u8", "live subtitle refresh failed: " + (e?.message ?? e));
+    }
   }
 
   private liveSources(): Source[] {
@@ -511,6 +572,7 @@ export class M3U8Loader extends Loader {
         src.ended = true;
       }
     }
+    await this.refreshSubtitle();
     if (added.length > 0) {
       await hooks.host.setReferer(added.filter(u => u.startsWith("http")), this.referer);
       this.updateSize();

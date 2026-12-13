@@ -56,10 +56,11 @@ function mapping(header: string): number | undefined {
  * `origin` is the media timestamp (seconds) that is 0 in the output video.
  * With X-TIMESTAMP-MAP, cues move to media time (cue - LOCAL + MPEGTS/90000), then by -origin.
  * Without a map, cues are already relative to the start, plus `shifts[i]` for segment i (start of its DASH Period).
- * If cues go before 0, the map of the first segment becomes 0.
+ * If cues go before 0, the map of the first segment becomes 0 (`reset`). A live recording turns that off: it
+ * starts in the middle of the stream, so the first segments have cues before the start of the video. They are cut.
  * A cue that crosses a segment boundary repeats in the next segment. We keep it once.
  */
-export function mergeWebVtt(segments: string[], origin: number, shifts: number[] = []): string {
+export function mergeWebVtt(segments: string[], origin: number, shifts: number[] = [], reset = true): string {
   const parsed = segments.map(text => {
     text = text.replace(/^﻿/, "").replace(/\r\n?/g, "\n");
     const blocks = text.split(/\n{2,}/);
@@ -68,7 +69,7 @@ export function mergeWebVtt(segments: string[], origin: number, shifts: number[]
   });
   const firstMap = parsed.find(p => p.map !== undefined)?.map;
   let base = origin;
-  if (firstMap !== undefined) {
+  if (firstMap !== undefined && reset) {
     // The earliest cue of the first segment with a map, as it would be in the output.
     const first = parsed.find(p => p.map !== undefined)!;
     for (const b of first.blocks) {

@@ -49,11 +49,12 @@ ap.add_argument("--only-actions", action="store_true", help="only the toolbar bu
 ap.add_argument("--only-preview", action="store_true", help="only the thumbnails and the preview; implies --quick")
 ap.add_argument("--only-separate", action="store_true", help="only video and audio kept separate (two files); implies --quick")
 ap.add_argument("--only-streams3", action="store_true", help="only WebM DASH, WebVTT as MKV, closed captions and PeerTube captions; implies --quick")
+ap.add_argument("--only-live-subs", action="store_true", help="only live recordings with subtitles (HLS WebVTT rendition); implies --quick")
 ap.add_argument("--only-mobile", action="store_true",
                 help="only Firefox for Android readiness: layout at 360 px with touch, guards for missing APIs; implies --quick")
 args = ap.parse_args()
 args.quick = args.quick or args.only_output or args.only_sites or args.only_rules or args.only_actions or args.only_preview or args.only_separate \
-    or args.only_mobile or args.only_streams3
+    or args.only_mobile or args.only_streams3 or args.only_live_subs
 
 FAILURES: list[str] = []
 
@@ -528,6 +529,58 @@ def dvr_playlist(variant: str) -> str:
     for i in range(first, n):
         lines += ["#EXTINF:1.000,", f"s{i:03d}.ts"]
     if n == LIVE_SEGMENTS2:
+        lines.append("#EXT-X-ENDLIST")
+    return "\n".join(lines) + "\n"
+
+
+# Live HLS with a WebVTT subtitle rendition: LS_TOTAL segments of 1 s. LS_N0 are there at the start, then one more each second.
+# The window shows the last LS_WINDOW. Video and subtitle playlists move together. The cues are on the stream clock (as ffmpeg and
+# Apple tools write them): X-TIMESTAMP-MAP gives the MPEG-TS time of cue time 0. A cue crossing a segment boundary repeats.
+LS_TOTAL, LS_N0, LS_WINDOW = 12, 5, 3
+LS_CUES = [(0.5, 1.5, "Zero"), (1.8, 3.4, "One"), (3.6, 4.4, "Two"), (5.2, 5.8, "Three"), (6.5, 8.6, "Four"), (9.0, 9.6, "Five"), (10.2, 11.5, "Six")]
+LS_KEY = ".done-livesubs1"
+ls_state: dict = {"t0": None}
+
+
+def make_livesubs_fixtures(d: str) -> None:
+    """Segments of live HLS with subtitles (livesubs): video v%03d.ts with sound, WebVTT en%d.vtt. The server makes the playlists."""
+    if os.path.exists(os.path.join(d, LS_KEY)):
+        return
+    sd = os.path.join(d, "livesubs")
+    shutil.rmtree(sd, ignore_errors=True)
+    os.makedirs(sd)
+    src = os.path.join(sd, "src.mp4")
+    ffrun("-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100",
+          "-c:v", "libx264", "-preset", "veryfast", "-g", "25", "-keyint_min", "25", "-sc_threshold", "0",
+          "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "64k", "-ar", "44100", "-t", str(LS_TOTAL), src)
+    ffrun("-i", src, "-c", "copy", "-f", "hls", "-hls_playlist_type", "vod", "-hls_time", "1",
+          "-hls_segment_filename", os.path.join(sd, "v%03d.ts"), os.path.join(sd, "video.m3u8"))
+    os.remove(src)
+    os.remove(os.path.join(sd, "video.m3u8"))
+    pts = float(json.loads(run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=start_time", "-of", "json",
+                                os.path.join(sd, "v000.ts")]).stdout)["streams"][0]["start_time"])
+    ts = lambda t: f"00:00:{int(t):02d}.{round((t % 1) * 1000):03d}"
+    for k in range(LS_TOTAL):
+        cues = [c for c in LS_CUES if c[0] < k + 1 and c[1] > k]
+        open(os.path.join(sd, f"en{k}.vtt"), "w").write(
+            f"WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:{round(pts * 90000)},LOCAL:00:00:00.000\n\n" +
+            "\n\n".join(f"{ts(a_)} --> {ts(b_)}\n{t_}" for a_, b_, t_ in cues) + "\n")
+    open(os.path.join(sd, "master.m3u8"), "w").write(
+        '#EXTM3U\n#EXT-X-VERSION:3\n'
+        '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English",LANGUAGE="en",DEFAULT=NO,AUTOSELECT=YES,URI="en.m3u8"\n'
+        '#EXT-X-STREAM-INF:BANDWIDTH=366224,RESOLUTION=320x180,FRAME-RATE=25.000,CODECS="avc1.64000c,mp4a.40.2",SUBTITLES="subs"\nvideo.m3u8\n')
+    open(os.path.join(d, LS_KEY), "w").write("ok")
+
+
+def livesubs_playlist(kind: str) -> str:
+    """Media playlist `video` or `en` of livesubs for the time now."""
+    t0 = ls_state["t0"]
+    n = LS_N0 if t0 is None else min(LS_TOTAL, LS_N0 + int(time.time() - t0))
+    first = max(0, n - LS_WINDOW)
+    lines = ["#EXTM3U", "#EXT-X-VERSION:3", "#EXT-X-TARGETDURATION:1", f"#EXT-X-MEDIA-SEQUENCE:{first}"]
+    for i in range(first, n):
+        lines += ["#EXTINF:1.000,", f"v{i:03d}.ts" if kind == "video" else f"en{i}.vtt"]
+    if n == LS_TOTAL:
         lines.append("#EXT-X-ENDLIST")
     return "\n".join(lines) + "\n"
 
@@ -1168,6 +1221,7 @@ def check_embedded_subs(path: str, label: str, lang: str, want: list[tuple[float
 make_fixtures(args.fixtures)
 make_dash_fixtures(args.fixtures)
 make_hls3_fixtures(args.fixtures)
+make_livesubs_fixtures(args.fixtures)
 make_dash2_fixtures(args.fixtures)
 make_dash3_fixtures(args.fixtures)
 make_det_fixtures(args.fixtures)
@@ -1196,7 +1250,7 @@ open(os.path.join(args.fixtures, "std", "iframes.m3u8"), "w").write("\n".join([
 print("fixtures:", args.fixtures, f"({sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(args.fixtures) for f in fs) // 1024} kB)")
 BIG_URL = "big/index.m3u8"
 big_dir = os.path.join(args.fixtures, "big")
-if not args.only_sites and not args.only_rules and not args.only_actions and not args.only_streams3:
+if not args.only_sites and not args.only_rules and not args.only_actions and not args.only_streams3 and not args.only_live_subs:
     print("generating the big fixture (about 300 MB, deleted at exit) ...", flush=True)
     make_big_fixture(big_dir)
     # A plain file of 60 s (about 45 MB) for the Range continuation after a restart.
@@ -1339,8 +1393,10 @@ def media_extra(h, method):
         return True
     lm = re.fullmatch(r"/dashlive/(live|num|stop|dvre|dvrs)\.mpd", path)
     hm = re.fullmatch(r"/live/(dvre|dvrs)\.m3u8", path)
-    if urlparse(h.path).path == "/live/index.m3u8" or lm or hm:
-        body = (dash_live_mpd(lm.group(1)) if lm else dvr_playlist(hm.group(1)) if hm else live_playlist()).encode()
+    sm = re.fullmatch(r"/livesubs/(video|en)\.m3u8", path)
+    if urlparse(h.path).path == "/live/index.m3u8" or lm or hm or sm:
+        body = (dash_live_mpd(lm.group(1)) if lm else dvr_playlist(hm.group(1)) if hm else
+                livesubs_playlist(sm.group(1)) if sm else live_playlist()).encode()
         h.send_response(200)
         h.send_header("Content-Type", "application/dash+xml" if lm else "application/x-mpegURL")
         h.send_header("Content-Length", str(len(body)))
@@ -1507,7 +1563,7 @@ with sync_playwright() as p:
     def listing():
         return sw.evaluate("() => globalThis.__streamdl.list()")
 
-    if args.quick and not args.only_sites and not args.only_rules and not args.only_actions and not args.only_streams3:
+    if args.quick and not args.only_sites and not args.only_rules and not args.only_actions and not args.only_streams3 and not args.only_live_subs:
         # Later sections need std and the DRM-marked MPD.
         for name, entry, n in [x for x in SCENARIOS if x[0] in ("std", "dashdrm")]:
             pg = ctx.new_page()
@@ -3867,6 +3923,71 @@ with sync_playwright() as p:
         new = wait_for(lambda: [d for d in api("downloads") if d["id"] not in before and d["state"] == "complete"], 10) or []
         return [d["filename"] for d in new]
 
+    def live_subs_sections():
+        """Live HLS with a WebVTT rendition (window of 3): MP4 and MKV until ENDLIST, and a user stop. Cues checked with ffprobe/ffmpeg."""
+        print("\n=== live recordings with subtitles (HLS WebVTT rendition, sliding window)")
+        api("clearLogs")
+        denied4 = media_log["denied"]
+        it = open_item("livesubs", "livesubs/master.m3u8")
+        if not it:
+            return
+        q = it["qualities"]
+        check(it.get("live") and q.get("subtitles") == ["English"] and it["selected"].get("subtitle") == -1,
+              "livesubs: listed as live with the English rendition, none preselected", f"{q} {it['selected']}")
+        v, a = it["selected"]["video"], it["selected"]["audio"]
+
+        def expect(k: int, upto: float = LS_TOTAL):
+            """Cues of LS_CUES on the output timeline when the video starts at segment `k` (a cue before it starts at 0).
+            The output starts at the first sample of any track, and the audio of a segment starts a little before its video."""
+            starts = lambda i: {s_["codec_type"]: float(s_["start_time"]) for s_ in probe(os.path.join(args.fixtures, "livesubs", f"v{i:03d}.ts"))["streams"]}
+            pts0, zero = starts(0)["video"], min(starts(k).values())
+            return [(max(0.0, pts0 + a_ - zero), pts0 + b_ - zero, t_) for a_, b_, t_ in LS_CUES if pts0 + b_ > zero and a_ < upto]
+
+        def record(label: str, fmt: str, stop_after: float = 0.0):
+            """Records until ENDLIST (or a stop). Returns (file, first segment) or None."""
+            api("select", it["id"], v, a, 0)
+            api("output", it["id"], fmt)
+            n0 = len(media_log["paths"])
+            ls_state["t0"] = time.time()
+            during = (lambda: (time.sleep(stop_after), api("stop", it["id"]))) if stop_after else None
+            files = run_download(it, label, state="STOPPED" if stop_after else "COMPLETED", during=during)
+            check(len(files) == 1, f"{label}: one file saved (the subtitle is inside)", str([os.path.basename(f) for f in files]))
+            segs = [int(m.group(1)) for p_ in media_log["paths"][n0:] if (m := re.fullmatch(r"/livesubs/v(\d+)\.ts", p_))]
+            check(bool(segs) and min(segs) in (LS_N0 - LS_WINDOW, LS_N0 - LS_WINDOW + 1),
+                  f"{label}: the recording starts at the live edge (3 segments back)", str(sorted(set(segs))))
+            return (files[0], min(segs)) if files and segs else None
+
+        for fmt, codec in (("mp4", "mov_text"), ("mkv", "subrip")):
+            label = f"livesubs {fmt.upper()} until ENDLIST"
+            r = record(label, fmt)
+            if r:
+                f, k = r
+                verify_media(f, label, 180, True, LS_TOTAL - k - 0.6, LS_TOTAL - k + 0.6)
+                check_embedded_subs(f, label, "eng", expect(k), codec)
+            check(scratch_empty() == [], f"{label}: scratch removed")
+
+        label = "livesubs MP4 stopped by the user"
+        r = record(label, "mp4", stop_after=4.5)
+        if r:
+            f, k = r
+            dur = float(probe(f).get("format", {}).get("duration", 0))
+            check(2.0 <= dur <= LS_TOTAL - k, f"{label}: a part of the stream is saved", f"{dur:.2f}")
+            subs = [s_ for s_ in probe(f).get("streams", []) if s_["codec_type"] == "subtitle"]
+            check(len(subs) == 1, f"{label}: the subtitle track is in the file", str(subs))
+            got = vtt_cues(run(["ffmpeg", "-v", "error", "-i", f, "-map", "0:s:0", "-f", "webvtt", "-"]).stdout)
+            want = {t_: (a_, b_) for a_, b_, t_ in expect(k)}
+            bad = [c for c in got if c[2] not in want or abs(c[0] - want[c[2]][0]) > 0.1 or c[1] > want[c[2]][1] + 0.1]
+            check(bool(got) and not bad and len({c[2] for c in got}) == len(got),
+                  f"{label}: the cues are those of the saved part, each once, on the video timeline", f"{got} bad {bad}")
+            missing = [t_ for a_, b_, t_ in expect(k) if b_ <= dur - 2 and t_ not in {c[2] for c in got}]
+            check(not missing, f"{label}: no cue is missing that the saved part covers (the window slid past them)", f"{missing} in {got}")
+            check(not any(c[0] > dur + 0.5 for c in got), f"{label}: no cue after the end of the video ({dur:.1f} s)", str(got))
+        check(scratch_empty() == [], f"{label}: scratch removed")
+
+        errors = [l for l in api("logs", 5000) if " - ERROR - " in l]
+        check(not errors, "livesubs: no ERROR lines in the trace log", "\n    " + "\n    ".join(e[:300] for e in errors[:8]))
+        check(media_log["denied"] == denied4, "livesubs: no request refused by the media origin", str(media_log["denied_urls"][-3:]))
+
     def streams3_sections():
         """WebM DASH (template, SegmentBase with Cues, VP8 + Vorbis, AV1), WebVTT in MP4 as MKV, CEA-608 listing, PeerTube captions."""
         print("\n=== WebM DASH, WebVTT in MP4 as MKV, closed captions, PeerTube captions")
@@ -4023,6 +4144,14 @@ with sync_playwright() as p:
     if args.only_streams3:
         ds = open_item("dashsubs", "dashsubs/manifest.mpd")
         streams3_sections()
+        ctx.close()
+        shutil.rmtree(profile, ignore_errors=True)
+        shutil.rmtree(dl_dir, ignore_errors=True)
+        print("\n" + ("ALL PASSED" if not FAILURES else f"{len(FAILURES)} FAILED:\n  - " + "\n  - ".join(FAILURES)))
+        sys.exit(1 if FAILURES else 0)
+
+    if args.only_live_subs:
+        live_subs_sections()
         ctx.close()
         shutil.rmtree(profile, ignore_errors=True)
         shutil.rmtree(dl_dir, ignore_errors=True)
@@ -4493,6 +4622,7 @@ with sync_playwright() as p:
     check(media_log["denied"] == denied2, "dash subtitles/live: no request refused by the media origin", str(media_log["denied_urls"][-3:]))
 
     streams3_sections()
+    live_subs_sections()
     output_sections()
     separate_sections()
     new_sections()

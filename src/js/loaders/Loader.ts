@@ -102,6 +102,11 @@ export interface Track {
   unsupported?: string
 }
 
+/** Identity of a subtitle segment in `subtitleData`. */
+function subtitleKey(s: Segment): string {
+  return s.url + (s.range ? "@" + s.range.start + "-" + s.range.end : "");
+}
+
 /** The subtitle of the current save. `vtt(origin)` gives WebVTT on the timeline of the output video. */
 interface PendingSubtitle {
   vtt: (origin: number) => string,
@@ -232,6 +237,10 @@ export class Loader {
   subtitleTracks: Track[] = [];
   subtitleSelected = -1;
   private subtitle?: PendingSubtitle;
+  /** Subtitle segments read during a live recording. Key: `subtitleKey`. */
+  protected subtitleData = new Map<string, Uint8Array>();
+  /** The selected subtitle belongs to a live recording: cues before the video start are cut, a lost segment is skipped. */
+  protected subtitleLive = false;
   /** Input timestamp (seconds) that is 0 in the output video. Subtitle times move by this value. */
   protected videoOrigin = 0;
 
@@ -1195,9 +1204,45 @@ export class Loader {
    */
   protected async fetchSubtitle(track: Track): Promise<(origin: number) => string> {
     const texts: string[] = [];
+    const used: Segment[] = [];
     for (const s of track.segments)
-      texts.push(await (await safeFetch(s.url, this.referer)).text());
-    return origin => mergeWebVtt(texts, origin, track.segments.map(s => s.offset ?? 0));
+      try {
+        texts.push(new TextDecoder().decode(await this.subtitleBytes(s)));
+        used.push(s);
+      } catch (e: any) {
+        // A live segment can be gone from the server. The other cues stay.
+        if (!this.subtitleLive)
+          throw e;
+        Log(LogType.WARN, "#loader", "live subtitle segment lost: " + s.url + ": " + (e?.message ?? e));
+      }
+    return origin => mergeWebVtt(texts, origin, used.map(s => s.offset ?? 0), !this.subtitleLive);
+  }
+
+  /** Bytes of a subtitle segment: kept from the live recording, else fetched now. */
+  protected async subtitleBytes(s: Segment): Promise<Uint8Array> {
+    const known = this.subtitleData.get(subtitleKey(s));
+    if (known)
+      return known;
+    const res = await safeFetch(s.url, this.referer, s.range ? { headers: { Range: `bytes=${s.range.start}-${s.range.end}` } } : undefined);
+    return new Uint8Array(await res.arrayBuffer());
+  }
+
+  /**
+   * Live: reads subtitle segments at once and keeps them. A live playlist drops them after some time.
+   * A failure is logged. The save tries it again.
+   */
+  protected async prefetchSubtitle(segments: Segment[]) {
+    await hooks.host.setReferer(segments.map(s => s.url).filter(u => u.startsWith("http")), this.referer);
+    for (const s of segments) {
+      const key = subtitleKey(s);
+      if (this.subtitleData.has(key))
+        continue;
+      try {
+        this.subtitleData.set(key, await this.subtitleBytes(s));
+      } catch (e: any) {
+        Log(LogType.WARN, "#loader", "live subtitle segment failed: " + s.url + ": " + (e?.message ?? e));
+      }
+    }
   }
 
   /**
