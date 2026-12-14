@@ -628,5 +628,17 @@
  },
  "optKeptInfo": {
   "message": "Behaltene Teil-Downloads: $1 ($2 MB)"
+ },
+ "siteAccessNeeded": {
+  "message": "Libre StreamDL hat keinen Zugriff auf Websites. Es findet keine Videos, bis Sie den Zugriff erlauben."
+ },
+ "siteAccessGrant": {
+  "message": "Zugriff auf Websites erlauben"
+ },
+ "siteAccessReload": {
+  "message": "Zugriff erlaubt. Laden Sie die offenen Seiten neu, damit StreamDL deren Videos sieht."
+ },
+ "siteAccessDenied": {
+  "message": "Der Zugriff wurde nicht erlaubt."
  }
 }

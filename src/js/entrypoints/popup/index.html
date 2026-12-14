@@ -59,6 +59,12 @@
       <button type="button" class="icon-btn" id="optionsButton" data-i18n-title="openOptions"><i class="fas fa-gear" aria-hidden="true"></i></button>
     </header>
 
+    <section id="siteAccess" class="site-access" hidden>
+      <p data-i18n="siteAccessNeeded">Libre StreamDL has no access to websites. It cannot find videos until you allow it.</p>
+      <button type="button" class="btn primary" id="siteAccessGrant"><i class="fas fa-unlock" aria-hidden="true"></i> <span data-i18n="siteAccessGrant">Allow access to websites</span></button>
+      <p id="siteAccessResult" role="status" aria-live="polite"></p>
+    </section>
+
     <form id="addUrls" class="add-urls" hidden>
       <label for="urlList" data-i18n="addUrlLabel">Download from URL: one address per line (.m3u8, .mpd or a media file)</label>
       <textarea id="urlList" rows="3" spellcheck="false" placeholder="https://example.org/video/master.m3u8"></textarea>

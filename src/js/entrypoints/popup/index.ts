@@ -787,6 +787,7 @@ async function main() {
       }
     });
   }
+  wireSiteAccess();
   document.querySelector("#clearButton")!.addEventListener("click", () => {
     // Items that show and do not run: found, finished and failed items.
     for (const e of [...entries.values()])
@@ -974,6 +975,40 @@ function urlsAdded(r: { added: string[], refused: string[], unknown: string[] })
     // Pasted items belong to no tab.
     setView("all");
   }
+}
+
+// ---- access to websites ----------------------------------------------------------------------------------------
+// Firefox MV3 can start without the host permission, and the user can withdraw it at any time.
+// Then the background sees no requests. The banner asks for the grant. The click is the user action that the request needs.
+
+const ALL_SITES = { origins: ["<all_urls>"] };
+
+async function showSiteAccess() {
+  let granted = true;
+  const bar = document.querySelector<HTMLElement>("#siteAccess")!;
+  try {
+    granted = await browser.permissions.contains(ALL_SITES);
+    bar.dataset.granted = String(granted);
+  } catch (e) {
+    // No permissions API (an old or unusual browser): do not show a button that cannot work.
+    bar.dataset.error = String(e);
+  }
+  bar.hidden = granted;
+}
+
+function wireSiteAccess() {
+  document.querySelector("#siteAccessGrant")!.addEventListener("click", () => {
+    // No await before the call: the request needs the user action.
+    browser.permissions.request(ALL_SITES).then(ok => {
+      document.querySelector("#siteAccessResult")!.textContent = ok ? t("siteAccessReload") : t("siteAccessDenied");
+      void showSiteAccess();
+    }, () => { document.querySelector("#siteAccessResult")!.textContent = t("siteAccessDenied"); });
+  });
+  try {
+    browser.permissions.onAdded.addListener(() => void showSiteAccess());
+    browser.permissions.onRemoved.addListener(() => void showSiteAccess());
+  } catch { }
+  void showSiteAccess();
 }
 
 /** A new service worker closes the old port. Connect again. The background then sends the full list. */
