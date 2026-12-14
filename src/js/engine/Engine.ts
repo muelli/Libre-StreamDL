@@ -73,11 +73,32 @@ export interface DetectedReq {
   captions?: CaptionsSpec;
 }
 
+/** A listed item, as `exportTabs` stores it. */
+export interface TabRecord {
+  req: DetectedReq;
+  /** Later detections of the same group (qualities of one media element). */
+  joined?: DetectedReq[];
+  thumb?: string;
+  thumbRank?: number;
+  /** The user's choices: only when the user changed the tracks. */
+  user?: { fileName: string, video: number, audio: number, subtitle: number, format?: string, audioOnly?: boolean, separate?: boolean };
+}
+
+/** What the engine knows of the pages (not of the downloads that run: ActiveRecord). Stored in storage.session. */
+export interface TabsState {
+  items: TabRecord[];
+  /** Tab id and time of the MediaSource and EME marks. */
+  mse: [number, number][];
+  drm: [number, number][];
+}
+
 /** These states use one of the `maxDownloads` slots. */
 const ACTIVE = new Set([DownloadStates.INITIALIZING, DownloadStates.STARTED]);
 /** These states have data that a new engine cannot get back. Engine.persist stores them. */
 const RUNNING = new Set([DownloadStates.INITIALIZING, DownloadStates.STARTED, DownloadStates.PAUSED, DownloadStates.QUEUED]);
 export const INTERRUPTED_ERROR = "Interrupted: the download engine stopped (browser or extension restart). Retry to download again.";
+/** State names (ActiveRecord.state) of a download that ran, not paused. */
+const RUNNING_NAMES = new Set(["INITIALIZING", "STARTED", "QUEUED"]);
 const INTERRUPTED_LIVE = "Interrupted: the download engine stopped during a live recording. Retry records it again.";
 const DAY_MS = 86_400_000;
 const FILE_TYPES = new Set([FileTypes.VIDEO_FILE, FileTypes.AUDIO_FILE]);
@@ -191,6 +212,8 @@ export class Engine {
       d.interrupted = true;
       d.restore = { fileName: rec.fileName, selected: rec.selected };
       d.loader.fileName = rec.fileName || d.loader.fileName;
+      // It ran (not paused) when the engine stopped: an event page wake-up continues it (autoResume).
+      d.autoResume = !rec.live && (rec.auto === true || RUNNING_NAMES.has(rec.state));
       const f = rec.kept && files.get(rec.kept.scratch);
       if (rec.kept && f)
         this.setKept(d, rec.kept, f);
@@ -263,6 +286,7 @@ export class Engine {
         },
         via: d.via, state: d.interrupted ? "INTERRUPTED" : DownloadStates[d.state],
         startedAt: d.startedAt, live: d.loader.isLive() || undefined,
+        auto: (d.interrupted && d.autoResume) || undefined,
         kept: d.kept ?? d.loader.keptState()
       }));
       this.persistChain = this.persistChain.then(() => hooks.host.saveActive(list))
@@ -369,6 +393,7 @@ export class Engine {
     const loader = g.loader as FileLoader;
     const base = fileBase(req.source);
     keys.forEach(k => g.aliases.add(k));
+    g.joined.push(req);
     if (loader.variantUrls().some(u => fileBase(u) === base)) {
       Log(LogType.TRACE, req.id, "SKIP (same file as a quality of #" + g.id + ") " + req.source);
       return true;
@@ -408,6 +433,7 @@ export class Engine {
       return;
     }
     d.via = req.via ?? "";
+    d.req = req;
     d.drmPage = STREAM_TYPES.has(req.fileType) && this.drmTabs.has(req.tabId);
     d.groupKey = req.groupKey;
     d.label = req.label;
@@ -494,6 +520,7 @@ export class Engine {
       this.record(d, "cancelled");
     await this.dropKept(d);
     d.interrupted = false;
+    d.autoResume = false;
     await d.cancelDownload();
     this.persist();
   }
@@ -658,6 +685,104 @@ export class Engine {
       }
   }
 
+  /**
+   * The items that a new event page needs again: what was found, but does not run (running and interrupted items
+   * come back by `recover`). With the tabs that play MediaSource or EME, and the user's choices for each item.
+   */
+  exportTabs(): TabsState {
+    const items: TabRecord[] = [];
+    for (const d of this.Downloadables) {
+      if (!d || !d.announced || !d.req || RUNNING.has(d.state) || d.interrupted)
+        continue;
+      const l = d.loader;
+      items.push({
+        req: d.req, joined: d.joined.length ? d.joined : undefined,
+        thumb: d.thumb, thumbRank: d.thumb ? d.thumbRank : undefined,
+        user: d.userSelected && l.fetched ? {
+          fileName: l.fileName, video: l.videoTrackSelected, audio: l.audioTrackSelected, subtitle: l.subtitleSelected,
+          format: l.output.container, audioOnly: l.output.audioOnly, separate: l.output.separate
+        } : undefined
+      });
+    }
+    return { items, mse: [...this.mseTabs], drm: [...this.drmTabs] };
+  }
+
+  /**
+   * Lists the items of `exportTabs` again, for the tabs that still exist. The playlists are read again.
+   * A running download of the old engine is an item already (`recover`): its detection is skipped as a duplicate.
+   */
+  async importTabs(s: TabsState, tabs: number[]): Promise<number> {
+    const live = new Set(tabs);
+    for (const [tab, at] of s.mse ?? [])
+      if (live.has(tab)) this.mseTabs.set(tab, at);
+    for (const [tab, at] of s.drm ?? [])
+      if (live.has(tab)) this.drmTabs.set(tab, at);
+    let n = 0;
+    for (const rec of s.items ?? []) {
+      if (rec.req.tabId >= 0 && !live.has(rec.req.tabId))
+        continue;
+      await this.detected(rec.req);
+      const keys = [norm(rec.req.source), ...(rec.req.aliases ?? []).map(norm)];
+      const d = this.listed(rec.req.tabId, keys);
+      if (!d)
+        continue;
+      n++;
+      for (const j of rec.joined ?? [])
+        await this.detected(j);
+      if (rec.thumb) {
+        d.thumb = rec.thumb;
+        d.thumbRank = rec.thumbRank ?? 0;
+      }
+      const u = rec.user;
+      if (u && d.loader.fetched && !d.interrupted) {
+        d.userSelected = true;
+        this.select(d.id, u.video, u.audio, u.subtitle, u.format, u.audioOnly, u.separate);
+        d.loader.fileName = u.fileName || d.loader.fileName;
+      }
+      d.update();
+    }
+    return n;
+  }
+
+  /**
+   * An event page woke up: downloads that ran when the earlier page stopped continue from their kept data.
+   * Items that were paused, and items without kept data (they would start from zero), wait for the user.
+   */
+  async autoResume(run = true): Promise<number> {
+    let n = 0;
+    for (const d of this.Downloadables) {
+      if (!d || !d.interrupted || !d.autoResume)
+        continue;
+      // The browser started: the user decides. Forget the mark.
+      if (!run) {
+        d.autoResume = false;
+        continue;
+      }
+      Log(LogType.WARN, "#" + d.id, "RESUME at wake-up" + (d.kept ? "" : " (no kept data, from zero)") + ": " + d.source);
+      try {
+        await this.start(d);
+        n++;
+      } catch (e) {
+        Log(LogType.ERROR, "#" + d.id, "resume at wake-up failed: " + errStr(e));
+      }
+      // One try. If it fails, the item stays interrupted and the user decides.
+      d.autoResume = false;
+    }
+    this.persist();
+    return n;
+  }
+
+  /** For the keepalive of the event page: items that work now (including the playlist reads) and items that wait for a wake-up. */
+  busy(): { running: number, pending: number, previews: number } {
+    const items = this.Downloadables.filter(Boolean);
+    return {
+      // A paused download waits for the user and its data is kept: a stop of the page costs nothing.
+      running: items.filter(d => (RUNNING.has(d.state) && d.state !== DownloadStates.PAUSED) || d.state === DownloadStates.FETCHING).length,
+      pending: items.filter(d => d.interrupted && d.autoResume).length,
+      previews: this.previews.size
+    };
+  }
+
   /** Runs after the detections in the queue, so a page change does not race its own items. */
   private queued(f: () => void): Promise<void> {
     const run = this.queue.then(f).catch(e => Log(LogType.ERROR, "#ENGINE", "queued op threw: " + errStr(e)));
@@ -813,6 +938,10 @@ export class Engine {
       case "captions": return this.queued(() => this.captions(Number(cmd.tabId), cmd.captions as CaptionsSpec));
       case "langs": return this.queued(() => this.langs(Number(cmd.tabId), (cmd.langs ?? []).map(String)));
       case "drm": return this.queued(() => this.drm(Number(cmd.tabId)));
+      case "exportTabs": return this.exportTabs();
+      case "importTabs": return this.importTabs(cmd.state, cmd.tabs ?? []);
+      case "autoResume": return this.autoResume(cmd.run !== false);
+      case "busy": return this.busy();
       case "tabs": return { mse: [...this.mseTabs.keys()], drm: [...this.drmTabs.keys()] };
       case "thumb": return this.queued(() => this.thumb(Number(cmd.tabId), (cmd.urls ?? []).map(String), String(cmd.data), String(cmd.kind)));
       case "clearThumbs": return this.queued(() => this.clearThumbs());

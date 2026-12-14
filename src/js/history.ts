@@ -63,6 +63,8 @@ export interface ActiveRecord {
   startedAt?: number;
   /** A live recording. It cannot continue, it records again. */
   live?: boolean;
+  /** The download was running when the engine stopped, and the engine did not continue it yet (event page wake-up). */
+  auto?: boolean;
   /** What a new engine needs to continue the download (Loader.restoreKept). */
   kept?: KeptState;
 }

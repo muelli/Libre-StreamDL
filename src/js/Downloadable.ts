@@ -47,6 +47,7 @@ import { Log, LogType, errorText } from "./common";
 import { outputInfo, outputNames } from "./output";
 import type { KeptState } from "./history";
 import type { CaptionsSpec } from "../sites";
+import type { DetectedReq } from "./engine/Engine";
 
 function extOf(url: string, known: string[]): string | undefined {
   try {
@@ -99,6 +100,11 @@ export class Downloadable {
   /** Small JPEG data URL from the page (poster or video frame), and its rank (Engine.thumb). Memory only. */
   thumb?: string;
   thumbRank = -1;
+  /** The detection that made the item, and the later ones that joined its group. A new event page replays them (Engine.exportTabs). */
+  req?: DetectedReq;
+  joined: DetectedReq[] = [];
+  /** The engine that stopped had this download running. A wake-up of the event page continues it (Engine.autoResume). */
+  autoResume = false;
   /** File name and tracks to set again after Engine.prepare gets the playlist data. */
   restore?: { fileName: string, selected?: { video: number, audio: number, subtitle: number, format?: string, audioOnly?: boolean, separate?: boolean } };
 

@@ -48,6 +48,7 @@ import type { EngineHost } from "../engine/hooks";
 import { loadSettings, type Settings } from "../settings";
 import { addHistory, clearHistory, loadActive, loadHistory, removeHistory, saveActive, type HistoryEntry } from "../history";
 import { api, apply as applyMissing, has, loadCaps, probeDownloads, report as capsReport } from "../caps";
+import { EVENT_PAGE, bootState, clearOnStartup, keepaliveNow, listenAlarm, startKeepalive, writeState } from "../eventpage";
 import { EMPTY_RULES, isBlocked, loadRules as loadHideRules, Matcher, RULES_KEY, saveRules, type Rules } from "../hiderules";
 // Vite sets this (wxt.config.ts). It is true only in test builds (build-chrome.sh, tests/test_firefox.py).
 declare const __STREAMDL_TEST__: boolean;
@@ -57,6 +58,8 @@ declare const __STREAMDL_TEST__: boolean;
  * It also does the tasks that need a background context (downloads, declarativeNetRequest, tab titles).
  * The engine needs Workers and Blob URLs. Chromium service workers have neither.
  * Thus on Chromium the engine runs in an offscreen document. On Firefox, the background page runs it.
+ * Firefox MV3: the background is an event page that Firefox stops when it is idle. src/js/eventpage.ts keeps the state
+ * (storage.session) and the running downloads (keepalive, alarm). A new page restores both (restoreSession).
  */
 
 interface iReq {
@@ -359,6 +362,13 @@ function onEngineSignal(signal: any) {
   for (const p of ports)
     try { p.postMessage(signal); } catch { ports.delete(p); }
   const e = signal?.data?.entry;
+  // Added, removed and changed items: the stored page state follows. A download that starts or ends changes the keepalive.
+  if (signal?.type === "entryAdded" || signal?.type === "entryRemoved" || (signal?.type === "entryUpdated" && lastState.get(e?.id) !== e?.state)) {
+    if (e) lastState.set(e.id, e.state);
+    touchSession();
+    if (EVENT_PAGE && signal?.type === "entryUpdated")
+      keepaliveNow();
+  }
   // A size can become known later. Then a size rule hides the item, and the badge changes.
   // A state change can start or stop the quick download of the tab.
   const mark = (x: any) => (x?.hidden ? "h" : "") + x?.state;
@@ -371,6 +381,7 @@ function onEngineSignal(signal: any) {
   }
 }
 const wasHidden = new Map<number, string>();
+const lastState = new Map<number, DownloadStates>();
 
 /** Host in the same context, for Firefox, where the engine runs in this page. */
 const localHost: EngineHost = {
@@ -457,7 +468,7 @@ function setupMenus(): Promise<void> {
       { id: MENU_THIS, title: t("menuDownloadThis"), contexts: ["video", "audio", "link"] },
       { id: MENU_ALL, title: t("menuDownloadAll"), contexts: page },
       // Also on the button: with quick download, a click does not always open the list.
-      { id: MENU_LIST, title: t("menuOpenList"), contexts: [...page, import.meta.env.CHROME ? "action" : "browser_action"] }
+      { id: MENU_LIST, title: t("menuOpenList"), contexts: [...page, import.meta.env.MANIFEST_VERSION === 3 ? "action" : "browser_action"] }
     ];
     for (const it of items)
       await new Promise<void>(resolve => menus.create(it, () => {
@@ -545,8 +556,8 @@ async function currentTab(tab: any): Promise<number> {
 
 function onActionClick(tab: any): Promise<string> {
   const tabId = tab?.id ?? -1;
-  // Firefox keeps the background page, thus its map is correct. A new service worker must ask the engine.
-  if (!quickItem.has(tabId) && !import.meta.env.CHROME)
+  // Firefox MV2 keeps the background page, thus its map is correct. A new service worker or event page must ask the engine.
+  if (!quickItem.has(tabId) && !import.meta.env.CHROME && !EVENT_PAGE)
     return openList(tabId);
   return (async () => {
     await prefsReady;
@@ -609,7 +620,7 @@ function onContent(m: any, sender: any) {
         .catch(e => Log(LogType.ERROR, "#SW", "captions failed: " + errStr(e)));
   }
   if (top && (m.title !== undefined || m.ogTitle !== undefined))
-    Tabs.set(tabId, { title: m.title || undefined, ogTitle: m.ogTitle || undefined, ruleTitle: m.ruleTitle || undefined, rule: m.rule || undefined, lang: m.lang || undefined, at: Date.now() });
+    { Tabs.set(tabId, { title: m.title || undefined, ogTitle: m.ogTitle || undefined, ruleTitle: m.ruleTitle || undefined, rule: m.rule || undefined, lang: m.lang || undefined, at: Date.now() }); touchSession(); }
   // Also in the forward chain: a page change that waits there must not clear these marks of the new page.
   if (m.mse)
     forwardChain = forwardChain.then(() => engineCall({ op: "mse", tabId })).catch(e => Log(LogType.ERROR, "#SW", "mse failed: " + errStr(e)));
@@ -664,8 +675,10 @@ function responseSize(details: any): number | undefined {
  */
 function pageStarted(tabId: number, since: number) {
   Log(LogType.TRACE, "#SW", "new page in tab " + tabId + " since " + since);
-  if ((Tabs.get(tabId)?.at ?? 0) < since)
+  if ((Tabs.get(tabId)?.at ?? 0) < since) {
     Tabs.delete(tabId);
+    touchSession();
+  }
   forwardChain = forwardChain.then(() => engineCall({ op: "clearTab", tabId, before: since }))
     .catch(e => Log(LogType.ERROR, "#SW", "clearTab failed: " + errStr(e)));
 }
@@ -802,6 +815,70 @@ async function sameMedia(tabId: number): Promise<{ same: boolean, gone: string[]
   }
 }
 
+// ---- event page (Firefox MV3): state across wake-ups --------------------------------------------------------------------
+
+let rawEngineCall: (cmd: any) => Promise<any>;
+let restored: Promise<void> = Promise.resolve();
+/** Facts about the start of this page, for the test API. */
+const boot = { wake: false, marker: undefined as number | undefined, items: 0, resumed: 0, count: 0, at: Date.now() };
+/** Engine commands that change what exportTabs returns. */
+const MUTATING = new Set(["detected", "clearTab", "mse", "drm", "thumb", "captions", "langs", "select", "output", "rename", "remove", "cancel", "start", "redownload", "clearThumbs"]);
+
+/**
+ * A new event page: the page state (titles, URLs, engine items) comes back from storage.session.
+ * Without the marker of an earlier page, the browser just started: no state, and interrupted downloads wait for Resume.
+ * With the marker, the page was stopped while the browser ran: running downloads continue from their kept data.
+ */
+async function restoreSession() {
+  const b = await bootState();
+  boot.wake = b.wake;
+  boot.marker = b.marker;
+  if (__STREAMDL_TEST__) {
+    boot.count = (Number((await browser.storage.local.get("__streamdlBoots")).__streamdlBoots) || 0) + 1;
+    await browser.storage.local.set({ __streamdlBoots: boot.count });
+  }
+  Log(LogType.TRACE, "#SW", "event page started, " + (b.wake ? "wake-up" : "first start of this browser session"));
+  const live = (await browser.tabs.query({})).map(t => t.id!).filter(id => id !== undefined);
+  if (b.wake && b.state) {
+    const keep = (id: number) => live.includes(id);
+    for (const [id, info] of b.state.tabs ?? []) if (keep(id)) Tabs.set(id, info);
+    for (const [id, u] of b.state.mainNav ?? []) if (keep(id)) mainNav.set(id, u);
+    for (const [id, u] of b.state.pageUrl ?? []) if (keep(id)) pageUrl.set(id, u);
+    if (b.state.engine)
+      boot.items = await rawEngineCall({ op: "importTabs", state: b.state.engine, tabs: live })
+        .catch(e => { Log(LogType.ERROR, "#SW", "restoring the items failed: " + errStr(e)); return 0; });
+  }
+  // The toolbar button of a tab with a quick download has no popup. This page knows nothing of that yet.
+  for (const id of live) {
+    try { if ((await action().getPopup({ tabId: id })) === "") touched.add(id); } catch { }
+    refreshBadge(id);
+  }
+  // No await: a download needs time to start, and the popup must not wait for it.
+  void rawEngineCall({ op: "autoResume", run: b.wake })
+    .then(n => { boot.resumed = n; })
+    .catch(e => Log(LogType.ERROR, "#SW", "resume at wake-up failed: " + errStr(e)))
+    .finally(() => keepaliveNow());
+}
+
+let sessionTimer: ReturnType<typeof setTimeout> | undefined;
+/** The page state changed. One write for a group of changes. */
+function touchSession() {
+  if (EVENT_PAGE)
+    sessionTimer ??= setTimeout(() => void flushSession(), 400);
+}
+
+async function flushSession() {
+  clearTimeout(sessionTimer);
+  sessionTimer = undefined;
+  try {
+    await restored;
+    const engine = await rawEngineCall({ op: "exportTabs" });
+    await writeState({ tabs: [...Tabs], mainNav: [...mainNav], pageUrl: [...pageUrl], engine });
+  } catch (e) {
+    Log(LogType.WARN, "#SW", "could not store the page state: " + errStr(e));
+  }
+}
+
 export default defineBackground(() => {
   // Log errors that the worker would otherwise lose.
   (self as any).addEventListener("error", (e: any) => Log(LogType.ERROR, "#SW", "uncaught: " + e.message + " @" + e.filename + ":" + e.lineno));
@@ -825,7 +902,24 @@ export default defineBackground(() => {
     };
   } else {
     const ready = import("../engine/Engine").then(m => new m.Engine(localHost));
-    engineCall = async (cmd: any) => (await ready).handle(cmd);
+    rawEngineCall = async (cmd: any) => (await ready).handle(cmd);
+    engineCall = rawEngineCall;
+    if (EVENT_PAGE) {
+      // Commands wait until the state of the earlier page is back.
+      restored = restoreSession();
+      engineCall = async (cmd: any) => {
+        await restored;
+        const r = await rawEngineCall(cmd);
+        if (MUTATING.has(cmd.op))
+          touchSession();
+        return r;
+      };
+      void restored.then(() => startKeepalive(() => rawEngineCall({ op: "busy" })))
+        .catch(e => Log(LogType.ERROR, "#SW", "keepalive failed: " + errStr(e)));
+      clearOnStartup();
+      listenAlarm();
+      // No onSuspend handler: an API call in it would cancel the stop (Firefox). The state is stored 0.4 s after each change.
+    }
   }
 
   browser.runtime.onMessage.addListener((signal: any, _sender: any, sendResponse: (r?: any) => void) => {
@@ -954,7 +1048,7 @@ export default defineBackground(() => {
       return;
     // A new page in the tab starts with an empty list.
     if (details.type === "main_frame" && details.tabId >= 0)
-      mainNav.set(details.tabId, noHash(details.url));   // also after redirects (each hop has a new onBeforeRequest)
+      { mainNav.set(details.tabId, noHash(details.url)); touchSession(); }   // also after redirects (each hop has a new onBeforeRequest)
     if (details.type === "main_frame" && details.tabId >= 0 && !Requests.has(details.requestId))
       pageStarted(details.tabId, details.timeStamp);
     // After a redirect the request comes again with the same id. Keep its first URL.
@@ -1030,6 +1124,7 @@ export default defineBackground(() => {
   browser.tabs.onRemoved.addListener((tabId: number) => {
     Tabs.delete(tabId); mainNav.delete(tabId); pageUrl.delete(tabId);
     quickItem.delete(tabId); touched.delete(tabId); forced.delete(tabId);
+    touchSession();
   });
 
   // Single-page apps change the URL with history.pushState. There is no request, but the page has new media.
@@ -1041,9 +1136,11 @@ export default defineBackground(() => {
     const url = noHash(info.url);
     const last = pageUrl.get(tabId);
     pageUrl.set(tabId, url);
+    touchSession();
     if (last === undefined || last === url || mainNav.get(tabId) === url)
       return;
     mainNav.set(tabId, url);
+    touchSession();
     const at = Date.now();
     // A player that rewrites the query (replaceState) keeps its media element and its source: the same page.
     forwardChain = forwardChain.then(async () => {
@@ -1154,6 +1251,21 @@ export default defineBackground(() => {
     downloads: () => browser.downloads.search({}),
     /** Stored download history, newest first. */
     history: () => loadHistory(),
+    /** Event page (Firefox MV3): how this page started, and the stored page state. */
+    boot: async () => { await restored; return { ...boot, eventPage: EVENT_PAGE }; },
+    /** Alarms of the keepalive (name, period). */
+    alarms: () => browser.alarms?.getAll() ?? [],
+    /** Sets the alarm of the keepalive to go off after `minutes` (tests: a short time). */
+    alarmIn: (minutes: number) => browser.alarms.create("streamdl-wake", { delayInMinutes: minutes }),
+    /** Withdraws the host permission, as the user can in about:addons (Firefox MV3). */
+    revokeHost: () => browser.permissions.remove({ origins: ["<all_urls>"] }),
+    /** Host access as the popup sees it, and the marker of this browser session (removed: the next page start counts as a browser start). */
+    hostAccess: () => browser.permissions.contains({ origins: ["<all_urls>"] }),
+    dropMarker: () => ((browser.storage as any).session ?? browser.storage.local).remove("streamdlBoot"),
+    session: async () => {
+      await restored;
+      return (await ((browser.storage as any).session ?? browser.storage.local).get("streamdlPage")).streamdlPage ?? null;
+    },
     /** Stored running and interrupted downloads (what a new engine recovers). */
     active: () => loadActive(),
   };
