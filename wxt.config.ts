@@ -48,6 +48,8 @@ const TEST_BUILD = process.env.STREAMDL_TEST === "1";
 const GECKO_ID = "libre-streamdl@muelli.github.io";
 const HOMEPAGE = "https://github.com/muelli/Libre-StreamDL";
 const AUTHOR = "Tobias Mueller";
+// `wxt build -b firefox --mv3`: the Firefox MV3 build (event page). Its zip must not replace the MV2 zip.
+const FIREFOX_MV3 = browser === "firefox" && process.argv.includes("--mv3");
 const profilePath = ".wxt/profile";
 
 if (!fs.existsSync(profilePath)) {
@@ -62,6 +64,7 @@ export default defineConfig({
     // `pnpm zip` writes the Firefox zip and the sources zip for the AMO review (see BUILD.md).
     // WXT excludes dotfiles, node_modules and .output.
     zip: {
+        ...(FIREFOX_MV3 ? { artifactTemplate: "{{name}}-{{version}}-{{browser}}-mv3.zip" } : {}),
         excludeSources: ["store/screenshots/**", "stats.html", "stats-*.json"]
     },
     modules: ["wxt-module-console-forward"],
@@ -73,7 +76,7 @@ export default defineConfig({
         firefoxProfile: profilePath,
         keepProfileChanges: true
     },
-    manifest: ({ browser }) => ({
+    manifest: ({ browser, manifestVersion }) => ({
         name: "Libre StreamDL",
         description: "Download videos and streams (HLS, DASH, files) from web pages. No DRM circumvention, no tracking.",
         // The popup and options strings are in public/_locales (en, de).
@@ -92,7 +95,8 @@ export default defineConfig({
             "96": "icons/icon-96.png",
             "128": "icons/icon-128.png"
         },
-        browser_action: {
+        // MV2 names the toolbar button browser_action, MV3 (Chromium, Firefox) names it action.
+        [manifestVersion === 3 ? "action" : "browser_action"]: {
             // Firefox scales the SVG for the toolbar. Chromium needs raster icons.
             default_icon: browser === "firefox" ? { "16": "icons/icon.svg", "32": "icons/icon.svg" }
                 : { "16": "icons/icon-16.png", "32": "icons/icon-32.png", "48": "icons/icon-48.png" },
@@ -105,12 +109,14 @@ export default defineConfig({
             "storage",
             "contextMenus",
             // Chromium: the engine runs in an offscreen document. declarativeNetRequest sets Referer and Origin on our requests.
-            ...(browser === "firefox" ? [] : ["offscreen", "declarativeNetRequest", "declarativeNetRequestWithHostAccess"])
+            ...(browser === "firefox" ? [] : ["offscreen", "declarativeNetRequest", "declarativeNetRequestWithHostAccess"]),
+            // Firefox MV3 (event page): an alarm wakes the page again if it stopped while a download ran.
+            ...(browser === "firefox" && manifestVersion === 3 ? ["alarms"] : [])
         ],
         host_permissions: ["<all_urls>"],
         // Alt+Shift keys: the browsers use few of them (README). Chromium accepts at most 4 suggested keys.
         commands: {
-            [browser === "firefox" ? "_execute_browser_action" : "_execute_action"]: {
+            [manifestVersion === 3 ? "_execute_action" : "_execute_browser_action"]: {
                 suggested_key: { default: "Alt+Shift+S" }
             },
             "open-list": { suggested_key: { default: "Alt+Shift+L" }, description: "__MSG_cmdOpenList__" },

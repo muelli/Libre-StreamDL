@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // Stops a release if the built Firefox manifest has placeholders or an undocumented permission, or if a build has the test control API.
-// Usage: pnpm release-check (after `pnpm zip`, and `pnpm zip:chrome` for the Chromium build)
+// Usage: pnpm release-check (after `pnpm zip`, and `pnpm zip:chrome` / `pnpm zip:firefox-mv3` for the other builds)
 
 import fs from "node:fs";
 import path from "node:path";
@@ -18,14 +18,20 @@ if (mf.version !== pkg.version) problems.push(`manifest version ${mf.version} !=
 if (!fs.readFileSync("CHANGELOG.md", "utf8").includes(`## ${pkg.version}`)) problems.push(`CHANGELOG.md has no "## ${pkg.version}" section`);
 // AMO reviewers read PERMISSIONS.md: a new permission must have its reason there.
 const permDoc = fs.readFileSync("PERMISSIONS.md", "utf8");
-for (const p of [...(mf.permissions ?? []), ...(mf.host_permissions ?? [])])
-  if (!permDoc.includes("| `" + p + "`")) problems.push(`permission ${p} has no row in PERMISSIONS.md`);
+const mv3 = fs.existsSync(".output/firefox-mv3/manifest.json") ? JSON.parse(fs.readFileSync(".output/firefox-mv3/manifest.json", "utf8")) : undefined;
+for (const m of [mf, mv3].filter(Boolean))
+  for (const p of [...(m.permissions ?? []), ...(m.host_permissions ?? [])])
+    if (!permDoc.includes("| `" + p + "`")) problems.push(`permission ${p} (${m.manifest_version === 3 ? "firefox-mv3" : "firefox-mv2"}) has no row in PERMISSIONS.md`);
+if (mv3) {
+  if (mv3.version !== pkg.version) problems.push(`firefox-mv3 manifest version ${mv3.version} != package.json ${pkg.version}`);
+  if (mv3.browser_specific_settings?.gecko?.id !== mf.browser_specific_settings?.gecko?.id) problems.push("firefox-mv3 has another gecko id than firefox-mv2");
+}
 // Only test builds (STREAMDL_TEST=1: build-chrome.sh, tests/test_firefox.py) may have globalThis.__streamdl.
 const TEST_API = /__streamdl\b|__streamdlTest|testbridge|__STREAMDL_TEST__/;
 function files(dir) {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory() ? files(path.join(dir, e.name)) : [path.join(dir, e.name)]);
 }
-for (const dir of [".output/firefox-mv2", ".output/chrome-mv3"].filter(d => fs.existsSync(d)))
+for (const dir of [".output/firefox-mv2", ".output/firefox-mv3", ".output/chrome-mv3"].filter(d => fs.existsSync(d)))
   for (const f of files(dir).filter(f => /\.(js|html|json)$/.test(f)))
     if (TEST_API.test(fs.readFileSync(f, "utf8")))
       problems.push(`${f} has the test control API (a test build?): build again with pnpm zip / pnpm zip:chrome`);
