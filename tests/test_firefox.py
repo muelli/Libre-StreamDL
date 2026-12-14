@@ -18,9 +18,10 @@ from selenium.webdriver.firefox.service import Service
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ap = argparse.ArgumentParser()
-ap.add_argument("--ext", default="", help="a test build (STREAMDL_TEST=1); default: build one into .output-test/firefox-mv2")
+ap.add_argument("--ext", default="", help="a test build (STREAMDL_TEST=1); default: build one into .output-test/firefox-mv2 (--mv3: firefox-mv3)")
+ap.add_argument("--mv3", action="store_true", help="the Firefox MV3 build (event page) instead of MV2; also needed with --ext when it points to a firefox-mv3 build")
 ap.add_argument("--segments", type=int, default=6)
-ap.add_argument("--fmt", default="ts", choices=["ts", "aes", "fmp4", "av", "dash", "dashsb", "dashwebm", "detect", "control"],
+ap.add_argument("--fmt", default="ts", choices=["ts", "aes", "fmp4", "av", "dash", "dashsb", "dashwebm", "detect", "control", "suspend"],
                 help="ts/fmp4: one media playlist with muxed audio; aes: ts with every segment AES-128 encrypted (IV from the media "
                      "sequence number, starting at 3); av: master with a video-only .ts layer and an audio-only "
                      "ADTS layer (ID3-tagged, 20 s segments), remuxed from two inputs; dash: MPD with SegmentTemplate + "
@@ -30,10 +31,13 @@ ap.add_argument("--fmt", default="ts", choices=["ts", "aes", "fmp4", "av", "dash
                      "elements, iframe, MediaSource, tracking pixels, EME) opened one after another in one tab, list asserted per page; "
                      "control: the ts fixture served throttled (/slow/), pause/resume/cancel/remove mid-download with scratch "
                      "cleanup and no request left running, progress fields, then the popup and options pages (in an iframe of "
-                     "the test page) driving a small download, SPA navigation and <a href> links")
+                     "the test page) driving a small download, SPA navigation and <a href> links; "
+                     "suspend (--mv3 only): the event page is stopped (Extension.terminateBackground) with items listed and a download running; "
+                     "the items come back, the download continues without a click; keepalive, alarm, session marker, optional host permission")
 ap.add_argument("--output", default="mp4", choices=["mp4", "mkv", "audio", "separate"],
                 help="output of the download (ts/fmp4/av/dash/dashsb): mp4 (default), mkv (subtitle as a text track), audio (audio only, .m4a), "
                      "separate (av/dash: video and audio kept separate, <name>.video.mp4 and <name>.audio.m4a)")
+ap.add_argument("--phase", default="", help="--fmt suspend: run only these parts (comma list: perm); default all")
 ap.add_argument("--spike", default="", help="value of the temporary storage key `spike` (needs the SPIKE-TEMP build)")
 ap.add_argument("--headed", action="store_true")
 args = ap.parse_args()
@@ -48,7 +52,8 @@ def ff(*a):
         sys.exit("ffmpeg failed: " + r.stderr)
 
 
-work = tempfile.mkdtemp(prefix="streamdl-ff-", dir=HERE)
+# Snap Firefox cannot read hidden folders (this checkout can be in .claude/worktrees): TMPDIR first.
+work = tempfile.mkdtemp(prefix="streamdl-ff-", dir=os.environ.get("TMPDIR") or HERE)
 fx = os.path.join(work, "fx"); os.makedirs(fx)
 dls = os.path.join(work, "downloads"); os.makedirs(dls)
 base = os.path.join(fx, "base.ts")
@@ -132,7 +137,7 @@ else:
     ff("-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=25,noise=alls=40:allf=t", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100",
        "-c:v", "libx264", "-preset", "ultrafast", "-b:v", "6M", "-maxrate", "6M", "-bufsize", "6M", "-g", "50", "-sc_threshold", "0",
        "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-t", str(SEG_S - 0.5), "-f", "mpegts", base)
-    if args.fmt in ("ts", "aes", "control"):
+    if args.fmt in ("ts", "aes", "control", "suspend"):
         lines = ["#EXTM3U", "#EXT-X-VERSION:3", f"#EXT-X-TARGETDURATION:{SEG_S}", "#EXT-X-PLAYLIST-TYPE:VOD"]
         key = bytes(range(16, 32))
         if args.fmt == "aes":
@@ -160,11 +165,12 @@ else:
            os.path.join(fx, "index.m3u8"))
         os.remove(allts)
 os.remove(base)
-if args.fmt == "control":
+if args.fmt in ("control", "suspend"):
     make_det()
 
 
 SLOW_RATE = 3_000_000
+IDLE_MS = 4000
 slow = {"active": 0, "bytes": 0, "requests": 0, "lock": threading.Lock()}
 GOT: list[str] = []   # request paths, to check that audio only fetches no video
 
@@ -324,10 +330,13 @@ def anon_pids(root):
     return res
 
 
+if args.fmt == "suspend" and not args.mv3:
+    sys.exit("--fmt suspend needs --mv3 (it tests the event page)")
+BUILD = "firefox-mv3" if args.mv3 else "firefox"
 if not args.ext:
-    if subprocess.run([os.path.join(HERE, "..", "build-chrome.sh"), "firefox"], stdout=subprocess.DEVNULL).returncode:
-        sys.exit("test build failed: ./build-chrome.sh firefox")
-    args.ext = os.path.join(HERE, "..", ".output-test", "firefox-mv2")
+    if subprocess.run([os.path.join(HERE, "..", "build-chrome.sh"), BUILD], stdout=subprocess.DEVNULL).returncode:
+        sys.exit("test build failed: ./build-chrome.sh " + BUILD)
+    args.ext = os.path.join(HERE, "..", ".output-test", "firefox-mv3" if args.mv3 else "firefox-mv2")
 if "__streamdl " not in open(os.path.join(args.ext, "background.js")).read():
     sys.exit(args.ext + " has no test control API (release build?). Build it with ./build-chrome.sh firefox")
 GECKODRIVER = os.environ.get("GECKODRIVER") or shutil.which("geckodriver") or "/snap/bin/geckodriver"
@@ -357,7 +366,8 @@ window.addEventListener('message', async (ev) => {
 mf["background"]["scripts"].append("testbridge.js")
 mf["content_scripts"].append({"matches": ["http://127.0.0.1/*"], "js": ["testcs.js"], "run_at": "document_start"})
 # Selenium drives the popup and options pages in an iframe.
-mf["web_accessible_resources"] = ["popup.html", "options.html", "assets/*", "chunks/*", "icons/*", "_locales/*"]
+WAR = ["popup.html", "options.html", "assets/*", "chunks/*", "icons/*", "_locales/*"]
+mf["web_accessible_resources"] = [{"resources": WAR, "matches": ["http://127.0.0.1/*"]}] if mf["manifest_version"] == 3 else WAR
 json.dump(mf, open(os.path.join(ext_copy, "manifest.json"), "w"))
 args.ext = ext_copy
 opts = Options()
@@ -369,7 +379,12 @@ opts.set_preference("browser.download.useDownloadDir", True)
 opts.set_preference("browser.helperApps.neverAsk.saveToDisk", "video/mp4,application/octet-stream")
 opts.set_preference("extensions.webextensions.uuids", json.dumps({"streamdl@test": UUID}))
 opts.set_preference("xpinstall.signatures.required", False)
-svc = Service(executable_path=GECKODRIVER, log_output=os.path.join(work, "gecko.log"))
+if args.fmt == "suspend":
+    # Firefox stops an idle event page after this time (default 30 s). Short, so that the test does not wait long.
+    opts.set_preference("extensions.background.idle.timeout", IDLE_MS)
+# The suspend test calls Extension.terminateBackground in the parent process (marionette chrome context). That needs system access.
+svc = Service(executable_path=GECKODRIVER, log_output=os.path.join(work, "gecko.log"),
+              env={**os.environ, **({"MOZ_REMOTE_ALLOW_SYSTEM_ACCESS": "1"} if args.fmt == "suspend" else {})})
 drv = None
 ok = True
 try:
@@ -721,10 +736,10 @@ try:
 
         # Toolbar button, context menu, shortcuts (MV2: browserAction, contextMenus, commands). The test API calls the handlers.
         menus = ok_(api("menus")) or []
-        chk([m["id"] for m in menus] == ["streamdl-this", "streamdl-all", "streamdl-list"] and "browser_action" in menus[-1]["contexts"],
+        chk([m["id"] for m in menus] == ["streamdl-this", "streamdl-all", "streamdl-list"] and ("action" if args.mv3 else "browser_action") in menus[-1]["contexts"],
             "menu (Firefox): three entries, 'Open StreamDL list' also on the toolbar button", str(menus))
         cmds = {c["name"]: c.get("shortcut") for c in ok_(api("commands")) or []}
-        chk(cmds == {"_execute_browser_action": "Alt+Shift+S", "open-list": "Alt+Shift+L", "download-first": "Alt+Shift+D", "download-all": "Alt+Shift+P"},
+        chk(cmds == {("_execute_action" if args.mv3 else "_execute_browser_action"): "Alt+Shift+S", "open-list": "Alt+Shift+L", "download-first": "Alt+Shift+D", "download-all": "Alt+Shift+P"},
             "commands (Firefox): four shortcuts with the default keys", str(cmds))
         api("__set", {"toolbarClick": "quick"})
         drv.get(f"http://127.0.0.1:{PORT}/det.html?k=plain")
@@ -796,6 +811,307 @@ try:
         print("RESULT:", "OK" if not fails else f"FAILED ({len(fails)}): " + "; ".join(fails))
         ok = not fails
         sys.exit(0 if ok else 1)
+    if args.fmt == "suspend":
+        # Firefox MV3: the background is an event page that Firefox stops when it is idle (IDLE_MS here).
+        # The test stops it (Extension.terminateBackground, the call behind "Terminate background script" in about:debugging)
+        # and lets it stop by itself, and checks: items back, running downloads continue without a click, keepalive, alarm.
+        from selenium.webdriver.common.by import By
+        fails = []
+
+        def chk(cond, what, detail=""):
+            print(("  ok    " if cond else "  FAIL  ") + what + (f"  [{detail}]" if detail and not cond else ""), flush=True)
+            if not cond:
+                fails.append(what + (f" [{detail}]" if detail else ""))
+            return cond
+
+        def ok_(r):
+            return (r or {}).get("ok")
+
+        def wait_for(cond, timeout, step=0.3):
+            t1 = time.time()
+            while time.time() - t1 < timeout:
+                v = cond()
+                if v:
+                    return v
+                time.sleep(step)
+            return cond()
+
+        def chrome(js, *a, asyn=False):
+            """A script in the parent process (marionette chrome context)."""
+            drv.set_context("chrome")
+            try:
+                return (drv.execute_async_script if asyn else drv.execute_script)(js, *a)
+            finally:
+                drv.set_context("content")
+
+        def bg_state():
+            # "running", "starting", "suspending", "stopped" (undefined before the first start)
+            return chrome("const p = WebExtensionPolicy.getByID(arguments[0]); return p && p.extension ? String(p.extension.backgroundState) : null;", "streamdl@test")
+
+        FORCE = [False]
+
+        def terminate():
+            # An API call of the page during the stop cancels it (the engine writes to storage after each segment).
+            # `disableResetIdleForTest` prevents that, but it stays on for the rest of the run: only used after the keepalive phase.
+            return chrome("const done = arguments[arguments.length - 1]; const x = WebExtensionPolicy.getByID(arguments[0]).extension;"
+                          " Promise.resolve(x.terminateBackground({ ignoreDevToolsAttached: true, disableResetIdleForTest: arguments[1] })).then(() => done('ok'), e => done('error: ' + e));",
+                          "streamdl@test", FORCE[0], asyn=True)
+
+        def stop_page(label="the page stops"):
+            ended = terminate() == "ok" and wait_for(lambda: bg_state() in ("stopped", "None", "null", None), 10)
+            chk(ended, "terminateBackground: " + label, str(bg_state()))
+            return ended
+
+        def want(group):
+            return not args.phase or group in args.phase.split(",")
+
+        def kill(label):
+            """Stops the page while it works. Firefox starts it again at once (events of the requests that the stop cancelled), so the state is only sampled."""
+            states = []
+            ended = terminate() == "ok"
+            for _ in range(15):
+                states.append(bg_state())
+                time.sleep(0.1)
+            chk(ended, "terminateBackground: " + label)
+            print("  info  page state after the stop (100 ms steps):", [x[:3] for x in states])
+            return ended
+
+        def boot():
+            return ok_(api("boot")) or {}
+
+        def item(url_part, state=None):
+            return next((i for i in ok_(api("list")) or [] if url_part in i["url"] and (state is None or i["state"] == state)), None)
+
+        def sid():
+            # Items get new ids at each wake-up of the page.
+            return (item("slow/index.m3u8") or {}).get("id", -1)
+
+        def files():
+            return sorted(f for f in os.listdir(dls) if not f.endswith(".part"))
+
+        def decodes(path):
+            dec = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-f", "null", "-"], capture_output=True, text=True)
+            info = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "json", path], capture_output=True, text=True).stdout or "{}")
+            return not dec.stderr.strip() and abs(float(info.get("format", {}).get("duration", 0)) - args.segments * SEG_S) < 6
+
+        PAGE = f"http://127.0.0.1:{PORT}/page.html"
+        SLOWURL = f"http://127.0.0.1:{PORT}/slow/index.m3u8"
+        tid = ok_(api("tabIdOf", "page.html"))
+        # ---- 0. the manifest and the permission
+        b = boot()
+        chk(b.get("eventPage") is True and b.get("wake") is False and b.get("count") == 1, "event page: first start of the session (no wake-up)", str(b))
+        mfx = json.load(open(os.path.join(args.ext, "manifest.json")))
+        chk(mfx["manifest_version"] == 3 and "scripts" in mfx["background"] and not mfx["background"].get("persistent"),
+            "manifest: MV3 with background scripts, not persistent", str(mfx["background"]))
+        access = ok_(api("hostAccess"))
+        print("  info  host access (<all_urls>) after the temporary install:", access)
+        chk(access is True, "host permission is granted for the test install (else detection tests are meaningless)", str(access))
+        print("  info  background state:", bg_state())
+
+        # ---- 1. items survive a stop of the page
+        drv.get(f"http://127.0.0.1:{PORT}/det.html?k=plain")
+        wait_for(lambda: "[" in drv.title, 15)
+        dtab = ok_(api("tabIdOf", "det.html?k=plain"))
+        api("detect", f"http://127.0.0.1:{PORT}/hls/index.m3u8", "application/vnd.apple.mpegurl", dtab, f"http://127.0.0.1:{PORT}/det.html?k=plain")
+        wait_for(lambda: item("det/a.mp4") and item("hls/index.m3u8"), 10)
+        if want("restore"):
+            a_before = item("det/a.mp4")
+            h_before = item("hls/index.m3u8")
+            chk(a_before is not None and h_before is not None, "before: a media element (det/a.mp4) and a playlist are listed", str(ok_(api("list")))[:300])
+            time.sleep(1.5)   # the page state is stored 0.4 s after the last change
+            sess = ok_(api("session")) or {}
+            chk(len((sess.get("engine") or {}).get("items", [])) >= 2 and any(t[0] == dtab for t in sess.get("tabs", [])),
+                "session storage holds the items and the tab info", str(sess)[:300])
+            chk(terminate() == "ok", "terminateBackground answered")
+            chk(wait_for(lambda: bg_state() in ("stopped", "None", "null", None), 10), "the event page is stopped", str(bg_state()))
+            b = boot()   # this call starts the page again
+            chk(b.get("count") == 2 and b.get("wake") is True, "after the stop: new page, wake-up detected", str(b))
+            a_after = wait_for(lambda: item("det/a.mp4"), 15)
+            h_after = item("hls/index.m3u8")
+            chk(a_after is not None and h_after is not None and a_after["tabId"] == dtab and h_after["tabId"] == dtab, "after: both items are listed again, in their tabs",
+                str(ok_(api("list")))[:300])
+            chk(wait_for(lambda: ok_(api("badge", dtab)) == "2", 5), "after: badge of the tab", str(ok_(api("badge", dtab))))
+            tabs_info = ok_(api("tabs")) or {}
+            chk(dtab in [int(k) for k in (tabs_info.get("info") or {})], "after: page info (title) of the tab is back", str(tabs_info)[:200])
+            errs = [l for l in (ok_(api("logs", 3000)) or []) if " - ERROR - " in l]
+            chk(not errs, "no ERROR lines after the restore", "\n".join(errs[:5]))
+
+            # ---- 2. a page that stops by itself (no call from the test: the idle timer runs)
+            t1 = time.time()
+            chk(wait_for(lambda: bg_state() in ("stopped", "None", "null", None), IDLE_MS / 1000 * 3 + 20), f"idle: Firefox stops the page by itself after {IDLE_MS} ms",
+                str(bg_state()))
+            print(f"  info  stopped after {time.time() - t1:.1f} s")
+        api("remove", (item("hls/index.m3u8") or {}).get("id", -1))
+
+        if want("perm"):
+            # ---- 2b. host permission withdrawn (MV3): no detection, a banner in the popup; granted again: detection works
+            rv = api("revokeHost")
+            print("  info  permissions.remove:", str(rv)[:200])
+            chk(wait_for(lambda: ok_(api("hostAccess")) is False, 5), "permission withdrawn: hostAccess is false", str(rv)[:200])
+            # The audio page loads its file with a detached <audio>: only a network request shows it (no content script).
+            drv.get(f"http://127.0.0.1:{PORT}/det.html?k=audio")
+            wait_for(lambda: "[" in drv.title, 15)
+            time.sleep(3)
+            ptab = ok_(api("tabIdOf", "det.html?k=audio"))
+            seen = [(i["url"], i["via"]) for i in ok_(api("list")) or [] if i["tabId"] == ptab]
+            # Observation only: a temporary add-on keeps its webRequest listeners and content script after permissions.remove (Firefox 161).
+            print("  info  items found after the withdrawal (page of the tab):", seen)
+            # The popup as a top-level page: the permissions API is not there in an iframe of a web page. A tab made by the browser UI code.
+            web = drv.current_window_handle
+            before = set(drv.window_handles)
+            chrome("const win = Services.wm.getMostRecentWindow('navigator:browser'); win.gBrowser.selectedTab = win.gBrowser.addTrustedTab(arguments[0]);",
+                   f"moz-extension://{UUID}/popup.html?tab={ptab}")
+            time.sleep(2.5)
+            new = [h for h in drv.window_handles if h not in before]
+            chk(len(new) == 1, "popup opened as a top-level tab (browser UI call)", str(drv.window_handles))
+            try:
+                drv.switch_to.window(new[0])
+                bar = drv.find_element(By.ID, "siteAccess")
+                chk(bar.is_displayed() and drv.find_element(By.ID, "siteAccessGrant").is_displayed(), "popup: banner and button when the access is withdrawn",
+                    f"granted={bar.get_attribute('data-granted')} error={bar.get_attribute('data-error')}")
+                drv.find_element(By.ID, "siteAccessGrant").click()
+                time.sleep(2)
+                # The browser asks the user. The test accepts the prompt as the user would (its main button).
+                answered = wait_for(lambda: chrome("const win = Services.wm.getMostRecentWindow('navigator:browser');"
+                                                  " const n = win.PopupNotifications._currentNotifications.find(x => x.id === 'addon-webext-permissions');"
+                                                  " if (!n) return false; n.mainAction.callback(); return true;"), 10)
+                chk(answered, "popup: the button opens the browser's permission prompt")
+                drv.close()
+            except Exception as e:
+                chk(False, "popup: banner and button when the access is withdrawn", str(e)[:300])
+            finally:
+                drv.switch_to.window(web)
+            chk(wait_for(lambda: ok_(api("hostAccess")) is True, 10), "prompt accepted: hostAccess is true")
+            drv.get(f"http://127.0.0.1:{PORT}/det.html?k=source")
+            wait_for(lambda: "[" in drv.title, 15)
+            stab = ok_(api("tabIdOf", "det.html?k=source"))
+            chk(wait_for(lambda: [i for i in ok_(api("list")) or [] if i["tabId"] == stab and "det/b.mp4" in i["url"]], 10), "granted: detection works again on a new page")
+
+        if want("download"):
+            # ---- 3. keepalive: a download with slow segments runs longer than the idle timeout and the page stays
+            SLOW_RATE = 500_000   # one segment (3.5 MB) takes 7 s, longer than IDLE_MS
+            api("__set", {"__streamdlKeepaliveMs": 1500})
+            stop_page()
+            b = boot()
+            n0 = b.get("count")
+            api("detect", SLOWURL, "application/vnd.apple.mpegurl", dtab, PAGE)
+            it = wait_for(lambda: item("slow/index.m3u8", 1), 15)
+            chk(it is not None, "keepalive: slow playlist listed")
+            iid = it["id"]
+            api("start", iid)
+            b0 = slow["bytes"]
+            t1 = time.time()
+            time.sleep(IDLE_MS / 1000 * 3 + 6)   # no call to the extension meanwhile
+            chk(slow["bytes"] > b0 + 1_000_000 and slow["active"] > 0, "keepalive: the download runs", f"{slow['bytes'] - b0} bytes, {slow['active']} active")
+            chk(bg_state() == "running", "keepalive: the page still runs after three idle timeouts without an event", str(bg_state()))
+            b = boot()
+            chk(b.get("count") == n0, "keepalive: no restart of the page", str(b))
+            done = (ok_(api("get", iid)) or {}).get("progress", {}).get("doneSegments", 0)
+            print(f"  info  {done} segments done after {time.time() - t1:.0f} s")
+
+            FORCE[0] = True   # from here on the stops are hard (also while the page works)
+            # ---- 4. a stop while the download runs: it continues without a click, from its kept segments
+            r = ok_(api("get", iid)) or {}
+            kept_before = (ok_(api("active")) or [])
+            chk(bool(kept_before) and bool(kept_before[0].get("kept")), "stored: the running download has kept data", str(kept_before)[:200])
+            bytes_before = slow["bytes"]
+            kill("during the download")
+            SLOW_RATE = 3_000_000   # the rest quickly
+            reqs0 = slow["requests"]
+            # No click: the wake-up (here: the next call) starts the download again.
+            b = boot()
+            chk(b.get("wake") is True and b.get("count") == n0 + 1, "wake-up after the stop", str(b))
+            # FAILED (5) with "Interrupted" would mean that nobody continued the download.
+            g = wait_for(lambda: (lambda i: i if i and i["state"] in (0, 2, 3, 6, 8) else None)(item("slow/index.m3u8")), 20) or item("slow/index.m3u8")
+            chk(g is not None and g["state"] in (0, 2, 3, 6, 8), "resume: the download runs again without a click", str(g)[:300])
+            iid2 = g["id"] if g else -1
+            r = api("waitFor", iid2, "COMPLETED", 120000)
+            chk("err" not in r, "resume: the download completes", str(r)[:300])
+            time.sleep(1.5)
+            fs = files()
+            chk(len(fs) == 1 and decodes(os.path.join(dls, fs[0])), "resume: one file, complete, decodes", str(fs))
+            total = sum(os.path.getsize(os.path.join(fx, f)) for f in os.listdir(fx) if f.endswith(".ts"))
+            chk(slow["bytes"] < total * 1.5, "resume: kept segments are not fetched again (bytes sent below 1.5 times the size)", f"{slow['bytes']} for {total}")
+            chk(wait_for(lambda: ok_(api("scratch")) == [], 6), "resume: scratch removed", str(ok_(api("scratch"))))
+            b = boot()
+            print("  info  boot:", b)
+
+            # ---- 5. the alarm. First alone: no download, the alarm is the only thing that can start the page.
+            api("__set", {"__streamdlKeepaliveMs": 0})   # no tick: it would remove an alarm of an idle page
+            stop_page("alarm test: restart without a tick")
+            n1 = boot().get("count")
+            api("alarmIn", 0.1)
+            stop_page("alarm test: stop without a download")
+            t1 = time.time()
+            woke = wait_for(lambda: bg_state() == "running", 100, 1.0)   # no call to the extension while we wait
+            chk(woke, f"alarm: the stopped page is started by the alarm ({time.time() - t1:.0f} s)", str(bg_state()))
+            chk(boot().get("count") == n1 + 1, "alarm: a new page", str(boot()))
+            chk(wait_for(lambda: not any(a.get("name") == "streamdl-wake" for a in ok_(api("alarms")) or []), 15), "alarm: removed when nothing runs", str(ok_(api("alarms"))))
+            api("__set", {"__streamdlKeepaliveMs": 1500})
+            stop_page("alarm test: tick on again")
+            # With a download: the alarm is set while it runs, and a stop in the middle ends with a continued download.
+            SLOW_RATE = 500_000
+            n1 = boot().get("count")
+            # The finished download is gone from the list: detect the playlist again.
+            api("detect", SLOWURL, "application/vnd.apple.mpegurl", dtab, PAGE)
+            wait_for(lambda: item("slow/index.m3u8", 1), 15)
+            api("start", sid())
+            wait_for(lambda: slow["bytes"] > 1_000_000, 20)
+            al = ok_(api("alarms")) or []
+            chk(any(a.get("name") == "streamdl-wake" for a in al), "alarm: set while a download runs", str(al))
+            files0 = len(files())
+            kill("during a second download")
+            SLOW_RATE = 3_000_000
+            b = boot()
+            # Firefox may start a page already for the events of the cancelled requests: a resume can happen in an earlier page.
+            chk(b.get("count") > n1 and b.get("wake") is True, "second stop: a new page, wake-up detected", str(b))
+            r = api("waitFor", sid(), "COMPLETED", 120000)
+            chk("err" not in r, "second stop: the download completes", str(r)[:300])
+            time.sleep(1.5)
+            fs = files()
+            chk(len(fs) == files0 + 1 and decodes(os.path.join(dls, fs[-1])), "second stop: a second complete file", str(fs))
+            chk(wait_for(lambda: not any(a.get("name") == "streamdl-wake" for a in ok_(api("alarms")) or []), 15), "alarm: removed when the download ended", str(ok_(api("alarms"))))
+
+            # ---- 6. a paused download does not continue by itself
+            SLOW_RATE = 500_000
+            api("start", sid())
+            wait_for(lambda: ((ok_(api("get", sid())) or {}).get("progress", {}).get("doneSegments") or 0) >= 1, 40)
+            api("pause", sid())
+            chk(wait_for(lambda: (ok_(api("get", sid())) or {}).get("state") == 4, 10), "paused: state PAUSED")
+            time.sleep(1.0)
+            stop_page()
+            reqs0 = slow["requests"]
+            time.sleep(3)
+            g = item("slow/index.m3u8") or {}
+            chk(g.get("state") == 5 and "can resume" in str(g.get("error", "")), "paused + stop: the item waits as interrupted, can resume", str(g)[:300])
+            chk(slow["requests"] == reqs0, "paused + stop: no request after the wake-up", str(slow["requests"] - reqs0))
+
+            # ---- 7. a browser start (no session marker): the interrupted download waits for the user, then Resume continues it
+            SLOW_RATE = 3_000_000
+            api("start", sid())    # this is the user's Resume
+            r = api("waitFor", sid(), "COMPLETED", 120000)
+            chk("err" not in r, "resume by click (after the stop): completes", str(r)[:300])
+            time.sleep(1.5)
+            files1 = len(files())
+            SLOW_RATE = 500_000
+            api("start", sid())
+            wait_for(lambda: ((ok_(api("get", sid())) or {}).get("progress", {}).get("doneSegments") or 0) >= 2, 40)
+            api("dropMarker")       # as if the browser had just started
+            kill("with the session marker removed")
+            reqs0 = slow["requests"]
+            b = boot()
+            chk(b.get("wake") is False and b.get("resumed") == 0, "browser start: no wake-up, nothing resumed", str(b))
+            time.sleep(3)
+            g = item("slow/index.m3u8") or {}
+            chk(g.get("state") == 5 and "can resume" in str(g.get("error", "")) and slow["requests"] == reqs0, "browser start: the item waits (interrupted, can resume)",
+                f"{str(g)[:200]} {slow['requests'] - reqs0}")
+            api("cancel", sid())
+            chk(wait_for(lambda: ok_(api("scratch")) == [], 8), "cancel: scratch removed", str(ok_(api("scratch"))))
+            SLOW_RATE = 3_000_000
+        errs = [l for l in (ok_(api("logs", 3000)) or []) if " - ERROR - " in l]
+        chk(not errs, "no ERROR lines in the trace log", "\n".join(errs[:5]))
+        print("RESULT:", "OK" if not fails else f"FAILED ({len(fails)}): " + "; ".join(fails))
+        sys.exit(0 if not fails else 1)
     print(api("detect", f"http://127.0.0.1:{PORT}/{ENTRY}", "application/dash+xml" if ENTRY.endswith(".mpd") else "application/vnd.apple.mpegurl"))
     items = []
     for _ in range(20):
