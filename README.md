@@ -10,7 +10,7 @@ code, and nothing that touches DRM.
 
 This is a fork of [StreamDL by Hari Saksena (Antiquete)](https://gitlab.com/Antiquete/streamdl) (GPL-3.0-or-later),
 extended into a free alternative to Video DownloadHelper. Firefox (MV2) is the release target on addons.mozilla.org;
-a Chromium (MV3) build exists and is tested the same way.
+a Chromium (MV3) build and a Firefox MV3 build (event page) exist and are tested the same way.
 
 Homepage, repository and issue tracker: https://github.com/muelli/Libre-StreamDL
 
@@ -80,6 +80,10 @@ has a button for these settings.
 - Firefox: from addons.mozilla.org once published (link follows after the first release), or load `.output/firefox-mv2/manifest.json`
   as a temporary add-on in `about:debugging`.
 - Chromium: load `.output/chrome-mv3` as an unpacked extension (`chrome://extensions`, developer mode).
+- Firefox MV3 (event page, not on AMO): load `.output/firefox-mv3/manifest.json` as a temporary add-on. Firefox stops
+  its background page when it is idle; the list of found media and the running downloads survive that (a download
+  continues by itself). If Firefox shows "Access your data for all websites" as off (about:addons > Permissions), the
+  popup has a button to allow it; reload the open pages after that.
 
 ## Build
 
@@ -88,6 +92,7 @@ corepack enable
 pnpm install --frozen-lockfile
 pnpm zip            # Firefox: .output/firefox-mv2, streamdl-<version>-firefox.zip, streamdl-<version>-sources.zip
 pnpm build:chrome   # Chromium: .output/chrome-mv3
+pnpm zip:firefox-mv3  # Firefox MV3: .output/firefox-mv3, streamdl-<version>-firefox-mv3.zip
 ```
 
 Node.js 22 and pnpm 10 (pinned in `package.json`). Details, reproducibility check and the AMO source upload:

@@ -122,11 +122,13 @@ that passes unattended; a step is not done before that.
   `store/AMO.md`, PRIVACY.md); then upload to AMO (steps in `store/AMO.md`).
 - [ ] Chrome Web Store packaging (`pnpm zip:chrome`): listing, privacy form; Chromium manifest still carries Firefox keys
   (harmless warnings).
-- [ ] Firefox MV3 (event page): resume from stored data exists now (ROADMAP 5), so a suspended event page costs at
-  most the segments in flight. Still needed: keep the event page awake while a download runs (a `runtime.connect`
-  port from the popup or an alarm does not suffice; a keepalive while Workers run), resume the downloads at the
-  next wake-up without a click (today Resume is a user action), store the per-tab detections, and a "grant access"
-  flow for optional host permissions (see PERMISSIONS.md, "why MV2", and PORTING.md).
+- [x] Firefox MV3 (event page) build (2026-12-14): `pnpm zip:firefox-mv3`; the engine runs in the event page; items in
+  `storage.session`, auto-resume of downloads that ran, keepalive (API call every 10 s while a download runs), alarm
+  as a safety net, popup banner for the host permission; `tests/test_firefox.py --mv3` with `--fmt ts`, `control`,
+  `detect`, `dash`, `suspend` (stops the page with `Extension.terminateBackground` and by idle timeout). Details:
+  PORTING.md "Firefox MV3 build". Not an AMO target: the release stays MV2 until Mozilla ends MV2.
+- [ ] Firefox MV3: press the permission button on a real profile (the grant prompt cannot be answered by geckodriver):
+  manual check in PORTING.md. A CI job for the MV3 build runs (`e2e-firefox-mv3`, may fail without failing the run).
 - [x] Test control API only in test builds (`STREAMDL_TEST=1`), checked by `pnpm release-check`. (2026-12-05)
 - [x] Firefox for Android readiness without a phone (docs/ANDROID.md): API audit against MDN browser-compat-data,
   feature checks (`src/js/caps.ts`) for contextMenus, commands, windows, downloads (`downloads.show/open/search`),

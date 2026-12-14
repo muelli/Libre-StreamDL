@@ -126,6 +126,8 @@ See CHANGELOG.md, section "Release notes (for AMO)".
 Build: Node.js 22, pnpm 10.34.9 via corepack. In the unpacked sources zip:
   corepack enable && pnpm install --frozen-lockfile && pnpm zip
 Output: .output/firefox-mv2 (identical to the uploaded zip's files). Details in BUILD.md.
+The sources also build a Firefox MV3 variant (pnpm zip:firefox-mv3, an event page). It is not part of this upload;
+the listed add-on is the MV2 build.
 The code is bundled with Vite (WXT) but not minified. Third-party code: npm packages from
 pnpm-lock.yaml only (mediabunny MPL-2.0 for MP4 muxing, m3u8-parser Apache-2.0, ...),
 listed in LICENSES/THIRD-PARTY.md.

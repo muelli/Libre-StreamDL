@@ -101,6 +101,14 @@ the media you download.
   remuxed to an MP4 of at most 10 s and 8 MB in memory, plays muted inline; AES-128 decrypted; no preview for DRM;
   a codec that the browser cannot play shows a message. Closing the popup stops the requests.
 - Chromium (MV3) build with an offscreen document (not published on AMO).
+- Firefox MV3 build (`pnpm zip:firefox-mv3`, `.output/firefox-mv3`; the AMO release stays MV2): the background is an
+  event page that Firefox stops when it is idle. The engine runs in the event page (Workers and Blob URLs work there,
+  Firefox has no offscreen document). The found items, tab titles and page URLs are kept in `storage.session` and
+  listed again at the next start of the page. A running download is not lost when the page stops: a keepalive (an
+  extension API call every 10 s while a download runs) prevents the stop, and an alarm (`alarms` permission, MV3 build
+  only) starts the page again if it stopped anyway; the start continues downloads that ran (not paused) from their kept
+  segments without a click. After a restart of the browser they still wait for Resume. Host access is a permission that
+  the user can withdraw in MV3: the popup shows a banner with a button to allow it.
 - The test control API (`globalThis.__streamdl`) is only in test builds (`STREAMDL_TEST=1`); `pnpm release-check`
   fails on a build that has it.
 

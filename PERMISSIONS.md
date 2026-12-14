@@ -1,6 +1,7 @@
 # Permissions
 
-What the Firefox build (`.output/firefox-mv2/manifest.json`) asks for, and why. Checked against the code on
+What the Firefox build (`.output/firefox-mv2/manifest.json`) asks for, and why. The Firefox MV3 build
+(`.output/firefox-mv3/manifest.json`) asks for the same, plus `alarms` (table below). Checked against the code on
 2026-12-08 (`grep -rn "browser\.\|chrome\." src`); each one is needed by a feature, nothing is requested "for later".
 
 | Permission | Shown to the user as | Used for | Where |
@@ -10,6 +11,8 @@ What the Firefox build (`.output/firefox-mv2/manifest.json`) asks for, and why. 
 | `downloads` | "Download files and read and modify the browser's download history" | Saving the finished file (`downloads.download`), waiting until the browser has written it (`downloads.onChanged`, `downloads.search`), "Show file" in the popup and the history (`downloads.show`, `downloads.search` to check the file is still there). "Open" in the history shows only where `downloads.open` exists; Firefox and Chromium need the extra `downloads.open` permission for it, which we do not ask for. Firefox for Android has no downloads API: a "Save file" page with a link saves the file instead (docs/ANDROID.md), no permission needed. | `background.ts` (`saveBlob`), `popup/index.ts` |
 | `contextMenus` | (no prompt) | The entries "Download this video with StreamDL" (on `<video>`, `<audio>` and links), "Download all videos on this page" and "Open StreamDL list" (also on the toolbar button) in the browser's context menu (`contextMenus.create`, `removeAll`, `onClicked`). The menu gives the element or link URL (`srcUrl`, `linkUrl`) and the page URL of the click; nothing is read from the page. It is the only way to put entries into the context menu; the setting "Show StreamDL in the context menu" removes them. Added for Video DownloadHelper parity (2026-12-08). | `background.ts` (`setupMenus`, `onMenu`) |
 | `storage` | (no prompt) | Settings from the options page in `storage.local` (folder, file name template, parallel downloads, minimum size, theme, ...); the download history (at most 200 entries, can be switched off) and the list of running downloads with their complete segments for the resume after a restart (PRIVACY.md). | `settings.ts`, `history.ts`, `options/main.ts`, `popup/index.ts`, `content.ts` |
+
+| `alarms` | (no prompt) | Firefox MV3 build only (`.output/firefox-mv3`, not in the MV2 build). Firefox stops the event page when it is idle. While a download runs or waits to continue, the alarm `streamdl-wake` (every minute) starts the page again if it stopped, and the start continues the download. The alarm is removed when nothing is left (`alarms.create`, `get`, `clear`, `onAlarm`). | `src/js/eventpage.ts` |
 
 Removed in 0.1.0: `tabs` (only `tab.title`/`tab.url` of web pages were read; the host permission already grants that,
 and `tabs.query`/`tabs.create`/`tabs.onUpdated` need no permission). Upstream also had `notifications` at one point
@@ -37,9 +40,11 @@ page because the download engine lives there: the list of found media, running d
 segment fetchers writing to OPFS with sync access handles), the remux to MP4 (mediabunny) and the save step can run for
 an hour or more and keep all state in memory.
 
-Firefox MV3 would also work in principle: it keeps background *scripts* (event page, not a service worker), so Workers,
-`fetch` and OPFS are available. But an MV3 event page is non-persistent and Firefox suspends it when idle; running
-fetches and Workers do not reliably keep it alive, and the state (detections per tab, queue, progress) would have to be
-persisted and a download resumed after a suspend. The recovery that exists now (ROADMAP 5) continues a cut download
-from its kept segments when the user clicks Resume; an automatic resume at wake-up and a keepalive are not done. MV3 also turns host permissions into optional grants the user can withdraw at any
-time, so detection would need a "grant access" flow. Until then MV2 is the safer choice; the Chromium build is MV3.
+Firefox MV3 works too and is built as an extra target (`pnpm zip:firefox-mv3`, PORTING.md "Firefox MV3 build"): it keeps
+background *scripts* (an event page, not a service worker), so Workers, `fetch` and OPFS are available. Firefox stops an
+event page when it is idle, so this build stores the found items in `storage.session`, keeps the page alive while a
+download runs (an extension API call every 10 s), and sets an alarm that starts the page again if it stopped anyway;
+the start continues the downloads that ran, from their kept segments. MV3 also makes the host permission one that the
+user can withdraw at any time (about:addons); the popup then shows a button that asks for it again
+(`permissions.request`, no extra permission needed for that). MV2 stays the release because it needs none of this and
+AMO has announced no end for it.

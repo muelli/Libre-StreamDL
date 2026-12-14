@@ -70,8 +70,12 @@ sources (see `LICENSES/THIRD-PARTY.md`). No package is used only as minified cod
 ## Other targets
 
 - Chromium (MV3, not on AMO): `pnpm build:chrome` / `pnpm zip:chrome` -> `.output/chrome-mv3/`.
+- Firefox MV3 (event page, not the AMO upload): `pnpm build:firefox-mv3` / `pnpm zip:firefox-mv3` ->
+  `.output/firefox-mv3/` and `streamdl-<version>-firefox-mv3.zip`. Reproducibility:
+  `scripts/verify-reproducible.sh <dir> firefox-mv3` (after `pnpm zip:firefox-mv3`). Lint: `pnpm lint:amo:mv3`.
 - Test builds: `./build-chrome.sh` (Chromium, into `.output/chrome-mv3/`, which `tests/test_streamdl.py` loads) and
-  `./build-chrome.sh firefox` (into `.output-test/firefox-mv2/`, which `tests/test_firefox.py` makes and loads). They
+  `./build-chrome.sh firefox` (into `.output-test/firefox-mv2/`, which `tests/test_firefox.py` makes and loads) and
+  `./build-chrome.sh firefox-mv3` (into `.output-test/firefox-mv3/`, for `tests/test_firefox.py --mv3`). They
   set `STREAMDL_TEST=1`; `wxt.config.ts` turns this into the constant `__STREAMDL_TEST__`, and only then the
   background has the test control API `globalThis.__streamdl` (list, start, waitFor, scratch, history, ...). Release
   builds (`pnpm build`, `pnpm zip`, `pnpm zip:chrome`) leave the variable unset; Rollup removes the API code.
@@ -96,6 +100,8 @@ GitHub Actions (`.github/`), Node.js 22 and pnpm from `packageManager` through c
     `tests/test_streamdl.py` (headless).
   - `e2e-firefox` (may fail without failing the run): the runner's Firefox and geckodriver (path in `$GECKODRIVER`),
     `./build-chrome.sh firefox` (test build), `tests/test_firefox.py --fmt ts` and `--fmt control`.
+  - `e2e-firefox-mv3` (same: may fail without failing the run): `./build-chrome.sh firefox-mv3`,
+    `tests/test_firefox.py --mv3` with `--fmt ts`, `control`, `detect`, `dash` and `suspend`.
 - `release.yml` (tag `v<version>`, must equal `package.json` version): the same build and checks, then a GitHub
   Release with the three zips and `SHA256SUMS`. The job `amo` submits to AMO (`web-ext sign --channel=listed`) only
   when the repository variable `AMO_PUBLISH` is `true`; it needs the secrets `AMO_JWT_ISSUER` and `AMO_JWT_SECRET`

@@ -479,10 +479,33 @@ No new permission, no manifest change (Firefox stays MV2). `history.ts` (`Active
 | Service worker restart (Chromium): not an interruption; the engine in the offscreen document goes on | works (tested Chromium, unchanged) |
 | Not done | partial segments of a stream are fetched again (only plain files continue inside the file); a remux that was running at the interruption starts again from the kept segments (segments that the remux had already joined and deleted are fetched again); no checksum, so a kept file of the right size with wrong bytes is not found; Firefox: a background page restart is not driven by a test |
 
-What a Firefox MV3 build still needs (not part of this step): the event page is suspended when idle, and Workers or
-fetches do not reliably keep it alive. Needed: (1) a keepalive while a download runs (for example a periodic
-extension API call from the engine, or an open port from a worker), checked against Firefox's idle timeout;
-(2) resume without a click: at each event page start, `Engine.recover` would call `start` for items with kept data
-that were running (not paused), within `maxDownloads`; (3) the per-tab detections (`Engine.Downloadables` that did
-not run) are memory only and would also need to be stored; (4) host permissions become optional in MV3, so detection
-needs a "grant access" flow. The data model of this step (`activeDownloads` with `kept`) is the base for (2).
+Firefox MV3 (event page): see the next section.
+
+## Firefox MV3 build: event page (2026-12-14)
+
+`wxt build -b firefox --mv3` (`pnpm build:firefox-mv3`, `pnpm zip:firefox-mv3` -> `.output/firefox-mv3`,
+`streamdl-<version>-firefox-mv3.zip`). The Firefox MV2 build stays the AMO release target. The MV3 build is an extra
+target for the day when MV2 goes, and it is tested like the other two (`tests/test_firefox.py --mv3`). Same sources;
+`import.meta.env.MANIFEST_VERSION` and `EVENT_PAGE` (`src/js/eventpage.ts`) select the differences.
+
+Manifest: `action` instead of `browser_action`, `_execute_action`, no `persistent` (an event page), `host_permissions`
+`<all_urls>`, and the one extra permission `alarms` (PERMISSIONS.md). The content script and the rest are as in MV2.
+
+Where the engine runs. Chromium MV3 needs the offscreen document, because a service worker has no Workers and no Blob
+URLs. Firefox MV3 has background *scripts* (an event page is a normal document), so the engine runs in it, as in MV2
+(`localHost`). Firefox has no `chrome.offscreen`. A hidden extension page (a pinned tab or a small window) would show
+to the user and the user could close it; the event page does the same work with no extra surface. The cost: Firefox can
+stop the page, so state and downloads need the three measures below.
+
+| Feature | State |
+|---|---|
+| State across stops: `Engine.exportTabs` (the detection of each listed item, grouped qualities, thumbnails, the user's quality choice and name, tabs with MediaSource/EME marks) plus the title/URL maps of the background go to `storage.session` (0.4 s after a change; `storage.local` with a clear at `runtime.onStartup` if a browser has no `storage.session`: not tested). The next page start lists them again (`Engine.importTabs`: the playlists are read again; items get new ids; tabs that are gone are skipped; a running download is not listed twice) | works (tested Firefox MV3: `--fmt suspend`) |
+| Wake-up or browser start: a marker in `storage.session` is there when the page stopped while the browser ran. Then running downloads continue (below). Without it (browser start, extension reload) nothing is restored and interrupted downloads wait for Resume, as in MV2 | works (tested: marker removed before the stop) |
+| Auto-resume: `Engine.recover` marks items that ran (not paused) with `autoResume` (also stored: `ActiveRecord.auto`, so a second stop before the first resume ends does not lose it); `Engine.autoResume` starts them through `start` (playlist read again, kept segments restored, `maxDownloads` applies). One try; if it fails the item stays interrupted for the user. Paused items stay | works (tested) |
+| Keepalive: Firefox stops an event page after 30 s without events or extension API calls (`extensions.background.idle.timeout`). While the engine has a running item, a playlist read or a preview, a 10 s timer calls `runtime.getPlatformInfo` (an API call resets the idle timer). Open ports, running fetches and Workers do not keep the page. The engine's own writes (`storage.local`, after each segment) would also keep it, but a segment can take longer than the timeout | works (tested: a download with 7 s segments and a 4 s timeout; with the keepalive off, the page stops) |
+| Alarm: while something runs or waits for a wake-up, the alarm `streamdl-wake` (every minute, `alarms` permission) is set. If the page stopped anyway (memory, crash of the page), the alarm starts it and the start continues the download. The alarm is removed when nothing is left | works (tested: with the keepalive off and no download, the alarm starts a stopped page after the test shortened it to 6 s; while a download runs the alarm is set and removed after the end; the listener is added in the first turn of the page, as Firefox needs for a wake-up). A wake-up by a timer that runs 60 s is not waited for in the test |
+| No `runtime.onSuspend` handler: an extension API call there cancels the stop in Firefox (found in the test: a flush in `onSuspend` kept the page alive) | works |
+| Host permission: in MV3 the user can withdraw it (about:addons). `permissions.contains` in the popup: without access a banner explains and a button calls `permissions.request({origins: ["<all_urls>"]})` (needs the click). Before the grant the background runs, sees no requests, and the popup shows the banner above an empty list; after the grant the open pages must be reloaded (no content script there yet), and the banner says so | works (tested) |
+| Permission flow in automation | tested: after `permissions.remove` the popup (opened as a tab by the browser UI code, because `browser.permissions` is not there in an iframe of a web page) shows the banner; the button opens the browser's permission prompt (`addon-webext-permissions`), the test accepts it as the user would, and detection works again on a new page. Not tested: detection while the grant is missing (a temporary add-on keeps its request listener and content script after `permissions.remove`, so the result of the test would say nothing about a real install). Manual check: install the MV3 build, in about:addons > Permissions switch "Access your data for all websites" off, open a video page (nothing is listed), open the popup (banner), click the button, accept, reload the page |
+| Stop in tests | `Extension.terminateBackground` (the call behind "Terminate background script" in about:debugging) through the marionette chrome context (`MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1`; with `disableResetIdleForTest`), and the pref `extensions.background.idle.timeout` (4 s) for natural stops. While a download runs, the cancelled requests give events and Firefox starts the page again at once: the test only looks at the new page, never at the moment between | works |
+| Not done | a download that is saving (the Blob URL goes to the browser's download manager) when the page stops: the save call is made again and the downloads API finds the earlier one (`saveBlob`), but the Blob URL of the old page is gone, so the item comes back as interrupted and continues from the kept segments; items found only while the page was stopped are found as usual; quality choices of items that run are the stored ones; thumbnails waiting for their item (up to 60 s) are lost; `storage.session` limit is 10 MB (a page with hundreds of items with thumbnails could hit it: then the write fails and is logged) |
