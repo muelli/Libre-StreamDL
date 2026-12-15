@@ -91,7 +91,13 @@ that passes unattended; a step is not done before that.
   frame of the playing video, in memory only, option "Show thumbnails"; "Preview" plays the first segment of the
   chosen quality (MP4 of at most 10 s, 8 MB) inline. No new permission, no request except to the media servers.
   Tests: `tests/test_streamdl.py --only-preview`, `tests/test_firefox.py --fmt control|detect`. (2026-12-08)
-- [ ] List pages that link to video pages (not to media files) offer nothing: following those links is crawling.
+- [x] List pages that link to video pages: the popup section "Videos on this page" (links from the page: thumbnails,
+  video paths, site rule field `links`; at most 200). A click on "Find video" or "Find all videos" reads the linked pages
+  (2 at a time, same site, browser cookies), finds media in their text and adds items named by the page title. Status for
+  each entry; "nothing found" for pages that need scripts. Nothing is fetched before the click. Tests:
+  `tests/test_streamdl.py --only-listing`, `tests/test_firefox.py --fmt detect`. (2026-12-15)
+- [ ] List pages: run the page of a link in a hidden tab to find media that needs scripts; start the downloads of
+  "Find all videos" without the second click.
 - [x] History that survives restarts (storage.local, at most 200, popup view "History" with show/open/download
   again/remove/clear, option "keep history"). Tests: `tests/test_streamdl.py` (history). (2026-12-05)
 - [x] Recovery after a service-worker or engine restart: the worker restart does not touch the engine (popup port,

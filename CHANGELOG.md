@@ -100,6 +100,14 @@ the media you download.
   "Preview" button: the first segment of the chosen quality (DASH: init and first segment; a file: its first 2 MB)
   remuxed to an MP4 of at most 10 s and 8 MB in memory, plays muted inline; AES-128 decrypted; no preview for DRM;
   a codec that the browser cannot play shows a message. Closing the popup stops the requests.
+- List pages (channel, playlist, search, gallery): when a page links to video pages, the popup shows a section "Videos on
+  this page". The links come from the page itself: the same site, with a thumbnail, a typical video path (`/watch`,
+  `/video/`, `/v/`, `?v=`) or a pattern of a site rule (rule field `links`), at most 200. Nothing is fetched until you
+  click "Find video" (one entry) or "Find all videos". Then StreamDL reads the page of the link, 2 at a time, with the
+  cookies of the browser, and looks for media in its text (`og:video`, `<video>`, `<audio>`, `<source>`, JSON-LD
+  `contentUrl`, rule patterns, media URLs in the page text). What it finds becomes items of the tab, named by the title
+  of the video page. Each entry shows its status: reading, found N, nothing found (the page may need scripts: open it),
+  error with Retry. No new permission. Tests: `tests/test_streamdl.py --only-listing`, `tests/test_firefox.py --fmt detect`.
 - Chromium (MV3) build with an offscreen document (not published on AMO).
 - Firefox MV3 build (`pnpm zip:firefox-mv3`, `.output/firefox-mv3`; the AMO release stays MV2): the background is an
   event page that Firefox stops when it is idle. The engine runs in the event page (Workers and Blob URLs work there,

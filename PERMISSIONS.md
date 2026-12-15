@@ -14,6 +14,17 @@ What the Firefox build (`.output/firefox-mv2/manifest.json`) asks for, and why. 
 
 | `alarms` | (no prompt) | Firefox MV3 build only (`.output/firefox-mv3`, not in the MV2 build). Firefox stops the event page when it is idle. While a download runs or waits to continue, the alarm `streamdl-wake` (every minute) starts the page again if it stopped, and the start continues the download. The alarm is removed when nothing is left (`alarms.create`, `get`, `clear`, `onAlarm`). | `src/js/eventpage.ts` |
 
+List pages ("Videos on this page"): no new permission. The content script reads the links of the page and gives them to
+the background only when the popup asks (a message of the popup). The background then fetches a page only after a
+click of the user on "Find video" (that page) or "Find all videos" (the pages of the list that are not done). These
+are the only fetches of this function: (1) `GET <link URL>` of a link that the page itself shows, of the same site as the
+page (same host without `www.`, or a host of the site rule), at most 2 at the same time, with the cookies of the browser
+(`credentials: "include"`, as `safeFetch`), at most 2 MB read, 20 s limit; a link to another site, or a redirect to
+another site, is not read. (2) Then the same requests as for any found item, only when you start the download. The
+background refuses a URL that is not in the list of the tab. Without a click on one of these two buttons there is no
+fetch: opening the popup only reads the page that you look at. The host permission `<all_urls>` allows the fetch;
+`src/listing.ts`, `background.ts` (`listingResolve`).
+
 Removed in 0.1.0: `tabs` (only `tab.title`/`tab.url` of web pages were read; the host permission already grants that,
 and `tabs.query`/`tabs.create`/`tabs.onUpdated` need no permission). Upstream also had `notifications` at one point
 (removed upstream before this fork).

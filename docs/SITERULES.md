@@ -30,6 +30,10 @@ site. They ship with the extension. StreamDL never fetches rules or code from a 
   title: { selector: "h1.title", meta: "og:title", strip: " \\| Example$" },
   group: { key: "/video/(\\d+)/", label: "/(\\d+p)\\.mp4$" },
   maxLinks: 500,                       // more media links for list pages (default 30)
+  links: {                             // list pages that link to video pages (see "List pages")
+    selector: "li.card a.t", include: ["/clip/\\d+$"], exclude: ["/clip/99$"],
+    title: { attr: "data-name" }, media: ["\"file\":\"([^\"]+)\""], max: 100
+  },
   captions: {                          // subtitle files that a JSON API lists (PeerTube)
     page: "/w/([\\w-]+)", api: "/api/v1/videos/$1/captions",
     list: "data", url: "captionPath", lang: "language.id", label: "language.label"
@@ -52,7 +56,36 @@ never matches; it does not break detection.
 | `group.key` | plain files | files of one tab whose URLs give the same key (all capture groups) are one item; each file is one quality |
 | `group.label` | plain files | the first capture group names the quality; without it the height and type in the URL, else the file name |
 | `maxLinks` | link scan | most media links that the page can list |
+| `links` | popup, list pages | which links of a list page are video pages, and how to find the media on them. See "List pages" |
 | `captions` | engine, after the item is read | `page` (regular expression on the page path; group 1 is `$1`) gives the API URL `api` (relative to the page). The JSON at `list` (dotted path) is an array. Each entry is a WebVTT file (`url`) with a language (`lang`) and a name (`label`), offered as a subtitle. A language that the item has already is skipped. A failed request only means no extra subtitles |
+
+## List pages
+
+A page can link to video pages instead of showing media (channel, playlist, search, gallery). The popup then shows
+"Videos on this page". StreamDL reads a linked page only when you click "Find video" or "Find all videos".
+
+Without a rule, a link is an entry when it is on the same site (same host without `www.`, or a host of the rule), it is
+not a media file, not the page itself, and one of these is true: its path or query looks like a video page (`/watch`,
+`/video/`, `/v/`, `/embed`, `/clip`, `/movie`, `/episode`, `?v=`, `video=` and similar), or it holds a thumbnail (`<img>`,
+`<picture>` or `<video>`) and is not inside `nav`, `header` or `footer`. Links are entries once each (the fragment
+`#...` does not count). At most 200.
+
+On a fetched page the media come from: `og:video`, `twitter:player:stream` (only with a media extension or a media
+type, an embed page does not count), `<video>`, `<audio>`, `<source>`, JSON-LD `contentUrl`, the `links.media`
+patterns, and every media URL (`.m3u8`, `.mpd`, `.mp4`, `.webm`, `.mp3`, ...) in the page text, also in JSON. The name
+of the items is the rule title (`title.meta`), else `og:title`, `twitter:title`, JSON-LD name, or `<title>`.
+StreamDL does not run the scripts of that page. A page that builds its video in script gives "nothing found".
+
+| `links` field | What it does |
+|---|---|
+| `selector` | CSS selector of the links (default `a[href]`) |
+| `include` | URL patterns of video pages. They are entries even without a hint or thumbnail |
+| `exclude` | URL patterns that are never entries |
+| `title` | `selector`: element inside the link with the name; `attr`: attribute of the link; else the `title` attribute, the `alt` of the image, `aria-label`, or the link text |
+| `media` | patterns for the text of the fetched page. Group 1 is a media URL (use it for JSON in the page, for example `"hlsUrl":"([^"]+)"`) |
+| `max` | most entries (default and limit: 200) |
+
+Check a rule with `tests/test_streamdl.py --only-listing` (the test rule `test-listing` in `TEST_SITES`).
 
 Group keys apply to the URL without query and fragment. Video and audio files never share an item, even with the
 same key. Two files with the same file name in one group are one file (mirrors).
