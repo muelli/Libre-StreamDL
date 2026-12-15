@@ -83,6 +83,8 @@ let history: HistoryEntry[] = [];
 let keepHistory = true;
 let view: View = "tab";
 let viewPicked = false;
+/** The user chose a view (a click), so no automatic change of the view. */
+let userPicked = false;
 let activeTabId: number | undefined;
 let port: Browser.runtime.Port;
 /** Items that the user selected for a batch action (checkboxes). */
@@ -93,6 +95,10 @@ let showHidden = false;
 let tabUrl: string | undefined;
 let siteOff = false;
 let showThumbs = true;
+/** Links of the page that look like video pages, with the status of each (the background keeps it). */
+interface ListEntry { url: string, title: string, status: "idle" | "resolving" | "found" | "none" | "error", count?: number, error?: string }
+let listed: ListEntry[] = [];
+let listingOpened = false;
 /** Open previews: item id -> Blob URL, "" while the engine makes it. */
 const previews = new Map<number, string>();
 
@@ -453,12 +459,14 @@ function refreshView() {
   document.querySelector<HTMLElement>("#clearButton")!.hidden = inHistory;
   document.querySelector<HTMLElement>("#clearHistory")!.hidden = !inHistory || history.length === 0;
   if (inHistory) {
+    drawListing(0);
     const empty = document.querySelector<HTMLElement>("#empty")!;
     empty.hidden = history.length > 0;
     empty.textContent = keepHistory ? t("emptyHistory") : t("historyOff");
     document.querySelector<HTMLElement>("#downloadAll")!.hidden = true;
     return;
   }
+  drawListing(counts.tab);
   panel.setAttribute("aria-labelledby", "view-" + view);
   let shown = 0, idle = 0;
   for (const el of panel.querySelectorAll<HTMLElement>(".entry")) {
@@ -475,6 +483,68 @@ function refreshView() {
   empty.textContent = view === "tab" ? (siteOff ? t("emptySiteOff", siteName()) : t("emptyTab")) : view === "downloads" ? t("emptyDownloads") : t("emptyAll");
   document.querySelector<HTMLElement>("#downloadAll")!.hidden = idle < 2;
   drawBatch(shown, idle);
+}
+
+// ---- videos on this page (list pages) ---------------------------------------------------------------------------------
+
+/**
+ * Shown in the tab view when the page links to video pages and the tab has no item yet (or after the user used the list).
+ * Open at first when the tab has nothing, else closed. Nothing is read from the linked pages until a click.
+ */
+function drawListing(tabItems: number) {
+  const box = document.querySelector<HTMLDetailsElement>("#listing")!;
+  const used = listed.some(e => e.status !== "idle");
+  const on = view === "tab" && listed.length > 0 && (tabItems === 0 || used);
+  box.hidden = !on;
+  if (!on)
+    return;
+  if (!listingOpened && tabItems === 0) {
+    box.open = true;
+    listingOpened = true;
+  }
+  document.querySelector("#listingCount")!.textContent = "(" + listed.length + ")";
+  document.querySelector<HTMLElement>("#listingAll")!.hidden = !listed.some(e => e.status === "idle" || e.status === "error");
+  const list = document.querySelector<HTMLElement>("#listingList")!;
+  const rows = new Map([...list.children].map(li => [(li as HTMLElement).dataset.url!, li as HTMLElement]));
+  list.replaceChildren(...listed.map(e => {
+    const li = rows.get(e.url) ?? listRow(e);
+    drawListRow(li, e);
+    return li;
+  }));
+}
+
+function listRow(e: ListEntry): HTMLElement {
+  const li = document.createElement("li");
+  li.dataset.url = e.url;
+  const title = document.createElement("span");
+  title.className = "ltitle";
+  const a = document.createElement("a");
+  a.href = e.url;
+  a.target = "_blank";
+  a.rel = "noopener noreferrer";
+  a.title = t("listingOpen") + ": " + e.url;
+  title.append(a);
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "btn";
+  button.dataset.act = "find";
+  button.addEventListener("click", () => send("listingResolve", { tabId: activeTabId, urls: [e.url] }));
+  const status = document.createElement("span");
+  status.className = "lstatus";
+  status.setAttribute("role", "status");
+  li.append(title, button, status);
+  return li;
+}
+
+function drawListRow(li: HTMLElement, e: ListEntry) {
+  li.dataset.status = e.status;
+  li.querySelector("a")!.textContent = e.title || e.url;
+  const button = li.querySelector<HTMLButtonElement>("button")!;
+  button.hidden = e.status === "resolving" || e.status === "found" || e.status === "none";
+  button.textContent = t(e.status === "error" ? "listingRetry" : "listingFind");
+  li.querySelector<HTMLElement>(".lstatus")!.textContent = e.status === "resolving" ? t("listingResolving")
+    : e.status === "found" ? t("listingFound", e.count ?? 0) : e.status === "none" ? t("listingNone")
+    : e.status === "error" ? t("listingError", e.error ?? "") : "";
 }
 
 /** The batch bar: select all, download or remove the selected items, and "download all videos on this page". */
@@ -502,6 +572,7 @@ function startAll(list: Entry[]) {
 function setView(v: View, picked = true) {
   view = v;
   viewPicked ||= picked;
+  userPicked ||= picked;
   refreshView();
 }
 
@@ -512,7 +583,7 @@ function defaultView() {
     return;
   viewPicked = true;
   const inTab = [...entries.values()].some(e => e.tabId === activeTabId);
-  setView(inTab || entries.size === 0 ? "tab" : "all", false);
+  setView(inTab || entries.size === 0 || listed.length > 0 ? "tab" : "all", false);
 }
 
 // ---- history -------------------------------------------------------------------------------------------------------
@@ -737,6 +808,15 @@ function onSignal(signal: any) {
     case "urlsAdded":
       urlsAdded(d);
       break;
+    case "listing":
+      if (d.tabId === activeTabId) {
+        listed = d.entries;
+        // A list page: show this tab, where the list of videos is, unless the user chose a view.
+        if (!userPicked && view !== "tab" && listed.length && ![...entries.values()].some(e => e.tabId === activeTabId))
+          view = "tab";
+        refreshView();
+      }
+      break;
     case "preview":
       previewDone(d);
       break;
@@ -824,6 +904,7 @@ async function main() {
     clearPicked();
   });
   wireAddUrls();
+  document.querySelector("#listingAll")!.addEventListener("click", () => send("listingResolve", { tabId: activeTabId, urls: [] }));
   document.querySelector("#showHidden")!.addEventListener("click", () => {
     showHidden = !showHidden;
     refreshView();
@@ -1015,6 +1096,8 @@ function wireSiteAccess() {
 function connect() {
   port = browser.runtime.connect({ name: "popup" });
   port.onMessage.addListener(onSignal);
+  if (activeTabId !== undefined)
+    send("listingGet", { tabId: activeTabId });
   port.onDisconnect.addListener(() => setTimeout(connect, 200));
 }
 

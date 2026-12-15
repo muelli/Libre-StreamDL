@@ -640,5 +640,35 @@
  },
  "siteAccessDenied": {
   "message": "Access was not granted."
+ },
+ "listingTitle": {
+  "message": "Videos on this page"
+ },
+ "listingHelp": {
+  "message": "These links look like video pages. StreamDL reads a page only when you click a button."
+ },
+ "listingFind": {
+  "message": "Find video"
+ },
+ "listingFindAll": {
+  "message": "Find all videos"
+ },
+ "listingRetry": {
+  "message": "Try again"
+ },
+ "listingOpen": {
+  "message": "Open page"
+ },
+ "listingResolving": {
+  "message": "Reading the page..."
+ },
+ "listingFound": {
+  "message": "Found: $1. The videos are in the list."
+ },
+ "listingNone": {
+  "message": "No video found. The page may need scripts. Open the page and play the video."
+ },
+ "listingError": {
+  "message": "Error: $1"
  }
 }

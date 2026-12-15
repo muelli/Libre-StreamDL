@@ -86,6 +86,13 @@
       <button type="button" class="btn primary" id="downloadPage" hidden><i class="fas fa-download" aria-hidden="true"></i> <span class="label"></span></button>
     </div>
 
+    <details id="listing" class="listing" hidden>
+      <summary><span data-i18n="listingTitle">Videos on this page</span> <span class="count" id="listingCount"></span></summary>
+      <p class="listing-help" data-i18n="listingHelp">These links look like video pages. StreamDL reads a page only when you click a button.</p>
+      <div class="listing-actions"><button type="button" class="btn primary" id="listingAll"><i class="fas fa-magnifying-glass" aria-hidden="true"></i> <span data-i18n="listingFindAll">Find all videos</span></button></div>
+      <ul id="listingList" class="listing-list"></ul>
+    </details>
+
     <p id="hiddenBar" class="hidden-bar" hidden>
       <button type="button" class="btn" id="showHidden" aria-pressed="false"><i class="fas fa-eye" aria-hidden="true"></i> <span class="label"></span></button>
     </p>

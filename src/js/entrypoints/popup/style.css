@@ -231,6 +231,17 @@ button { font: inherit; color: inherit; }
 .add-urls .actions { margin: 2px 0 0; }
 .add-result { margin: 0; white-space: pre-line; color: var(--muted); }
 .add-result.bad { color: var(--bad); }
+.listing { margin: 8px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--card); font-size: 12px; }
+.listing[hidden] { display: none; }
+.listing summary { cursor: pointer; font-weight: 600; min-height: 24px; }
+.listing-help { margin: 6px 0; color: var(--muted); }
+.listing-actions { margin: 0 0 6px; }
+.listing-list { list-style: none; margin: 0; padding: 0; max-height: 260px; overflow-y: auto; }
+.listing-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 4px 0; border-top: 1px solid var(--border); }
+.listing-list .ltitle { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
+.listing-list .lstatus { flex: 1 1 100%; color: var(--muted); }
+.listing-list .lstatus:empty { display: none; }
+.listing-list li[data-status="error"] .lstatus { color: var(--bad); }
 .empty { color: var(--muted); padding: 24px 18px; text-align: center; margin: 0; }
 .site-access { margin: 8px; padding: 8px 10px; border: 1px solid var(--warn); border-radius: 6px; font-size: 13px; }
 .site-access[hidden] { display: none; }
@@ -288,4 +299,6 @@ button { font: inherit; color: inherit; }
   .head { align-items: center; }
   .head .tags { flex-wrap: wrap; justify-content: flex-end; }
   .rename input { min-height: 44px; }
+  .listing summary { min-height: 44px; display: flex; align-items: center; gap: 6px; }
+  .listing-list .ltitle a { display: inline-block; min-height: 44px; line-height: 44px; }
 }

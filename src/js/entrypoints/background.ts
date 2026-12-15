@@ -38,9 +38,10 @@
 import { FileTypes } from "../FileTypes";
 import { DownloadStates } from "../DownloadStates";
 import { t } from "../i18n";
-import { Log, LogType } from "../common";
+import { errorText, Log, LogType, safeFetch } from "../common";
 import { rules } from "../../siterules";
 import { captionsFor, groupKey, matchesAny, qualityLabel, ruleFor, type SiteRule } from "../../sites";
+import { MAX_LISTING, parseVideoPage, sameSite, type LinkCandidate } from "../../listing";
 import type { DetectedReq } from "../engine/Engine";
 // Only Chromium builds use chrome.* (no @types/chrome here).
 declare const chrome: any;
@@ -75,7 +76,9 @@ interface iReq {
   original?: string,
   /** <source> list of one media element (content script): group id and quality name. */
   group?: string,
-  label?: string
+  label?: string,
+  /** Name for the file, when the tab title is not it (a video page that a list page links to). */
+  title?: string
 }
 
 /** Page data from the top frame of a tab (content script). Cleared when the tab navigates. */
@@ -712,7 +715,7 @@ function enqueue(req: iReq) {
       try {
         const tab = await browser.tabs.get(req.tabId);
         // og:title is usually the video name. The tab title often also has the site name.
-        tabTitle = info?.ruleTitle || info?.ogTitle || tab.title;
+        tabTitle = req.title || info?.ruleTitle || info?.ogTitle || tab.title;
         referer ||= tab.url;   // no Referer: use the page URL
         pageUrl = tab.url;
       } catch { }
@@ -800,6 +803,139 @@ async function addUrls(lines: string[], refererText: string): Promise<{ added: s
     out.added.push(url);
   }
   return out;
+}
+
+// ---- list pages (popup: "Videos on this page") -----------------------------------------------------------------------
+// The content script gives the links that look like video pages, when the popup asks. Nothing is fetched until the user
+// clicks "Find video" or "Find all". Then the background fetches the page of the link (2 at a time, same site, with the
+// cookies of the browser), looks for media in its text, and adds what it finds as items of the list page's tab.
+
+interface ListEntry { url: string, title: string, status: "idle" | "resolving" | "found" | "none" | "error", count?: number, error?: string }
+interface Listing { tabId: number, pageUrl: string, entries: ListEntry[], queue: ListEntry[], running: number }
+const Listings = new Map<number, Listing>();
+const LISTING_CONCURRENCY = 2;
+const LISTING_TIMEOUT_MS = 20_000;
+/** Most bytes of a video page that we read. */
+const LISTING_PAGE_MAX = 2 * 1024 * 1024;
+let listSeq = 0;
+
+function listingData(l: Listing | undefined, tabId: number) {
+  return { tabId, pageUrl: l?.pageUrl ?? "", entries: l ? l.entries.map(e => ({ ...e })) : [] };
+}
+
+function listingSend(tabId: number) {
+  const data = listingData(Listings.get(tabId), tabId);
+  for (const p of ports)
+    try { p.postMessage({ type: "listing", data }); } catch { ports.delete(p); }
+}
+
+/** Asks the page for its candidate links. The statuses of links that stay are kept. */
+async function listingRefresh(tabId: number) {
+  let url = "", links: LinkCandidate[] = [];
+  try {
+    const tab = await browser.tabs.get(tabId);
+    await rulesReady;
+    if (tab.url && /^https?:/i.test(tab.url) && !blocked(tab.url)) {
+      const r: any = await browser.tabs.sendMessage(tabId, { type: "streamdl-links" }, { frameId: 0 });
+      url = String(r?.url ?? tab.url);
+      links = (Array.isArray(r?.links) ? r.links : []).slice(0, MAX_LISTING)
+        .filter((x: any) => typeof x?.url === "string" && /^https?:/i.test(x.url) && sameSite(x.url, url, ruleFor(url)))
+        .map((x: any) => ({ url: String(x.url), title: String(x.title ?? "").slice(0, 200) }));
+    }
+  } catch {
+    // No content script (a page of the browser, or not loaded yet): no list.
+  }
+  const old = Listings.get(tabId);
+  const keep = old && old.pageUrl === url ? old : undefined;
+  const entries: ListEntry[] = links.map(l => keep?.entries.find(e => e.url === l.url) ?? { url: l.url, title: l.title, status: "idle" });
+  // Entries that work or that the user used stay in the list, also when the page no longer shows the link.
+  for (const e of keep?.entries ?? [])
+    if (!entries.includes(e) && e.status !== "idle")
+      entries.push(e);
+  Listings.set(tabId, { tabId, pageUrl: url, entries, queue: keep?.queue ?? [], running: keep?.running ?? 0 });
+  listingSend(tabId);
+}
+
+/** Reads at most LISTING_PAGE_MAX bytes of the body as text. */
+async function readText(res: Response): Promise<string> {
+  if (!res.body)
+    return (await res.text()).slice(0, LISTING_PAGE_MAX);
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "", size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done)
+      break;
+    size += value.byteLength;
+    text += decoder.decode(value, { stream: true });
+    if (size >= LISTING_PAGE_MAX) {
+      await reader.cancel().catch(() => { });
+      break;
+    }
+  }
+  return text;
+}
+
+async function listingResolve(l: Listing, e: ListEntry) {
+  const id = "#LIST" + (++listSeq);
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), LISTING_TIMEOUT_MS);
+  try {
+    Log(LogType.TRACE, id, "LISTING page: " + e.url);
+    const res = await safeFetch(e.url, l.pageUrl, { signal: ctl.signal });
+    const type = res.headers.get("Content-Type")?.toLowerCase() ?? "";
+    // The page may redirect to another site: the media then is not ours to read.
+    if (!sameSite(res.url || e.url, l.pageUrl, ruleFor(l.pageUrl)))
+      throw new Error("the page moved to another site");
+    const page = /html|xml|json|text\//.test(type) || !type ? parseVideoPage(await readText(res), res.url || e.url, ruleFor(l.pageUrl)) : { title: "", media: [] };
+    let count = 0;
+    for (const m of page.media) {
+      const fileType = typeOfElementUrl(m.url, m.tag);
+      if (fileType === null)
+        continue;
+      count++;
+      await enqueue({ id: id + "." + count, source: m.url, referer: res.url || e.url, tabId: l.tabId, fileType, via: "listing", title: page.title || e.title });
+    }
+    e.count = count;
+    e.status = count ? "found" : "none";
+    Log(LogType.TRACE, id, "LISTING result: " + count + " media in " + e.url);
+  } catch (err) {
+    e.status = "error";
+    e.error = ctl.signal.aborted ? "timeout" : errorText(err);
+    Log(LogType.WARN, id, "LISTING failed: " + e.url + ": " + e.error);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function listingPump(l: Listing) {
+  while (l.running < LISTING_CONCURRENCY && l.queue.length) {
+    const e = l.queue.shift()!;
+    l.running++;
+    listingResolve(l, e).finally(() => {
+      l.running--;
+      listingSend(l.tabId);
+      listingPump(l);
+    });
+  }
+}
+
+/** The user asked for these URLs (all idle or failed entries when `urls` is empty). Only URLs of the list are fetched. */
+function listingStart(tabId: number, urls: string[]) {
+  const l = Listings.get(tabId);
+  if (!l)
+    return;
+  const pick = urls.length ? l.entries.filter(e => urls.includes(e.url)) : l.entries;
+  for (const e of pick) {
+    if (e.status === "resolving" || (e.status === "found" && urls.length === 0) || (e.status === "none" && urls.length === 0))
+      continue;
+    e.status = "resolving";
+    delete e.error;
+    l.queue.push(e);
+  }
+  listingSend(tabId);
+  listingPump(l);
 }
 
 // ---- single-page apps -------------------------------------------------------------------------------------------
@@ -992,6 +1128,12 @@ export default defineBackground(() => {
             .then(r => { try { port.postMessage({ type: "urlsAdded", data: r }); } catch { } })
             .catch(e => Log(LogType.ERROR, "#SW", "addUrls failed: " + errStr(e)));
           return;
+        case "listingGet":
+          listingRefresh(Number(signal.data?.tabId)).catch(e => Log(LogType.ERROR, "#SW", "listing failed: " + errStr(e)));
+          return;
+        case "listingResolve":
+          listingStart(Number(signal.data?.tabId), Array.isArray(signal.data?.urls) ? signal.data.urls.map(String) : []);
+          return;
         case "historyRemove":
           removeHistory(String(signal.data.id)).catch(e => Log(LogType.ERROR, "#SW", "history remove failed: " + errStr(e)));
           return;
@@ -1123,7 +1265,7 @@ export default defineBackground(() => {
 
   browser.tabs.onRemoved.addListener((tabId: number) => {
     Tabs.delete(tabId); mainNav.delete(tabId); pageUrl.delete(tabId);
-    quickItem.delete(tabId); touched.delete(tabId); forced.delete(tabId);
+    quickItem.delete(tabId); touched.delete(tabId); forced.delete(tabId); Listings.delete(tabId);
     touchSession();
   });
 
@@ -1189,6 +1331,18 @@ export default defineBackground(() => {
     },
     /** Download from URL, as the popup sends it. */
     addUrls: (urls: string[], referer = "") => addUrls(urls, referer),
+    /** The list of a tab (links of a list page and their status). */
+    listingState: (tabId: number) => listingData(Listings.get(tabId), tabId),
+    /** As the popup: reads the links of the tab, asks for `urls` (all when empty) and waits until no page is being read. */
+    listingFind: async (tabId: number, urls: string[] = []) => {
+      await listingRefresh(tabId);
+      listingStart(tabId, urls);
+      const l = Listings.get(tabId);
+      for (const end = Date.now() + 20_000; l && (l.running || l.queue.length) && Date.now() < end;)
+        await new Promise(r => setTimeout(r, 100));
+      await forwardChain;
+      return listingData(Listings.get(tabId), tabId);
+    },
     /** Site rule of a page URL, and the group key and quality name of a media URL on it (docs/SITERULES.md). */
     siteRule: (page: string, media = "") => {
       const r = ruleFor(page);

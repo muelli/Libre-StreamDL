@@ -47,10 +47,13 @@
  * - On request: does a media element of the old URL still play the same source (a query rewrite, not a new page)?
  * - Thumbnails (settings: thumbnails): a same-origin poster or og:image from the HTTP cache only, else one frame
  *   of the playing video. A tainted canvas or an image that is not in the cache gives none. No new request.
+ * - On request of the popup (streamdl-links): the links of a list page that look like video pages (src/listing.ts).
+ *   The script sends them only on that request and fetches nothing.
  * The script only reads. It does not change the page or inject page scripts.
  */
 import { DEFAULT_MAX_LINKS, matchesAny, ruleFor, ruleTitle, type SiteRule } from "../../sites";
 import { isBlocked, normalizeRules, RULES_KEY } from "../hiderules";
+import { collectLinks } from "../../listing";
 
 export default defineContentScript({
   matches: ["<all_urls>"],
@@ -309,6 +312,10 @@ export default defineContentScript({
         .map(el => [el, srcOf(el)] as [HTMLMediaElement, string]).filter(([, src]) => !!src);
       before = snapshot();
       browser.runtime.onMessage.addListener((m: any, _sender: any, reply: (r: any) => void) => {
+        if (m?.type === "streamdl-links") {
+          reply({ url: location.href, links: off ? [] : collectLinks(document, location.href, ruleFor(location.href, metaOf)) });
+          return;
+        }
         if (m?.type !== "streamdl-same-media")
           return;
         const plays = ([el, src]: [HTMLMediaElement, string]) => el.isConnected && srcOf(el) === src;

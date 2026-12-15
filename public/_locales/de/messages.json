@@ -640,5 +640,35 @@
  },
  "siteAccessDenied": {
   "message": "Der Zugriff wurde nicht erlaubt."
+ },
+ "listingTitle": {
+  "message": "Videos auf dieser Seite"
+ },
+ "listingHelp": {
+  "message": "Diese Links sehen wie Videoseiten aus. StreamDL liest eine Seite nur, wenn du auf eine Schaltfläche klickst."
+ },
+ "listingFind": {
+  "message": "Video suchen"
+ },
+ "listingFindAll": {
+  "message": "Alle Videos suchen"
+ },
+ "listingRetry": {
+  "message": "Nochmal versuchen"
+ },
+ "listingOpen": {
+  "message": "Seite öffnen"
+ },
+ "listingResolving": {
+  "message": "Seite wird gelesen..."
+ },
+ "listingFound": {
+  "message": "Gefunden: $1. Die Videos stehen in der Liste."
+ },
+ "listingNone": {
+  "message": "Kein Video gefunden. Die Seite braucht vielleicht Skripte. Öffne die Seite und starte das Video."
+ },
+ "listingError": {
+  "message": "Fehler: $1"
  }
 }

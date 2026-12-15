@@ -56,6 +56,14 @@ export interface SiteRule {
    * (dots, no code) to the array, the file URL, the language tag and the name of each entry.
    */
   captions?: { page: string, api: string, list: string, url: string, lang: string, label: string };
+  /**
+   * List pages (channel, playlist, search) that link to video pages. Used only when the user asks (src/listing.ts).
+   * `selector`: the links (default "a[href]"). `include`: URL patterns of video pages, also without the generic hints.
+   * `exclude`: URL patterns that are never video pages. `title`: where the name of an entry comes from (an element inside
+   * the link, an attribute of the link, else the link text). `media`: patterns for the fetched page text; group 1 is a media URL
+   * (for JSON in the page). `max`: most entries (default 200).
+   */
+  links?: { selector?: string, include?: string[], exclude?: string[], title?: { selector?: string, attr?: string }, media?: string[], max?: number };
 }
 
 /** A `captions` rule for one page: the absolute API URL and the paths. */
@@ -123,6 +131,12 @@ const TEST_SITES: SiteRule[] = [
     title: { selector: "h1.video-title", strip: " \\| Test Site$" },
     group: { key: "/vod/([a-z]+)/[^/]+\\.(?:mp4|webm)$", label: "/vod/[a-z]+/([^/]+)\\.(?:mp4|webm)$" },
     maxLinks: 100
+  },
+  {
+    id: "test-listing",
+    hosts: ["127.0.0.1"],
+    paths: ["/listing/rule"],
+    links: { selector: "li.card a.t", include: ["/clip/\\d+$"], exclude: ["/clip/99$"], title: { attr: "data-name" }, media: ["\"file\":\"([^\"]+)\""], max: 5 }
   },
   { id: "test-meta", meta: ["generator", "TestTube"], title: { meta: "og:title", strip: " - TestTube$" } }
 ];
