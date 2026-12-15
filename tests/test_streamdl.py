@@ -44,6 +44,7 @@ ap.add_argument("--only-new", action="store_true", help="with --quick: only the 
 ap.add_argument("--only-output", action="store_true", help="only the output format section (MKV, audio only); implies --quick")
 ap.add_argument("--only-sites", action="store_true",
                 help="only the site rules, grouping, audio language, URL change, live edge, download from URL and batch section; implies --quick")
+ap.add_argument("--only-listing", action="store_true", help="only list pages that link to video pages (popup: Videos on this page); implies --quick")
 ap.add_argument("--only-rules", action="store_true", help="only the hide rules and sites without detection; implies --quick")
 ap.add_argument("--only-actions", action="store_true", help="only the toolbar button, context menu and shortcuts; implies --quick")
 ap.add_argument("--only-preview", action="store_true", help="only the thumbnails and the preview; implies --quick")
@@ -54,7 +55,7 @@ ap.add_argument("--only-mobile", action="store_true",
                 help="only Firefox for Android readiness: layout at 360 px with touch, guards for missing APIs; implies --quick")
 args = ap.parse_args()
 args.quick = args.quick or args.only_output or args.only_sites or args.only_rules or args.only_actions or args.only_preview or args.only_separate \
-    or args.only_mobile or args.only_streams3 or args.only_live_subs
+    or args.only_mobile or args.only_streams3 or args.only_live_subs or args.only_listing
 
 FAILURES: list[str] = []
 
@@ -953,6 +954,29 @@ DET_META = ('<meta name="generator" content="TestTube"><meta property="og:title"
             '<video src="%M%det/a.mp4" preload="none"></video><script>document.title += " [done]"</script>')
 
 
+# List pages (--only-listing): a channel page that links to video pages. %M% is the media origin, %P% the number of the media port.
+# The page of "needs scripts" builds the media URL in a script from pieces, as real players do. A text search finds nothing.
+LISTING_PAGES = {
+    "index": '<title>Channel</title><h1>Channel</h1><script>document.cookie = "sid=listing1; path=/"</script>'
+             '<nav><a href="/listing/about.html"><img alt="logo" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></a></nav>'
+             '<a href="/listing/v/mp4.html"><img alt="Movie MP4" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></a>'
+             '<a href="/listing/watch/hls.html">HLS clip</a> <a href="/listing/watch/none.html">Needs scripts</a>'
+             '<a href="/listing/watch/broken.html">Broken page</a> <a href="/listing/watch/hls.html#again">HLS clip again</a>'
+             '<a href="/listing/about.html">About us</a> <a href="https://other.example/watch/1">Elsewhere</a>'
+             '<a href="/listing/index.html#top">this page</a>',
+    "withvideo": '<title>Video page</title><video src="%M%files/one.mp4" preload="auto" muted></video><a href="/listing/watch/hls.html">Related</a>',
+    "rule": '<title>Rule list</title><ul>' + "".join(f'<li class="card"><a class="t" href="/listing/clip/{i}" data-name="Clip number {i}">x</a></li>' for i in (1, 2, 3, 4, 5, 6, 7, 99))
+            + '</ul><a href="/listing/watch/other.html">not in the selector</a>',
+    "v/mp4": '<title>MP4 Page | Site</title><meta property="og:title" content="Fun MP4"><video controls src="%M%files/one.mp4"></video>',
+    "watch/hls": '<title>HLS Page</title><meta property="og:video" content="%M%std/master.m3u8"><meta property="og:title" content="Fun HLS">',
+    "watch/none": '<title>Needs JS</title><div id="app"></div><script>var u = ["http://127.0.0.1:", "%P%", "/files/one.mp4"].join("");'
+                  'document.getElementById("app").innerHTML = "<video src=" + u + "></video>";</script>',
+    "watch/other": '<title>Other</title><video src="%M%files/two.mp4"></video>',
+}
+LISTING_PAGES["clip"] = '<title>Clip</title><script>var cfg = {"file":"%M%files/one.mp4","quality":"hd"};</script>'
+# Requests for the video pages: path, Cookie and Referer. Two at a time at most is the rule of the extension.
+listing_log = {"fetched": [], "active": 0, "max": 0, "lock": threading.Lock()}
+
 OUT_KEY = ".done-out1"
 
 
@@ -1281,7 +1305,7 @@ open(os.path.join(args.fixtures, "std", "iframes.m3u8"), "w").write("\n".join([
 print("fixtures:", args.fixtures, f"({sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(args.fixtures) for f in fs) // 1024} kB)")
 BIG_URL = "big/index.m3u8"
 big_dir = os.path.join(args.fixtures, "big")
-if not args.only_sites and not args.only_rules and not args.only_actions and not args.only_streams3 and not args.only_live_subs:
+if not args.only_sites and not args.only_rules and not args.only_actions and not args.only_streams3 and not args.only_live_subs and not args.only_listing:
     print("generating the big fixture (about 300 MB, deleted at exit) ...", flush=True)
     make_big_fixture(big_dir)
     # A plain file of 60 s (about 45 MB) for the Range continuation after a restart.
@@ -1462,6 +1486,34 @@ def page_extra(h, method):
         if method == "GET":
             h.wfile.write(body)
         return True
+    if u.path.startswith("/listing/"):
+        name = u.path[len("/listing/"):]
+        name = "clip" if re.fullmatch(r"clip/\d+", name) else name[:-5] if name.endswith(".html") else name
+        if name not in LISTING_PAGES and name not in ("about", "watch/broken"):
+            return False
+        video_page = name.startswith(("v/", "watch/", "clip"))
+        if video_page and method == "GET":
+            with listing_log["lock"]:
+                listing_log["fetched"].append({"path": u.path, "cookie": h.headers.get("Cookie", ""), "referer": h.headers.get("Referer", "")})
+                listing_log["active"] += 1
+                listing_log["max"] = max(listing_log["max"], listing_log["active"])
+            time.sleep(0.7)
+            with listing_log["lock"]:
+                listing_log["active"] -= 1
+        if name == "watch/broken":
+            h.send_response(500)
+            h.send_header("Content-Length", "0")
+            h.end_headers()
+            return True
+        html = LISTING_PAGES.get(name, "<title>About</title><p>about</p>")
+        body = ("<!doctype html><meta charset=utf-8>" + html.replace("%M%", f"http://127.0.0.1:{media_port}/").replace("%P%", str(media_port))).encode()
+        h.send_response(200)
+        h.send_header("Content-Type", "text/html; charset=utf-8")
+        h.send_header("Content-Length", str(len(body)))
+        h.end_headers()
+        if method == "GET":
+            h.wfile.write(body)
+        return True
     if u.path.startswith("/sites/") and u.path.endswith(".html") and u.path[7:-5] in SITE_PAGES:
         body = ("<!doctype html><meta charset=utf-8>" + SITE_PAGES[u.path[7:-5]].replace("%M%", f"http://127.0.0.1:{media_port}/")).encode()
         h.send_response(200)
@@ -1594,7 +1646,7 @@ with sync_playwright() as p:
     def listing():
         return sw.evaluate("() => globalThis.__streamdl.list()")
 
-    if args.quick and not args.only_sites and not args.only_rules and not args.only_actions and not args.only_streams3 and not args.only_live_subs:
+    if args.quick and not args.only_sites and not args.only_rules and not args.only_actions and not args.only_streams3 and not args.only_live_subs and not args.only_listing:
         # Later sections need std and the DRM-marked MPD.
         for name, entry, n in [x for x in SCENARIOS if x[0] in ("std", "dashdrm")]:
             pg = ctx.new_page()
@@ -3151,6 +3203,120 @@ with sync_playwright() as p:
         check(not errors, "sites: no ERROR lines in the trace log", "\n    " + "\n    ".join(e[:300] for e in errors[:8]))
         check(media_log["denied"] == denied_s, "sites: no request refused by the media origin", str(media_log["denied_urls"][-3:]))
 
+    def listing_sections():
+        """List pages: links that look like video pages, the popup list, nothing fetched before a click, 2 at a time, status per entry."""
+        api("clearLogs")
+        denied_l = media_log["denied"]
+        listing_log["fetched"].clear()
+        listing_log["max"] = 0
+        print("\n=== list pages: a channel page that links to video pages")
+        pg = ctx.new_page()
+        pg.goto(f"http://127.0.0.1:{page_port}/listing/index.html")
+        pg.wait_for_function("document.cookie.includes('sid=')", timeout=15_000)
+        tab = api("tabIdOf", "listing/index.html")
+        time.sleep(1.5)
+        pp = popup(tab)
+        box = pp.locator("#listing")
+        check(wait_for(lambda: box.is_visible(), 10), "listing: the section shows for a page with links to video pages and no item")
+        check(box.evaluate("el => el.open"), "listing: open at first when the tab has no item")
+        rows = pp.locator("#listingList li")
+        urls = [r.get_attribute("data-url") for r in rows.all()]
+        base = f"http://127.0.0.1:{page_port}/listing/"
+        check(urls == [base + "v/mp4.html", base + "watch/hls.html", base + "watch/none.html", base + "watch/broken.html"],
+              "listing: exactly the four video pages (thumbnail link, path hints; no nav, about, other site, this page, duplicate)", str(urls))
+        check(rows.nth(0).locator("a").text_content() == "Movie MP4", "listing: the title of a thumbnail link comes from the image alt text", str(rows.nth(0).locator("a").text_content()))
+        check(rows.nth(1).locator("a").text_content() == "HLS clip", "listing: the title of a text link is its text")
+        check(not listing_log["fetched"] and not tab_items(tab), "listing: nothing is fetched and no item exists before a click", str(listing_log["fetched"]))
+        check(pp.locator("#listingAll").is_visible(), "listing: the button 'Find all videos' shows")
+
+        # A URL that is not in the list is never fetched, also when a message asks for it.
+        pp.evaluate("""([tab, url]) => { const p = chrome.runtime.connect({ name: "popup" });
+            p.postMessage({ type: "listingResolve", data: { tabId: tab, urls: [url] } }); }""", [tab, base + "watch/evil.html"])
+        time.sleep(1.5)
+        check(not listing_log["fetched"], "listing: a URL outside the list is not fetched", str(listing_log["fetched"]))
+
+        rows.nth(0).locator("button").click()
+        check(wait_for(lambda: rows.nth(0).get_attribute("data-status") == "found", 10), "listing: one click on 'Find video' finds the MP4 page", str(rows.nth(0).get_attribute("data-status")))
+        got = wait_for(lambda: tab_items(tab), 10)
+        mp4 = next((i for k, i in got.items() if k == "files/one.mp4"), None)
+        check(len(listing_log["fetched"]) == 1 and listing_log["fetched"][0]["path"].endswith("/v/mp4.html"), "listing: only that page was fetched", str(listing_log["fetched"]))
+        check(bool(mp4) and mp4["type"] == "VIDEO_FILE" and mp4["fileName"].startswith("Fun_MP4_"), "listing: the item is in the tab, named by the og:title of the video page",
+              str(mp4 and mp4["fileName"]))
+        check("sid=listing1" in listing_log["fetched"][0]["cookie"], "listing: the cookies of the browser go with the request", str(listing_log["fetched"][0]))
+
+        listing_log["max"] = 0
+        pp.locator("#listingAll").click()
+        done = wait_for(lambda: all(rows.nth(i).get_attribute("data-status") in ("found", "none", "error") for i in range(4)), 20)
+        check(bool(done), "listing: 'Find all videos' ends with a status for each entry",
+              str([rows.nth(i).get_attribute("data-status") for i in range(4)]))
+        check(listing_log["max"] == 2, "listing: two pages at a time at most", str(listing_log["max"]))
+        check(rows.nth(1).get_attribute("data-status") == "found" and rows.nth(2).get_attribute("data-status") == "none"
+              and rows.nth(3).get_attribute("data-status") == "error", "listing: HLS page found, script page nothing, broken page error",
+              str([rows.nth(i).get_attribute("data-status") for i in range(4)]))
+        check(len([f for f in listing_log["fetched"] if f["path"].endswith("/v/mp4.html")]) == 1, "listing: a page that is done is not fetched again by 'Find all'")
+        check("nothing" in (rows.nth(2).locator(".lstatus").text_content() or "").lower() or "no video" in (rows.nth(2).locator(".lstatus").text_content() or "").lower(),
+              "listing: 'nothing found' text for the page that needs scripts", str(rows.nth(2).locator(".lstatus").text_content()))
+        check("500" in (rows.nth(3).locator(".lstatus").text_content() or ""), "listing: the error text names the HTTP status", str(rows.nth(3).locator(".lstatus").text_content()))
+        check(rows.nth(3).locator("button").is_visible() and rows.nth(2).locator("a").get_attribute("href") == base + "watch/none.html",
+              "listing: a failed entry has 'Try again', every entry links to its page")
+        got = tab_items(tab)
+        check(set(got) == {"files/one.mp4", "std/master.m3u8"}, "listing: the tab has the MP4 and the HLS item", str(sorted(got)))
+        hls = got.get("std/master.m3u8")
+        if hls:
+            check(hls["fileName"].startswith("Fun_HLS_"), "listing: the HLS item is named by the og:title of its page", hls["fileName"])
+        check(pp.locator("#listing").is_visible(), "listing: the section stays after the first item (the user used it)")
+        if mp4:
+            before = {d["id"] for d in api("downloads")}
+            api("start", mp4["id"])
+            check(wait_state(mp4["id"], "COMPLETED"), "listing: the found item downloads (Referer: the video page)")
+            new = [d for d in api("downloads") if d["id"] not in before and d["state"] == "complete"]
+            check(bool(new) and os.path.getsize(new[0]["filename"]) > 1000, "listing: the file is saved", str(new))
+        pp.close()
+        pg.close()
+
+        print("\n=== list pages: a page with its own video, a rule with selector, include, exclude, title and media patterns")
+        vp = ctx.new_page()
+        vp.goto(f"http://127.0.0.1:{page_port}/listing/withvideo.html")
+        v_tab = api("tabIdOf", "listing/withvideo.html")
+        check(bool(wait_for(lambda: tab_items(v_tab), 10)), "listing: a page with its own video lists it")
+        pp = popup(v_tab)
+        check(not pp.locator("#listing").is_visible(), "listing: the section is hidden when the tab already has an item")
+        pp.close()
+        vp.close()
+        listing_log["fetched"].clear()
+        rp = ctx.new_page()
+        rp.goto(f"http://127.0.0.1:{page_port}/listing/rule.html")
+        r_tab = api("tabIdOf", "listing/rule.html")
+        time.sleep(1.5)
+        pp = popup(r_tab)
+        rows = pp.locator("#listingList li")
+        check(wait_for(lambda: rows.count() == 5, 10), "rule listing: selector, exclude and max give five entries (clip 99 and the other link left out)", str(rows.count()))
+        titles = [r.locator("a").text_content() for r in rows.all()]
+        check(titles == [f"Clip number {i}" for i in range(1, 6)], "rule listing: titles from the data-name attribute", str(titles))
+        rows.nth(0).locator("button").click()
+        check(wait_for(lambda: rows.nth(0).get_attribute("data-status") == "found", 10), "rule listing: the media pattern finds the file in the script of the page",
+              str(rows.nth(0).get_attribute("data-status")))
+        check(len(listing_log["fetched"]) == 1, "rule listing: one page fetched", str(listing_log["fetched"]))
+        pp.close()
+        rp.close()
+
+        print("\n=== list pages: phone layout (360 px)")
+        lp = ctx.new_page()
+        lp.goto(f"http://127.0.0.1:{page_port}/listing/index.html")
+        l_tab = api("tabIdOf", "listing/index.html")
+        time.sleep(1.5)
+        mp = mobile_page(f"chrome-extension://{ext_id}/popup.html?tab={l_tab}")
+        mp.wait_for_selector("#listing:not([hidden])", timeout=10_000)
+        time.sleep(0.5)
+        check_layout(mp, "listing phone layout", "listing.png")
+        mp.close()
+        lp.close()
+
+        logs = api("logs", 5000)
+        errors = [l for l in logs if " - ERROR - " in l]
+        check(not errors, "listing: no ERROR lines in the trace log", "\n    " + "\n    ".join(e[:300] for e in errors[:8]))
+        check(media_log["denied"] == denied_l, "listing: no request refused by the media origin", str(media_log["denied_urls"][-3:]))
+
     def rules_sections():
         """Sites without detection, hide rules (text, glob, regex, size, shipped list), import/export, restart."""
         global sw, ctx
@@ -4256,6 +4422,14 @@ with sync_playwright() as p:
         print("\n" + ("ALL PASSED" if not FAILURES else f"{len(FAILURES)} FAILED:\n  - " + "\n  - ".join(FAILURES)))
         sys.exit(1 if FAILURES else 0)
 
+    if args.only_listing:
+        listing_sections()
+        ctx.close()
+        shutil.rmtree(profile, ignore_errors=True)
+        shutil.rmtree(dl_dir, ignore_errors=True)
+        print("\n" + ("ALL PASSED" if not FAILURES else f"{len(FAILURES)} FAILED:\n  - " + "\n  - ".join(FAILURES)))
+        sys.exit(1 if FAILURES else 0)
+
     if args.only_sites:
         sites_sections()
         ctx.close()
@@ -4693,6 +4867,7 @@ with sync_playwright() as p:
     separate_sections()
     new_sections()
     sites_sections()
+    listing_sections()
     rules_sections()
     actions_sections()
     preview_sections()

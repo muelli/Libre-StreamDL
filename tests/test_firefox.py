@@ -285,6 +285,8 @@ DET_PAGES = {
 # Thumbnails: a poster from the HTTP cache (no new request), a frame of a playing video.
 DET_PAGES["thumbs"] = ('<title>det thumbs</title><video poster="/det/poster.jpg" src="/det/a.mp4" preload="none"></video>'
                        '<video src="/det/b.mp4" autoplay muted loop playsinline></video><script>document.title += " [done]"</script>')
+DET_PAGES["listing"] = ('<title>det listing</title><a href="/det.html?k=plain"><img alt="Plain video" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></a>'
+                        '<a href="/det.html?k=mse"><img alt="Script video" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></a><script>document.title += " [done]"</script>')
 DET_FRAME = '<title>frame</title><video src="/det/d.mp4" preload="none"></video>'
 DET_EXPECT = [("plain", {"det/a.mp4"}), ("source", {"det/b.mp4"}), ("dynamic", {"det/c.mp4"}), ("iframe", {"det/d.mp4"}),
               ("audio", {"det/e.mp3"}), ("mse", {"hls/index.m3u8"}), ("tracking", set()), ("drm", {"hls/index.m3u8"})]
@@ -481,6 +483,24 @@ try:
         chk(good(got.get("det/b.mp4")), "thumbnail: frame of the playing video", str(got.get("det/b.mp4"))[:60])
         chk(sum(1 for g in GOT if g.startswith("/det/poster.jpg")) - posters0 == 1, "thumbnail: the poster was requested once (by the page)",
             str(sum(1 for g in GOT if g.startswith("/det/poster.jpg")) - posters0))
+        # A list page: the links are read on request, a page is fetched only then, and the media of the linked page becomes an item.
+        drv.get(f"http://127.0.0.1:{PORT}/det.html?k=listing")
+        t0 = time.time()
+        while time.time() - t0 < 15 and "[" not in drv.title:
+            time.sleep(0.2)
+        ltab = api("tabIdOf", "det.html?k=listing").get("ok")
+        pre = f"http://127.0.0.1:{PORT}/"
+        n0 = len(GOT)
+        res = (api("listingFind", ltab).get("ok") or {})
+        ents = {e["url"][len(pre):]: e for e in res.get("entries", [])}
+        chk(set(ents) == {"det.html?k=plain", "det.html?k=mse"}, "listing: the two linked pages are the entries", str(sorted(ents)))
+        chk(ents.get("det.html?k=plain", {}).get("status") == "found" and ents.get("det.html?k=mse", {}).get("status") == "none",
+            "listing: the page with a video is found, the page with a script is 'none'", str({k: v["status"] for k, v in ents.items()}))
+        litems = {i["url"][len(pre):]: i for i in (api("list").get("ok") or []) if i["tabId"] == ltab}
+        chk(set(litems) == {"det/a.mp4"} and litems["det/a.mp4"]["fileName"].startswith("OG_Plain_Title_"), "listing: the item has the name of the video page",
+            str({k: v["fileName"] for k, v in litems.items()}))
+        chk(sorted(g for g in GOT[n0:] if g.startswith("/det.html")) == ["/det.html?k=mse", "/det.html?k=plain"], "listing: only the two linked pages were fetched",
+            str(GOT[n0:]))
         # Hide rules and sites without detection (src/js/hiderules.ts).
         pre = f"http://127.0.0.1:{PORT}/"
 
