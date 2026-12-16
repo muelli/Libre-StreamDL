@@ -1941,7 +1941,8 @@ with sync_playwright() as p:
         check(sum(n.endswith(".mp4") for n in saved) == 6 + len(DASH) + len(HLS3) and sum(n.endswith(".vtt") for n in saved) == 1,
               f"extensions: {6 + len(DASH) + len(HLS3)} .mp4 (HLS and DASH remuxed) and one .vtt (no subtitle side file)", str(saved))
         for name in DASH:
-            check(any(n.startswith(name + "_manifest") and n.endswith(".mp4") for n in saved), f"{name}: file name is <page title>_<mpd name>.mp4", str(saved))
+            # The page adds " [done]" to its title when its script has run: a title that comes late is the name (retitle).
+            check(any(re.fullmatch(re.escape(name) + r"(_\[done\])?_manifest\.mp4", n) for n in saved), f"{name}: file name is <page title>_<mpd name>.mp4", str(saved))
         errors = [l for l in logs if " - ERROR - " in l]
         check(not errors, "no ERROR lines in the trace log", "\n    " + "\n    ".join(e[:300] for e in errors[:8]))
         check(media_log["denied"] == 0, "no request was refused by the media origin (Referer reached it)",
