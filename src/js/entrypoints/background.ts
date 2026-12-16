@@ -754,8 +754,14 @@ function enqueue(req: iReq) {
     const isFile = req.fileType === FileTypes.VIDEO_FILE || req.fileType === FileTypes.AUDIO_FILE;
     const ruleGroup = isFile ? groupKey(rule, req.source) : undefined;
     const group = ruleGroup ?? (isFile && req.group ? "el:" + req.group : undefined);
+    // A media file of a background tab (list page that builds its video in script) belongs to the tab of the list page.
+    const hidden = HiddenTabs.get(req.tabId);
+    if (hidden) {
+      hidden.found.add(req.source);
+      hidden.seen();
+    }
     await forward({
-      id: req.id, source: req.source, referer: ruleReferer(rule, referer), tabId: req.tabId, tabTitle, fileType: req.fileType!, via: req.via, size: req.size,
+      id: req.id, source: req.source, referer: ruleReferer(rule, referer), tabId: hidden ? hidden.listTab : req.tabId, tabTitle, fileType: req.fileType!, via: hidden ? "listing" : req.via, size: req.size,
       aliases: req.original && req.original !== req.source ? [req.original] : undefined,
       groupKey: group, label: group ? (ruleGroup ? qualityLabel(rule, req.source) : req.label || qualityLabel(undefined, req.source)) : undefined,
       langs: [info?.lang ?? "", uiLanguage()].filter(Boolean),
@@ -831,7 +837,11 @@ async function addUrls(lines: string[], refererText: string): Promise<{ added: s
 // cookies of the browser), looks for media in its text, and adds what it finds as items of the list page's tab.
 
 interface ListEntry { url: string, title: string, status: "idle" | "resolving" | "found" | "none" | "error", count?: number, error?: string }
-interface Listing { tabId: number, pageUrl: string, entries: ListEntry[], queue: ListEntry[], running: number }
+interface Listing {
+  tabId: number, pageUrl: string, entries: ListEntry[], queue: ListEntry[], running: number,
+  /** "Find and download all": the ids that were listed at the click, and how many downloads the end of the run started. */
+  download?: { before: Set<number> }, started?: number
+}
 const Listings = new Map<number, Listing>();
 const LISTING_CONCURRENCY = 2;
 const LISTING_TIMEOUT_MS = 20_000;
@@ -840,7 +850,7 @@ const LISTING_PAGE_MAX = 2 * 1024 * 1024;
 let listSeq = 0;
 
 function listingData(l: Listing | undefined, tabId: number) {
-  return { tabId, pageUrl: l?.pageUrl ?? "", entries: l ? l.entries.map(e => ({ ...e })) : [] };
+  return { tabId, pageUrl: l?.pageUrl ?? "", entries: l ? l.entries.map(e => ({ ...e })) : [], started: l?.started };
 }
 
 function listingSend(tabId: number) {
@@ -872,7 +882,7 @@ async function listingRefresh(tabId: number) {
   for (const e of keep?.entries ?? [])
     if (!entries.includes(e) && e.status !== "idle")
       entries.push(e);
-  Listings.set(tabId, { tabId, pageUrl: url, entries, queue: keep?.queue ?? [], running: keep?.running ?? 0 });
+  Listings.set(tabId, { tabId, pageUrl: url, entries, queue: keep?.queue ?? [], running: keep?.running ?? 0, download: keep?.download, started: keep?.started });
   listingSend(tabId);
 }
 
@@ -917,6 +927,9 @@ async function listingResolve(l: Listing, e: ListEntry) {
       count++;
       await enqueue({ id: id + "." + count, source: m.url, referer: res.url || e.url, tabId: l.tabId, fileType, via: "listing", title: page.title || e.title });
     }
+    // Nothing in the text: the page may build its video in script. A background tab runs it (only after the click).
+    if (!count && (await loadSettings()).listingTab && !blocked(e.url))
+      count = await hiddenResolve(l, e, id);
     e.count = count;
     e.status = count ? "found" : "none";
     Log(LogType.TRACE, id, "LISTING result: " + count + " media in " + e.url);
@@ -929,6 +942,90 @@ async function listingResolve(l: Listing, e: ListEntry) {
   }
 }
 
+// ---- list pages: a page that builds its video in script ----------------------------------------------------------------
+// The page of a link opens in a background tab (tabs.create with active false: no permission needed). The normal detection
+// (webRequest and the content script) reports its media. enqueue() gives them to the tab of the list page, as items
+// of "via listing". The tab closes a short time after the first media, or after HIDDEN_TIMEOUT_MS. One tab at a time.
+// The user's tab and its list stay as they are. Without tabs.create (a failure) the caller reports "nothing found".
+
+const HIDDEN_TIMEOUT_MS = 15_000;
+/** Time after the first media for more media and for the page title. */
+const HIDDEN_GRACE_MS = 1_500;
+/** Time after the load of a page that shows no media: scripts of players start late. Then the tab closes. */
+const HIDDEN_SETTLE_MS = 4_000;
+interface HiddenJob { listTab: number, found: Set<string>, seen: () => void, loaded: () => void }
+/** Background tab id -> the job that it belongs to. */
+const HiddenTabs = new Map<number, HiddenJob>();
+let hiddenChain: Promise<unknown> = Promise.resolve();
+
+function hiddenResolve(l: Listing, e: ListEntry, id: string): Promise<number> {
+  const run = async (): Promise<number> => {
+    let tabId: number | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      let done!: () => void;
+      const finished = new Promise<void>(res => { done = res; });
+      let graceTimer: ReturnType<typeof setTimeout> | undefined, settleTimer: ReturnType<typeof setTimeout> | undefined;
+      const job: HiddenJob = {
+        listTab: l.tabId, found: new Set(),
+        seen: () => { graceTimer ??= setTimeout(done, HIDDEN_GRACE_MS); },
+        loaded: () => { settleTimer ??= setTimeout(done, HIDDEN_SETTLE_MS); }
+      };
+      const tab = await browser.tabs.create({ url: e.url, active: false });
+      tabId = tab.id;
+      if (tabId === undefined)
+        return 0;
+      HiddenTabs.set(tabId, job);
+      Log(LogType.TRACE, id, "LISTING background tab " + tabId + ": " + e.url);
+      timer = setTimeout(done, HIDDEN_TIMEOUT_MS);
+      await finished;
+      clearTimeout(graceTimer);
+      clearTimeout(settleTimer);
+      await forwardChain;
+      if (job.found.size) {
+        // The title of the page is known now: waiting items of this page get it as their name.
+        let title = "";
+        try {
+          const t = await browser.tabs.get(tabId);
+          title = pageTitleOf(Tabs.get(tabId), t.url, t.title) || e.title;
+        } catch { title = e.title; }
+        await engineCall({ op: "retitle", tabId: l.tabId, title, sources: [...job.found] });
+      }
+      return job.found.size;
+    } catch (err) {
+      Log(LogType.WARN, id, "LISTING background tab failed: " + errStr(err));
+      return 0;
+    } finally {
+      clearTimeout(timer);
+      if (tabId !== undefined) {
+        HiddenTabs.delete(tabId);
+        browser.tabs.remove(tabId).catch(() => { });
+      }
+    }
+  };
+  const p = hiddenChain.then(run, run);
+  hiddenChain = p.catch(() => { });
+  return p;
+}
+
+/** "Find and download all" has read all pages: starts the new items of the tab. The engine queues them (maxDownloads). */
+async function listingAutoStart(l: Listing) {
+  const job = l.download;
+  l.download = undefined;
+  if (!job)
+    return;
+  await forwardChain;
+  const items: any[] = await engineCall({ op: "list" });
+  let started = 0;
+  for (const it of items.sort((a, b) => a.id - b.id))
+    if (it.tabId === l.tabId && !job.before.has(it.id) && it.state === DownloadStates.IDLE && it.startable && !it.protected) {
+      started++;
+      engineCall({ op: "start", id: it.id }).catch(err => Log(LogType.ERROR, "#SW", "start failed: " + errStr(err)));
+    }
+  l.started = started;
+  listingSend(l.tabId);
+}
+
 function listingPump(l: Listing) {
   while (l.running < LISTING_CONCURRENCY && l.queue.length) {
     const e = l.queue.shift()!;
@@ -937,15 +1034,23 @@ function listingPump(l: Listing) {
       l.running--;
       listingSend(l.tabId);
       listingPump(l);
+      if (!l.running && !l.queue.length && l.download)
+        listingAutoStart(l).catch(err => Log(LogType.ERROR, "#SW", "listing start failed: " + errStr(err)));
     });
   }
 }
 
 /** The user asked for these URLs (all idle or failed entries when `urls` is empty). Only URLs of the list are fetched. */
-function listingStart(tabId: number, urls: string[]) {
+async function listingStart(tabId: number, urls: string[], download = false) {
   const l = Listings.get(tabId);
   if (!l)
     return;
+  l.started = undefined;
+  if (download) {
+    // The items that exist now are not started: only what this run finds.
+    const items: any[] = await engineCall({ op: "list" });
+    l.download = { before: new Set(items.map(i => i.id)) };
+  }
   const pick = urls.length ? l.entries.filter(e => urls.includes(e.url)) : l.entries;
   for (const e of pick) {
     if (e.status === "resolving" || (e.status === "found" && urls.length === 0) || (e.status === "none" && urls.length === 0))
@@ -955,6 +1060,11 @@ function listingStart(tabId: number, urls: string[]) {
     l.queue.push(e);
   }
   listingSend(tabId);
+  if (download && !l.queue.length && !l.running) {
+    // Nothing to read (all entries done before): start what the tab has not started.
+    listingAutoStart(l).catch(err => Log(LogType.ERROR, "#SW", "listing start failed: " + errStr(err)));
+    return;
+  }
   listingPump(l);
 }
 
@@ -1152,7 +1262,8 @@ export default defineBackground(() => {
           listingRefresh(Number(signal.data?.tabId)).catch(e => Log(LogType.ERROR, "#SW", "listing failed: " + errStr(e)));
           return;
         case "listingResolve":
-          listingStart(Number(signal.data?.tabId), Array.isArray(signal.data?.urls) ? signal.data.urls.map(String) : []);
+          listingStart(Number(signal.data?.tabId), Array.isArray(signal.data?.urls) ? signal.data.urls.map(String) : [], signal.data?.download === true)
+            .catch(e => Log(LogType.ERROR, "#SW", "listing failed: " + errStr(e)));
           return;
         case "historyRemove":
           removeHistory(String(signal.data.id)).catch(e => Log(LogType.ERROR, "#SW", "history remove failed: " + errStr(e)));
@@ -1293,6 +1404,8 @@ export default defineBackground(() => {
   // tabs.onUpdated reports the URL change, so webNavigation is not necessary.
   // A change with a main_frame request is a normal navigation. A change of only the fragment is not a new page.
   browser.tabs.onUpdated.addListener((tabId: number, info: any) => {
+    if (info.status === "complete")
+      HiddenTabs.get(tabId)?.loaded();
     if (!info.url)
       return;
     const url = noHash(info.url);
@@ -1354,9 +1467,9 @@ export default defineBackground(() => {
     /** The list of a tab (links of a list page and their status). */
     listingState: (tabId: number) => listingData(Listings.get(tabId), tabId),
     /** As the popup: reads the links of the tab, asks for `urls` (all when empty) and waits until no page is being read. */
-    listingFind: async (tabId: number, urls: string[] = []) => {
+    listingFind: async (tabId: number, urls: string[] = [], download = false) => {
       await listingRefresh(tabId);
-      listingStart(tabId, urls);
+      await listingStart(tabId, urls, download);
       const l = Listings.get(tabId);
       for (const end = Date.now() + 20_000; l && (l.running || l.queue.length) && Date.now() < end;)
         await new Promise(r => setTimeout(r, 100));

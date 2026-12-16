@@ -109,8 +109,12 @@ the media you download.
   click "Find video" (one entry) or "Find all videos". Then StreamDL reads the page of the link, 2 at a time, with the
   cookies of the browser, and looks for media in its text (`og:video`, `<video>`, `<audio>`, `<source>`, JSON-LD
   `contentUrl`, rule patterns, media URLs in the page text). What it finds becomes items of the tab, named by the title
-  of the video page. Each entry shows its status: reading, found N, nothing found (the page may need scripts: open it),
-  error with Retry. No new permission. Tests: `tests/test_streamdl.py --only-listing`, `tests/test_firefox.py --fmt detect`.
+  of the video page. Each entry shows its status: reading, found N, nothing found (open the page and play the video),
+  error with Retry. A page with no media in its text is opened in a background tab (`tabs.create`, not active, one at a
+  time, closed 1.5 s after its first media, 4 s after its load when it shows none, or after 15 s); the normal
+  detection finds its media and they become items of the list page's tab (the tab of the user is not touched). Option
+  "Open list page links in a background tab when needed" (default on). The button "Find and download all (N)" does the
+  same and then starts the downloads of the new items (the limit of parallel downloads applies). No new permission. Tests: `tests/test_streamdl.py --only-listing`, `tests/test_firefox.py --fmt detect`.
 - Chromium (MV3) build with an offscreen document (not published on AMO).
 - Firefox MV3 build (`pnpm zip:firefox-mv3`, `.output/firefox-mv3`; the AMO release stays MV2): the background is an
   event page that Firefox stops when it is idle. The engine runs in the event page (Workers and Blob URLs work there,
@@ -143,6 +147,8 @@ the media you download.
   picture of one colour or nearly black is rejected (sampled pixels, a transparent picture is drawn on white), a frame is
   taken from a presented video frame (`requestVideoFrameCallback`) of a visible page and tried again on later
   time updates (at most 24 times), and `twitter:image` follows `og:image`. No thumbnail is better than a black one.
+- Several downloads started in a row (the popup "Download all", "Find and download all") could all start although the
+  limit of parallel downloads was lower: the limit was checked before it was read. It is read first now.
 - The top row of the popup (tabs and icons) was cut off on the right with two-digit counts or German labels. The icons
   now move to a second row when the row is too long.
 

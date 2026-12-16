@@ -98,6 +98,8 @@ let showThumbs = true;
 /** Links of the page that look like video pages, with the status of each (the background keeps it). */
 interface ListEntry { url: string, title: string, status: "idle" | "resolving" | "found" | "none" | "error", count?: number, error?: string }
 let listed: ListEntry[] = [];
+/** Downloads that "Find and download all" started (the background tells it at the end), or undefined. */
+let listedStarted: number | undefined;
 let listingOpened = false;
 /** Open previews: item id -> Blob URL, "" while the engine makes it. */
 const previews = new Map<number, string>();
@@ -529,7 +531,14 @@ function drawListing(tabItems: number) {
     listingOpened = true;
   }
   document.querySelector("#listingCount")!.textContent = "(" + listed.length + ")";
-  document.querySelector<HTMLElement>("#listingAll")!.hidden = !listed.some(e => e.status === "idle" || e.status === "error");
+  const open = listed.filter(e => e.status === "idle" || e.status === "error").length;
+  document.querySelector<HTMLElement>("#listingAll")!.hidden = open === 0;
+  const dl = document.querySelector<HTMLButtonElement>("#listingAllDl")!;
+  dl.hidden = open === 0;
+  dl.querySelector(".label")!.textContent = t("listingFindDownload", open);
+  const started = document.querySelector<HTMLElement>("#listingStarted")!;
+  started.hidden = listedStarted === undefined;
+  started.textContent = listedStarted === undefined ? "" : t("listingDownloading", listedStarted);
   const list = document.querySelector<HTMLElement>("#listingList")!;
   const rows = new Map([...list.children].map(li => [(li as HTMLElement).dataset.url!, li as HTMLElement]));
   list.replaceChildren(...listed.map(e => {
@@ -837,6 +846,7 @@ function onSignal(signal: any) {
     case "listing":
       if (d.tabId === activeTabId) {
         listed = d.entries;
+        listedStarted = typeof d.started === "number" ? d.started : undefined;
         // A list page: show this tab, where the list of videos is, unless the user chose a view.
         if (!userPicked && view !== "tab" && listed.length && ![...entries.values()].some(e => e.tabId === activeTabId))
           view = "tab";
@@ -931,6 +941,7 @@ async function main() {
   });
   wireAddUrls();
   document.querySelector("#listingAll")!.addEventListener("click", () => send("listingResolve", { tabId: activeTabId, urls: [] }));
+  document.querySelector("#listingAllDl")!.addEventListener("click", () => send("listingResolve", { tabId: activeTabId, urls: [], download: true }));
   document.querySelector("#showHidden")!.addEventListener("click", () => {
     showHidden = !showHidden;
     refreshView();

@@ -563,6 +563,21 @@
  "shortcutNone": {
   "message": "nicht gesetzt"
  },
+ "optListingTab": {
+  "message": "Links einer Listenseite bei Bedarf in einem Hintergrund-Tab öffnen"
+ },
+ "optListingTabHint": {
+  "message": "Nur nach einem Klick auf \"Video suchen\" oder \"Alle Videos suchen\" und nur für eine Seite, die in ihrem Text keine Medien zeigt. Die Seite führt ihre Skripte bis zu 15 s in einem Hintergrund-Tab aus. Danach schließt StreamDL den Tab."
+ },
+ "listingFindDownload": {
+  "message": "Alle suchen und herunterladen ($1)"
+ },
+ "listingFindDownloadHint": {
+  "message": "Liest die Seiten der Liste und startet dann den Download jedes gefundenen Videos. Die Grenze für parallele Downloads gilt: Die anderen warten in der Warteschlange."
+ },
+ "listingDownloading": {
+  "message": "$1 Downloads gestartet"
+ },
  "optThumbnails": {
   "message": "Vorschaubilder anzeigen"
  },

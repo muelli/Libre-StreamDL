@@ -494,12 +494,13 @@ try:
         res = (api("listingFind", ltab).get("ok") or {})
         ents = {e["url"][len(pre):]: e for e in res.get("entries", [])}
         chk(set(ents) == {"det.html?k=plain", "det.html?k=mse"}, "listing: the two linked pages are the entries", str(sorted(ents)))
-        chk(ents.get("det.html?k=plain", {}).get("status") == "found" and ents.get("det.html?k=mse", {}).get("status") == "none",
-            "listing: the page with a video is found, the page with a script is 'none'", str({k: v["status"] for k, v in ents.items()}))
+        # The mse page has no media in its text: it is loaded in a background tab (tabs.create active false), and its playlist is found.
+        chk(ents.get("det.html?k=plain", {}).get("status") == "found" and ents.get("det.html?k=mse", {}).get("status") == "found",
+            "listing: the page with a video is found, the page with a script is found in a background tab", str({k: v["status"] for k, v in ents.items()}))
         litems = {i["url"][len(pre):]: i for i in (api("list").get("ok") or []) if i["tabId"] == ltab}
-        chk(set(litems) == {"det/a.mp4"} and litems["det/a.mp4"]["fileName"].startswith("OG_Plain_Title_"), "listing: the item has the name of the video page",
+        chk(set(litems) == {"det/a.mp4", "hls/index.m3u8"} and litems["det/a.mp4"]["fileName"].startswith("OG_Plain_Title_"), "listing: the items are in the list tab, one has the name of the video page",
             str({k: v["fileName"] for k, v in litems.items()}))
-        chk(sorted(g for g in GOT[n0:] if g.startswith("/det.html")) == ["/det.html?k=mse", "/det.html?k=plain"], "listing: only the two linked pages were fetched",
+        chk(sorted(set(g for g in GOT[n0:] if g.startswith("/det.html"))) == ["/det.html?k=mse", "/det.html?k=plain"], "listing: only the two linked pages were read (the mse page also by the background tab)",
             str(GOT[n0:]))
         # Hide rules and sites without detection (src/js/hiderules.ts).
         pre = f"http://127.0.0.1:{PORT}/"

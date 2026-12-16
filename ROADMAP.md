@@ -96,8 +96,13 @@ that passes unattended; a step is not done before that.
   (2 at a time, same site, browser cookies), finds media in their text and adds items named by the page title. Status for
   each entry; "nothing found" for pages that need scripts. Nothing is fetched before the click. Tests:
   `tests/test_streamdl.py --only-listing`, `tests/test_firefox.py --fmt detect`. (2026-12-15)
-- [ ] List pages: run the page of a link in a hidden tab to find media that needs scripts; start the downloads of
-  "Find all videos" without the second click.
+- [x] List pages follow-up (2026-12-16): a page with no media in its text opens in a background tab (`tabs.create`,
+  `active: false`, no permission; 1 at a time; closed 1.5 s after its first media, 4 s after load when it shows none, or
+  after 15 s). The normal detection reports its media; they become items of the list page's tab (via "listing"), named by
+  the title of the page. Option "Open list page links in a background tab when needed". "Find and download all (N)"
+  starts the downloads of what it found; the limit of parallel downloads applies (also fixed a race of the limit). Tests:
+  `tests/test_streamdl.py --only-listing`, `tests/test_firefox.py --fmt detect`. Firefox for Android: the same call;
+  not tried on a phone (docs/ANDROID.md, check 13). A player that starts only on a click is not found.
 - [x] File names on YouTube (single-page apps): title chain site rule, JSON-LD, `meta name=title`, `og:title`,
   `twitter:title`, tab title (`src/pagetitle.ts`), site name and "(3) " removed, site-name-only titles never used, stale
   meta values after a navigation skipped, late titles renamed to waiting items (not user-renamed ones). Tests:

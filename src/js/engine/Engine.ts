@@ -621,10 +621,11 @@ export class Engine {
   }
 
   /** A new page title for the items of a tab that wait and that the user did not rename. */
-  private async retitle(tabId: number, title: string) {
+  private async retitle(tabId: number, title: string, sources?: string[]) {
     let changed = false;
     for (const d of this.Downloadables)
-      if (d && d.tabId === tabId && d.announced && await d.retitle(title))
+      // The title of the tab is not the title of an item that came from another page (via "listing"), unless that page is meant.
+      if (d && d.tabId === tabId && d.announced && (sources ? sources.some(u => norm(u) === norm(d.source)) : !d.via.startsWith("listing")) && await d.retitle(title))
         changed = true;
     if (changed)
       this.persist();
@@ -827,7 +828,9 @@ export class Engine {
       return;
     if (d.kept && !await this.restoreKept(d))
       return;
-    if (d.state != DownloadStates.PAUSED && this.activeCount() >= await this.maxDownloads()) {
+    // The limit is read first: the check and the start have no await between them (several starts in a row must not all pass).
+    const max = await this.maxDownloads();
+    if (d.state != DownloadStates.PAUSED && this.activeCount() >= max) {
       Log(LogType.TRACE, "#" + d.id, "QUEUED (maximum number of downloads running)");
       d.queue();
       return;
@@ -955,7 +958,7 @@ export class Engine {
       case "busy": return this.busy();
       case "tabs": return { mse: [...this.mseTabs.keys()], drm: [...this.drmTabs.keys()] };
       case "thumb": return this.queued(() => this.thumb(Number(cmd.tabId), (cmd.urls ?? []).map(String), String(cmd.data), String(cmd.kind)));
-      case "retitle": return this.queued(() => this.retitle(Number(cmd.tabId), String(cmd.title)));
+      case "retitle": return this.queued(() => this.retitle(Number(cmd.tabId), String(cmd.title), Array.isArray(cmd.sources) ? cmd.sources.map(String) : undefined));
       case "clearThumbs": return this.queued(() => this.clearThumbs());
       case "preview": {
         const r = await this.preview(this.item(id!), String(cmd.token ?? id), Number(cmd.maxBytes) || undefined);

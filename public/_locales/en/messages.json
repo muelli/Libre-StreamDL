@@ -563,6 +563,21 @@
  "shortcutNone": {
   "message": "not set"
  },
+ "optListingTab": {
+  "message": "Open list page links in a background tab when needed"
+ },
+ "optListingTabHint": {
+  "message": "Only after you click \"Find video\" or \"Find all videos\", and only for a page that shows no media in its text. The page runs its scripts in a background tab for up to 15 s. Then StreamDL closes the tab."
+ },
+ "listingFindDownload": {
+  "message": "Find and download all ($1)"
+ },
+ "listingFindDownloadHint": {
+  "message": "Reads the pages of the list, then starts the download of every video that it finds. The limit of parallel downloads applies: the others wait in the queue."
+ },
+ "listingDownloading": {
+  "message": "$1 downloads started"
+ },
  "optThumbnails": {
   "message": "Show thumbnails"
  },

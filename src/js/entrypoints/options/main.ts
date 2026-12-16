@@ -53,6 +53,7 @@ function show(s: Settings) {
   field<HTMLSelectElement>("toolbarClick").value = s.toolbarClick;
   field("contextMenu").checked = s.contextMenu;
   field("thumbnails").checked = s.thumbnails;
+  field("listingTab").checked = s.listingTab;
   field("keepPartialDays").value = String(s.keepPartialDays);
   field("keepPartialMB").value = String(s.keepPartialMB);
   example(s);
@@ -81,6 +82,7 @@ function read(): Settings {
     toolbarClick: field<HTMLSelectElement>("toolbarClick").value,
     contextMenu: field("contextMenu").checked,
     thumbnails: field("thumbnails").checked,
+    listingTab: field("listingTab").checked,
     keepPartialDays: field("keepPartialDays").value,
     keepPartialMB: field("keepPartialMB").value
   });

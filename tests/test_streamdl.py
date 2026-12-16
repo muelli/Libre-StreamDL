@@ -973,6 +973,14 @@ LISTING_PAGES = {
                   'document.getElementById("app").innerHTML = "<video src=" + u + "></video>";</script>',
     "watch/other": '<title>Other</title><video src="%M%files/two.mp4"></video>',
 }
+# A second list page for the background tab: two pages that build their video in script (after 600 ms, from pieces, so that the
+# text of the page has no media URL), a page with a playlist in its text, and a page without any media.
+LISTING_PAGES["index2"] = ('<title>Channel two</title><a href="/listing/watch/script.html">Script clip</a> <a href="/listing/watch/script2.html">Script clip two</a>'
+                           ' <a href="/listing/watch/hls.html">HLS clip</a> <a href="/listing/watch/empty.html">Empty page</a>')
+for _n, _f in (("script", "two"), ("script2", "one")):
+    LISTING_PAGES["watch/" + _n] = ('<title>Script Page ' + _f + ' | Site</title><script>setTimeout(() => { const v = document.createElement("video");'
+                                    ' v.src = ["http://127.0.0.1:", "%P%", "/files/' + _f + '.mp4"].join(""); v.preload = "auto"; v.muted = true; document.body.appendChild(v); }, 600)</script>')
+LISTING_PAGES["watch/empty"] = '<title>Empty</title><p>No video here.</p>'
 LISTING_PAGES["clip"] = '<title>Clip</title><script>var cfg = {"file":"%M%files/one.mp4","quality":"hd"};</script>'
 # Requests for the video pages: path, Cookie and Referer. Two at a time at most is the rule of the extension.
 listing_log = {"fetched": [], "active": 0, "max": 0, "lock": threading.Lock()}
@@ -3302,6 +3310,8 @@ with sync_playwright() as p:
         denied_l = media_log["denied"]
         listing_log["fetched"].clear()
         listing_log["max"] = 0
+        # The first part is about the text of the pages only: no background tab.
+        sw.evaluate("() => chrome.storage.local.set({listingTab: false})")
         print("\n=== list pages: a channel page that links to video pages")
         pg = ctx.new_page()
         pg.goto(f"http://127.0.0.1:{page_port}/listing/index.html")
@@ -3366,6 +3376,69 @@ with sync_playwright() as p:
             check(bool(new) and os.path.getsize(new[0]["filename"]) > 1000, "listing: the file is saved", str(new))
         pp.close()
         pg.close()
+
+        print("\n=== list pages: a page that builds its video in script (background tab), then 'Find and download all'")
+        sw.evaluate("() => chrome.storage.local.set({listingTab: true, maxDownloads: 1})")
+        time.sleep(0.5)
+        tabs_now = lambda: sw.evaluate("async () => (await chrome.tabs.query({})).length")
+        pg = ctx.new_page()
+        pg.goto(f"http://127.0.0.1:{page_port}/listing/index2.html")
+        tab = api("tabIdOf", "listing/index2.html")
+        time.sleep(1.5)
+        pp = popup(tab)
+        rows = pp.locator("#listingList li")
+        check(wait_for(lambda: rows.count() == 4, 10), "background tab: the list has four entries", str(rows.count()))
+        btn = pp.locator("#listingAllDl")
+        check(btn.is_visible() and "(4)" in btn.inner_text() and pp.locator("#listingAll").is_visible(),
+              "find and download: a second button shows the count next to 'Find all videos'", btn.inner_text())
+        check(bool(btn.get_attribute("title")), "find and download: the button has a tooltip")
+        n_items0, base_tabs = len(tab_items(tab)), tabs_now()
+        check(n_items0 == 0, "find and download: nothing is listed before the click", str(sorted(tab_items(tab))))
+        dls0 = len(api("downloads"))
+        btn.click()
+        peak, states_peak = base_tabs, 0
+        end = time.time() + 120
+        while time.time() < end:
+            peak = max(peak, tabs_now())
+            running = [i for i in listing() if i["tabId"] == tab and i["state"] in (2, 3)]
+            states_peak = max(states_peak, len(running))
+            if all(rows.nth(i).get_attribute("data-status") in ("found", "none", "error") for i in range(4)) and pp.locator("#listingStarted").is_visible():
+                break
+            time.sleep(0.15)
+        st = [rows.nth(i).get_attribute("data-status") for i in range(4)]
+        check(st == ["found", "found", "found", "none"], "background tab: script pages and the playlist page found, the empty page 'nothing found'", str(st))
+        check(peak <= base_tabs + 1, "background tab: at most one extra tab at a time", f"{base_tabs} -> {peak}")
+        check(bool(wait_for(lambda: tabs_now() == base_tabs, 10)), "background tab: the tab is closed again", f"{base_tabs} -> {tabs_now()}")
+        got = tab_items(tab)
+        check(set(got) == {"files/two.mp4", "files/one.mp4", "std/master.m3u8"}, "background tab: the items belong to the tab of the list page", str(sorted(got)))
+        check(all(i["via"] == "listing" for i in got.values()), "background tab: items are marked 'listing'", str({k: i["via"] for k, i in got.items()}))
+        check(got.get("files/two.mp4", {}).get("fileName", "").startswith("Script_Page_two_"), "background tab: the item is named by the title of its page",
+              str({k: i["fileName"] for k, i in got.items()}))
+        check("2 " in (pp.locator("#listingStarted").inner_text() or "") or "3 " in (pp.locator("#listingStarted").inner_text() or ""),
+              "find and download: the popup says how many downloads started", pp.locator("#listingStarted").inner_text())
+        check(bool(wait_for(lambda: all(i["state"] == 6 for i in tab_items(tab).values()) and len(tab_items(tab)) == 3, 90)),
+              "find and download: every found item downloaded", str({k: i["state"] for k, i in tab_items(tab).items()}))
+        check(states_peak <= 1, "find and download: the limit of parallel downloads (1) holds, the others wait", str(states_peak))
+        queued = [l for l in api("logs", 5000) if "QUEUED (maximum number of downloads running)" in l]
+        check(len(queued) >= 1, "find and download: started in a row with a limit of 1, the others wait in the queue", str(len(queued)))
+        check(len(api("downloads")) - dls0 == 3, "find and download: three files saved", str(len(api("downloads")) - dls0))
+        pp.close()
+        # The page of the user stays: its own tab was never navigated.
+        check(pg.url.endswith("/listing/index2.html"), "background tab: the tab of the user was not navigated", pg.url)
+        pg.close()
+        # The setting off: no tab is opened, the script page gives 'nothing found'.
+        sw.evaluate("() => chrome.storage.local.set({listingTab: false})")
+        time.sleep(0.5)
+        pg = ctx.new_page()
+        pg.goto(f"http://127.0.0.1:{page_port}/listing/index2.html")
+        tab2 = api("tabIdOf", "listing/index2.html")
+        time.sleep(1.5)
+        base_tabs = tabs_now()
+        res = api("listingFind", tab2, [f"http://127.0.0.1:{page_port}/listing/watch/script.html"])
+        check([e["status"] for e in res["entries"] if e["url"].endswith("/watch/script.html")] == ["none"], "background tab: option off: the script page gives 'nothing found'", str(res["entries"]))
+        check(tabs_now() == base_tabs, "background tab: option off: no tab opened")
+        pg.close()
+        sw.evaluate("() => chrome.storage.local.remove(['listingTab', 'maxDownloads'])")
 
         print("\n=== list pages: a page with its own video, a rule with selector, include, exclude, title and media patterns")
         vp = ctx.new_page()
