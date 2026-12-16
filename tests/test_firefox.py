@@ -906,6 +906,12 @@ try:
             # Items get new ids at each wake-up of the page.
             return (item("slow/index.m3u8") or {}).get("id", -1)
 
+        def fresh():
+            """A finished download leaves the list. Detect the slow playlist again (how soon it goes depends on the speed of the machine)."""
+            if not item("slow/index.m3u8"):
+                api("detect", SLOWURL, "application/vnd.apple.mpegurl", dtab, PAGE)
+                wait_for(lambda: item("slow/index.m3u8", 1), 15)
+
         def files():
             return sorted(f for f in os.listdir(dls) if not f.endswith(".part"))
 
@@ -1094,6 +1100,7 @@ try:
 
             # ---- 6. a paused download does not continue by itself
             SLOW_RATE = 500_000
+            fresh()
             api("start", sid())
             wait_for(lambda: ((ok_(api("get", sid())) or {}).get("progress", {}).get("doneSegments") or 0) >= 1, 40)
             api("pause", sid())
@@ -1114,6 +1121,7 @@ try:
             time.sleep(1.5)
             files1 = len(files())
             SLOW_RATE = 500_000
+            fresh()
             api("start", sid())
             wait_for(lambda: ((ok_(api("get", sid())) or {}).get("progress", {}).get("doneSegments") or 0) >= 2, 40)
             api("dropMarker")       # as if the browser had just started
