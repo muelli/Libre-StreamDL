@@ -100,6 +100,9 @@ the media you download.
   "Preview" button: the first segment of the chosen quality (DASH: init and first segment; a file: its first 2 MB)
   remuxed to an MP4 of at most 10 s and 8 MB in memory, plays muted inline; AES-128 decrypted; no preview for DRM;
   a codec that the browser cannot play shows a message. Closing the popup stops the requests.
+- Type badge before the name of each popup item, as Video DownloadHelper shows `FMT`/`HLS`: `HLS` (m3u8), `DASH` (mpd), or
+  the container of a plain file from the extension of its URL (`MP4`, `WEBM`, `MP3`, `M4A` ...; `FILE` when there is
+  none). A tooltip says how the media is delivered. Also for items from site rules. The DRM and LIVE tags stay.
 - List pages (channel, playlist, search, gallery): when a page links to video pages, the popup shows a section "Videos on
   this page". The links come from the page itself: the same site, with a thumbnail, a typical video path (`/watch`,
   `/video/`, `/v/`, `?v=`) or a pattern of a site rule (rule field `links`), at most 200. Nothing is fetched until you

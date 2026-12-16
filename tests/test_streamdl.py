@@ -3027,6 +3027,11 @@ with sync_playwright() as p:
         check(not any(p.startswith("/ads/") for p in media_log["paths"]), "rule: the ignored URL is never requested")
         pp = popup(r_tab)
         check(pp.locator("#batchBar").is_visible(), "batch: the bar shows for three items")
+        for it_, want_ in ((al, "MP4"), (be, "MP4"), (sm, "MP4")):
+            if it_:
+                b_ = entry(pp, it_["id"]).locator(".badge")
+                check(b_.is_visible() and b_.inner_text() == want_ and "Plain media file" in (b_.get_attribute("title") or ""),
+                      f"badge: an item from a site rule shows its container ({want_}) with a tooltip", f"{b_.inner_text()} {b_.get_attribute('title')}")
         if be and sm:
             entry(pp, be["id"]).locator(".pick").check()
             entry(pp, sm["id"]).locator(".pick").check()
@@ -3802,6 +3807,22 @@ with sync_playwright() as p:
                 items[label] = it
         pp = popup(-1)
         pp.locator("#view-all").click()
+        print("\n=== type badge: HLS, DASH, plain file (and DRM next to it)")
+        for label, text, hint in (("hls ts", "HLS", "HLS stream"), ("dash", "DASH", "DASH stream"), ("plain mp4", "MP4", "Plain media file (MP4)"),
+                                  ("dash drm", "DASH", "DASH stream")):
+            it = items.get(label)
+            if it:
+                ent = entry(pp, it["id"])
+                b_ = ent.locator(".badge")
+                check(b_.is_visible() and b_.inner_text() == text and hint in (b_.get_attribute("title") or ""), f"badge {label}: shows {text} with the tooltip '{hint}'",
+                      f"{b_.inner_text()} / {b_.get_attribute('title')}")
+                # Top left: the badge is the first thing of the title line, before the name.
+                pos = ent.evaluate("e => { const b = e.querySelector('.badge').getBoundingClientRect(), n = e.querySelector('.name').getBoundingClientRect(), t = e.getBoundingClientRect();"
+                                   " return [b.left < n.left, b.top - t.top < 20, b.top <= n.top + 4]; }")
+                check(all(pos), f"badge {label}: top left, before the file name", str(pos))
+        if items.get("dash drm"):
+            ent = entry(pp, items["dash drm"]["id"])
+            check(ent.locator(".tag-drm").is_visible() and ent.locator(".badge").is_visible(), "badge: the DRM tag stays next to the badge")
         for label, url in cases:
             it = items.get(label)
             if not it:

@@ -171,7 +171,7 @@ button { font: inherit; color: inherit; }
 .head { display: flex; align-items: flex-start; gap: 7px; }
 .head .type { color: var(--muted); margin-top: 2px; width: 16px; text-align: center; }
 .title { flex: 1; min-width: 0; }
-.name { display: block; font-weight: 600; word-break: break-all; cursor: text; }
+.name { display: inline; font-weight: 600; word-break: break-all; cursor: text; }
 .rename { display: flex; gap: 3px; }
 .rename input {
   flex: 1;
@@ -182,6 +182,20 @@ button { font: inherit; color: inherit; }
   border-radius: 4px;
   background: var(--bg);
   color: var(--text);
+}
+/* Type badge before the name: HLS, DASH, or the container of a plain file. */
+.badge {
+  display: inline-block;
+  margin-right: 5px;
+  padding: 0 4px;
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.45;
+  vertical-align: 1px;
+  cursor: help;
 }
 .tags { display: flex; gap: 3px; flex-shrink: 0; }
 .tag { font-size: 10.5px; font-weight: 700; padding: 1px 5px; border-radius: 3px; background: var(--accent-soft); white-space: nowrap; }

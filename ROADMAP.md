@@ -98,6 +98,9 @@ that passes unattended; a step is not done before that.
   `tests/test_streamdl.py --only-listing`, `tests/test_firefox.py --fmt detect`. (2026-12-15)
 - [ ] List pages: run the page of a link in a hidden tab to find media that needs scripts; start the downloads of
   "Find all videos" without the second click.
+- [x] Type badge in the popup (HLS, DASH, container of a plain file, tooltip; Video DownloadHelper shows FMT/HLS). The
+  badge is the extension of the URL in upper case, as it tells two similar items apart better than FILE. Tests:
+  `tests/test_streamdl.py --only-preview` (badge), `--only-sites` (site rule items). (2026-12-16)
 - [x] History that survives restarts (storage.local, at most 200, popup view "History" with show/open/download
   again/remove/clear, option "keep history"). Tests: `tests/test_streamdl.py` (history). (2026-12-05)
 - [x] Recovery after a service-worker or engine restart: the worker restart does not touch the engine (popup port,

@@ -138,6 +138,26 @@ function kindOf(e: { type: string | FileTypes }): { icon: string, label: string,
   }
 }
 
+/**
+ * The type badge of an item: how the media is delivered. HLS and DASH are streams. A plain file shows its container
+ * from the extension of the URL (else of the file name): MP4, WEBM, MP3 ... ; FILE when there is none.
+ */
+function badgeOf(e: Pick<Entry, "type" | "url" | "fileName">): { text: string, title: string, kind: string } | null {
+  switch (e.type as any) {
+    case FileTypes.VIDEO_M3U8_REMOTE: case FileTypes.VIDEO_M3U8_INLINE: return { text: "HLS", title: t("badgeHls"), kind: "hls" };
+    case FileTypes.VIDEO_DASH_XML: case FileTypes.VIDEO_DASH_JSON: return { text: "DASH", title: t("badgeDash"), kind: "dash" };
+    case FileTypes.VIDEO_FILE: case FileTypes.AUDIO_FILE: case FileTypes.SUB_VTT: case FileTypes.SUB_SRT: case FileTypes.SUB_TTML: {
+      let path = "";
+      try { path = new URL(e.url).pathname; } catch { }
+      const ext = (/\.([A-Za-z0-9]{2,5})$/.exec(path) ?? /\.([A-Za-z0-9]{2,5})$/.exec(e.fileName))?.[1].toUpperCase() ?? "";
+      const text = { M4V: "MP4", OGV: "OGG", OGA: "OGG", MOV: "MOV" }[ext] ?? ext;
+      const subs = [FileTypes.SUB_VTT, FileTypes.SUB_SRT, FileTypes.SUB_TTML].includes(e.type as FileTypes);
+      return { text: text || "FILE", title: t(subs ? "badgeSubs" : text ? "badgeFile" : "badgeFileUnknown", text), kind: "file" };
+    }
+    default: return null;
+  }
+}
+
 function fillSelect(select: HTMLSelectElement, options: [number, string][], selected: number) {
   const key = JSON.stringify(options);
   if (select.dataset.options !== key) {
@@ -188,6 +208,12 @@ function draw(el: HTMLElement, e: Entry) {
   el.dataset.category = kind.category;
   el.classList.toggle("is-hidden", !!e.hidden);
   el.querySelector(".type")!.className = "type fas " + kind.icon;
+  const badge = el.querySelector<HTMLElement>(".badge")!;
+  const b = badgeOf(e);
+  badge.hidden = !b;
+  badge.textContent = b?.text ?? "";
+  badge.title = b?.title ?? "";
+  badge.dataset.kind = b?.kind ?? "";
   const name = el.querySelector<HTMLElement>(".name")!;
   name.textContent = e.fileName;
   name.title = (e.fileNames?.length ?? 0) > 1 ? e.fileNames!.join("\n") : e.fileName;

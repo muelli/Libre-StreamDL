@@ -83,6 +83,21 @@
  "kindAudio": {
   "message": "Audio file"
  },
+ "badgeHls": {
+  "message": "HLS stream (.m3u8): a playlist of many small parts. StreamDL joins them into one file."
+ },
+ "badgeDash": {
+  "message": "DASH stream (.mpd): a list of many small parts, often video and audio apart. StreamDL joins them into one file."
+ },
+ "badgeFile": {
+  "message": "Plain media file ($1): one file on the server, not a stream."
+ },
+ "badgeFileUnknown": {
+  "message": "Plain media file: one file on the server, not a stream."
+ },
+ "badgeSubs": {
+  "message": "Subtitle file ($1)."
+ },
  "kindSubtitles": {
   "message": "Subtitles"
  },

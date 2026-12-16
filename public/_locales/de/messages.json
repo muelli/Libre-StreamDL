@@ -83,6 +83,21 @@
  "kindAudio": {
   "message": "Audiodatei"
  },
+ "badgeHls": {
+  "message": "HLS-Stream (.m3u8): eine Liste vieler kleiner Teile. StreamDL fügt sie zu einer Datei zusammen."
+ },
+ "badgeDash": {
+  "message": "DASH-Stream (.mpd): eine Liste vieler kleiner Teile, oft Video und Audio getrennt. StreamDL fügt sie zu einer Datei zusammen."
+ },
+ "badgeFile": {
+  "message": "Einfache Mediendatei ($1): eine Datei auf dem Server, kein Stream."
+ },
+ "badgeFileUnknown": {
+  "message": "Einfache Mediendatei: eine Datei auf dem Server, kein Stream."
+ },
+ "badgeSubs": {
+  "message": "Untertiteldatei ($1)."
+ },
  "kindSubtitles": {
   "message": "Untertitel"
  },
