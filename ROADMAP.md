@@ -98,6 +98,10 @@ that passes unattended; a step is not done before that.
   `tests/test_streamdl.py --only-listing`, `tests/test_firefox.py --fmt detect`. (2026-12-15)
 - [ ] List pages: run the page of a link in a hidden tab to find media that needs scripts; start the downloads of
   "Find all videos" without the second click.
+- [x] Black thumbnails (YouTube): a frame is checked by sampled pixels (one colour or nearly black: rejected, a transparent
+  picture is drawn on white), taken from a presented frame of a visible page and tried again up to 24 times; poster, then
+  `og:image`, then `twitter:image`; none rather than black. Tests: `tests/test_streamdl.py --only-preview` (MSE player,
+  MSE player with 2.5 s of black first, transparent and empty placeholder posters). (2026-12-16)
 - [x] Type badge in the popup (HLS, DASH, container of a plain file, tooltip; Video DownloadHelper shows FMT/HLS). The
   badge is the extension of the URL in upper case, as it tells two similar items apart better than FILE. Tests:
   `tests/test_streamdl.py --only-preview` (badge), `--only-sites` (site rule items). (2026-12-16)

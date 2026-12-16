@@ -901,7 +901,7 @@ def dash_live_mpd(variant: str) -> str:
     return x
 
 
-DET_KEY = ".done-det1"
+DET_KEY = ".done-det2"
 SITES_KEY = ".done-sites1"
 SITES_LIST = 35   # links on the list page: more than the default link limit (30)
 
@@ -1024,6 +1024,15 @@ def make_det_fixtures(d: str) -> None:
     ffrun("-f", "lavfi", "-i", "sine=frequency=330:sample_rate=44100", "-t", "20", "-c:a", "libmp3lame", "-b:a", "128k", os.path.join(det, "e.mp3"))
     ffrun("-f", "lavfi", "-i", "color=c=black:size=16x16:rate=1", "-frames:v", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p", os.path.join(det, "pixel.mp4"))
     shutil.copy(os.path.join(det, "pixel.mp4"), os.path.join(det, "pixel2.mp4"))
+    # MSE players: fragmented MP4 (init + fragments) that the page appends to a SourceBuffer. msecolor shows colours at once.
+    # mseblack starts with 2.5 s of black, as a video with a fade-in or a black leader does.
+    frag = ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-profile:v", "baseline", "-level", "3.0", "-g", "25", "-movflags", "frag_keyframe+empty_moov+default_base_moof"]
+    ffrun("-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25", "-t", "6", *frag, os.path.join(det, "msecolor.mp4"))
+    ffrun("-f", "lavfi", "-i", "color=c=black:size=320x180:rate=25:d=2.5", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25:d=4",
+          "-filter_complex", "[0:v][1:v]concat=n=2:v=1[o]", "-map", "[o]", *frag, os.path.join(det, "mseblack.mp4"))
+    # Placeholders that a page shows before the real picture: a 1x1 transparent PNG and an empty file.
+    open(os.path.join(det, "blank.png"), "wb").write(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="))
+    open(os.path.join(det, "empty.jpg"), "wb").close()
     open(os.path.join(d, DET_KEY), "w").write("ok")
 
 
@@ -1086,10 +1095,25 @@ DET_PAGES["poster"] = ('<title>det poster</title><video poster="/det/poster.jpg"
 # A playing same-origin video gives a frame. A cross-origin one taints the canvas: no thumbnail.
 DET_PAGES["frame"] = ('<title>det frame</title><video src="/det/a.mp4" autoplay muted loop playsinline></video>'
                       '<video src="%M%det/c.mp4" autoplay muted loop playsinline></video><script>document.title += " [done]"</script>')
+# MSE players, no src URL: the thumbnail is a frame of the blob video, and the item is the HLS playlist that the page also loads.
+def _mse_page(name: str, extra: str = "") -> str:
+    return ('<title>det ' + name + '</title>' + extra + '<video id=v muted playsinline></video><script>(async () => { try { const ms = new MediaSource();'
+            ' v.src = URL.createObjectURL(ms); await new Promise(r => ms.addEventListener("sourceopen", r, {once: true}));'
+            ' const sb = ms.addSourceBuffer(\'video/mp4; codecs="avc1.42E01E"\'); sb.appendBuffer(await (await fetch("/det/' + name + '.mp4")).arrayBuffer());'
+            ' await new Promise(r => sb.addEventListener("updateend", r, {once: true})); ms.endOfStream();'
+            ' await (await fetch("%M%std/master.m3u8")).text(); v.play(); document.title += " [done]"; } catch (e) { document.title += " [error " + e + "]"; } })()</script>')
+
+
+DET_PAGES["msecolor"] = _mse_page("msecolor")
+DET_PAGES["mseblack"] = _mse_page("mseblack")
+# Placeholder pictures: poster and og:image are a transparent 1x1 PNG or an empty file. A JPEG of that is black.
+DET_PAGES["blankposter"] = ('<title>det blankposter</title><meta property="og:image" content="/det/blank.png">'
+                            '<video poster="/det/blank.png" src="%M%det/a.mp4" preload="none"></video>'
+                            '<video poster="/det/empty.jpg" src="%M%det/b.mp4" preload="none"></video><script>document.title += " [done]"</script>')
 DET_FRAME = '<title>frame</title><video src="%M%det/d.mp4" preload="none"></video>'
 
 TYPES = {".mpd": "application/dash+xml", ".m3u8": "application/x-mpegURL", ".ts": "video/MP2T", ".aac": "audio/aac", ".m4s": "video/iso.segment",
-         ".mp4": "video/mp4", ".mp3": "audio/mpeg", ".vtt": "text/vtt", ".html": "text/html; charset=utf-8", ".jpg": "image/jpeg"}
+         ".mp4": "video/mp4", ".mp3": "audio/mpeg", ".vtt": "text/vtt", ".html": "text/html; charset=utf-8", ".jpg": "image/jpeg", ".png": "image/png"}
 
 PAGE = """<!doctype html><meta charset=utf-8><title>%TITLE%</title><body>player simulation
 <script>
@@ -1464,12 +1488,12 @@ def media_extra(h, method):
 
 def page_extra(h, method):
     u = urlparse(h.path)
-    if u.path == "/det/poster.jpg":
+    if u.path in ("/det/poster.jpg", "/det/blank.png", "/det/empty.jpg"):
         # Cacheable, as images on real sites are. The thumbnail reads it from the HTTP cache only.
-        page_log["poster"] += 1
-        body = open(os.path.join(args.fixtures, "det", "poster.jpg"), "rb").read()
+        page_log["poster"] += u.path == "/det/poster.jpg"
+        body = open(os.path.join(args.fixtures, u.path[1:]), "rb").read()
         h.send_response(200)
-        h.send_header("Content-Type", "image/jpeg")
+        h.send_header("Content-Type", "image/png" if u.path.endswith(".png") else "image/jpeg")
         h.send_header("Content-Length", str(len(body)))
         h.send_header("Cache-Control", "max-age=3600")
         http.server.BaseHTTPRequestHandler.end_headers(h)
@@ -3777,6 +3801,37 @@ with sync_playwright() as p:
             api("remove", got[fa]["id"])
             check(all(i["id"] != got[fa]["id"] for i in listing()), "thumbnail: removed with its item")
         pg.close()
+
+        print("\n=== thumbnails: never a black picture (MSE player, black start, placeholder poster)")
+        stats_pg = ctx.new_page()
+        stats_pg.goto("about:blank")
+        STATS_JS = """async (src) => { const img = new Image(); img.src = src; await img.decode();
+            const c = document.createElement('canvas'); c.width = 32; c.height = 18; const g = c.getContext('2d'); g.drawImage(img, 0, 0, 32, 18);
+            const d = g.getImageData(0, 0, 32, 18).data; let sum = 0, sq = 0, n = 0;
+            for (let i = 0; i < d.length; i += 4) { const l = 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]; sum += l; sq += l * l; n++; }
+            const mean = sum / n; return { mean, sd: Math.sqrt(Math.max(0, sq / n - mean * mean)) }; }"""
+        picture = lambda t: isinstance(t, str) and (lambda st: st["mean"] > 20 and st["sd"] > 8)(stats_pg.evaluate(STATS_JS, t))
+        master = M + "std/master.m3u8"
+        for key, what in (("msecolor", "MSE player (no src URL)"), ("mseblack", "MSE player that starts with 2.5 s of black")):
+            pg = ctx.new_page()
+            pg.goto(P + f"det.html?k={key}")
+            pg.wait_for_function("document.title.includes('[')", timeout=15_000)
+            tab = api("tabIdOf", f"det.html?k={key}")
+            got_t = lambda: next((i.get("thumb") for i in listing() if i["tabId"] == tab and i["url"] == master), None)
+            wait_for(lambda: picture(got_t()), 30)
+            tt = got_t()
+            st = stats_pg.evaluate(STATS_JS, tt) if tt else None
+            check(bool(tt) and picture(tt), f"thumbnail: {what}: a real frame, not black", str(st))
+            if tt:
+                # The thumbnail does not turn black later (a later frame must not replace it).
+                time.sleep(2)
+                check(picture(got_t()), f"thumbnail: {what}: still a real frame 2 s later")
+            pg.close()
+        pg, tab, got = page_items("blankposter", {M + "det/a.mp4", M + "det/b.mp4"})
+        check(all(i.get("thumb") is None for i in got.values()), "thumbnail: a transparent 1x1 poster/og:image and an empty poster give none, not a black picture",
+              str([(u, (i.get("thumb") or "")[:30]) for u, i in got.items()]))
+        pg.close()
+        stats_pg.close()
 
         print("\n=== thumbnails: option off")
         sw.evaluate("() => chrome.storage.local.set({thumbnails: false})")

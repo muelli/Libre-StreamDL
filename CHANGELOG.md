@@ -132,6 +132,11 @@ the media you download.
 - A player that rewrites its URL (`replaceState`) after it loaded the playlist lost its item (video.js demo); the
   item now stays while the same media element plays the same source.
 - A redirect response deleted the tracked request, so the URL before the redirect was lost.
+- Thumbnails were often black (reported on YouTube): one frame was taken once, at the first time update, and a black or
+  not yet painted frame stayed; a transparent 1x1 placeholder as poster or `og:image` became a black JPEG. Now a
+  picture of one colour or nearly black is rejected (sampled pixels, a transparent picture is drawn on white), a frame is
+  taken from a presented video frame (`requestVideoFrameCallback`) of a visible page and tried again on later
+  time updates (at most 24 times), and `twitter:image` follows `og:image`. No thumbnail is better than a black one.
 - The top row of the popup (tabs and icons) was cut off on the right with two-digit counts or German labels. The icons
   now move to a second row when the row is too long.
 
