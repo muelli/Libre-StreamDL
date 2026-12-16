@@ -202,7 +202,7 @@ AdaptationSets the audio tracks (Role main first), plus "None". Output always re
 | Multiple Periods (concatenated; tracks matched by id, else height/bandwidth/lang) | works (tested: 2 Periods, timestamps restart, continuous output) |
 | Init segments (fMP4), separate audio AdaptationSet, per-segment durations | works (tested) |
 | Audio-only MPD (audio offered as the "video" track) | implemented, not tested |
-| ContentProtection (DRM): track names get " [DRM]", start refuses (WARN, FAILED) | works (tested); nothing circumvented |
+| ContentProtection (DRM): track names get " [DRM]", start refuses (WARN, FAILED "Protected by DRM, cannot be downloaded"; the popup button stays usable) | works (tested); nothing circumvented |
 | Subtitles (text AdaptationSets) | offered as subtitles, embedded into the MP4 (see "Subtitles in the MP4"); trick-play/image sets skipped (TRACE log) |
 | Live (`type="dynamic"`) | recorded (see "DASH subtitles and live") |
 | xlink Periods, `Location`, multiple BaseURL (CDN failover), `$SubNumber$` | not supported (first BaseURL used) |
@@ -310,7 +310,7 @@ needs no permission; navigation is seen through the `main_frame` requests `webRe
 | Small files: under 64 KiB (storage key `minFileSize`) dropped; size from Content-Range total or Content-Length; DOM finds without a known size are HEAD-checked before they are shown | works (tested: autoplayed and fetched 1-frame mp4s, nothing listed) |
 | Per-tab list: badge count per tab; a new `main_frame` request clears the tab's items that are not downloading/downloaded and its MSE/EME state; popup selects "Active tab" when the current tab has items | works (tested: badge per page, navigation in one tab drops the previous page's item; Firefox runs all pages in one tab) |
 | File name from `og:title` (or `twitter:title`), else the tab title | works (tested) |
-| EME: MediaKeys attached to a media element (polled 60 s) or an `encrypted` event marks the page's streams `drm` (popup tag "DRM"); nothing refused or circumvented by this (manifest-declared protection still refuses as before) | works (tested with ClearKey `setMediaKeys`) |
+| EME: MediaKeys attached to a media element (polled 60 s) or an `encrypted` event marks the HLS and DASH streams of the page `drmMaybe` (popup tag "may be DRM", the download is tried); nothing circumvented by this (manifest-declared protection still refuses as before) | works (tested with ClearKey `setMediaKeys`) |
 | Inline VOD playlist (`content-m3u8`) | now tagged with the sending tab and frame URL (was the active tab); not tested |
 | Tab closed | items stay listed (downloads may run on); only the tab's page state is dropped |
 | SPA navigations (`history.pushState`), `<a href=*.mp4>` links, JSON player configs | not detected |

@@ -308,7 +308,7 @@ export class MPDLoader extends Loader {
   async start() {
     if (this.protectedTracks.has(this.videoTrack) || (this.audioTrack && this.protectedTracks.has(this.audioTrack))) {
       Log(LogType.WARN, "#mpd", "the chosen track is protected (DRM, ContentProtection): not downloaded");
-      this.interruptDownload("The chosen track is DRM-protected (ContentProtection); StreamDL does not download protected streams.");
+      this.interruptDownload("Protected by DRM, cannot be downloaded (ContentProtection). StreamDL does not work around DRM.");
       return;
     }
     if (this.live) {

@@ -666,7 +666,7 @@ export class Engine {
    */
   private async preview(d: Downloadable, token: string, maxBytes?: number): Promise<any> {
     const names = d.loader.getVideoStreamNames();
-    if (d.drmPage || names[d.loader.videoTrackSelected]?.includes("[DRM]"))
+    if (names[d.loader.videoTrackSelected]?.includes("[DRM]") || d.loader.getAudioStreamNames()[d.loader.audioTrackSelected]?.includes("[DRM]"))
       return { ok: false, code: "drm", message: "DRM-protected: no preview" };
     if (!d.loader.fetched || d.type === FileTypes.ENC1_REF || d.type === FileTypes.ENC1_SOURCE)
       return { ok: false, code: "none", message: "nothing to preview" };

@@ -100,6 +100,11 @@ the media you download.
   "Preview" button: the first segment of the chosen quality (DASH: init and first segment; a file: its first 2 MB)
   remuxed to an MP4 of at most 10 s and 8 MB in memory, plays muted inline; AES-128 decrypted; no preview for DRM;
   a codec that the browser cannot play shows a message. Closing the popup stops the requests.
+- DRM is shown in two ways. Certain (the manifest shows protection): tag "DRM" with a tooltip, the Download button stays
+  enabled, and a click refuses with "Protected by DRM, cannot be downloaded" (nothing is fetched). A guess (only the
+  page uses EME, the manifest shows no protection): the soft tag "may be DRM"; the download is tried, and a failure adds
+  that the page uses DRM. Before, the Download button of a protected item was grey and said "Protected". Nothing works
+  around DRM.
 - Type badge before the name of each popup item, as Video DownloadHelper shows `FMT`/`HLS`: `HLS` (m3u8), `DASH` (mpd), or
   the container of a plain file from the extension of its URL (`MP4`, `WEBM`, `MP3`, `M4A` ...; `FILE` when there is
   none). A tooltip says how the media is delivered. Also for items from site rules. The DRM and LIVE tags stay.

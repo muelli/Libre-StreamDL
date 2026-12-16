@@ -53,7 +53,7 @@ import { api, has, loadCaps } from "../../caps";
 type View = "tab" | "all" | "downloads" | "history";
 interface Entry {
   id: number; type: string; url: string; fileName: string; state: DownloadStates; tabId: number;
-  progress: any; drm: boolean; protected: boolean; live: boolean; startable: boolean; fetched: boolean;
+  progress: any; drm: boolean; drmCertain?: boolean; drmMaybe?: boolean; protected: boolean; live: boolean; startable: boolean; fetched: boolean;
   error: string; downloadId?: number; size: number | null; sizeExact: boolean; duration: number | null;
   /** The files of the save: two when video and audio are kept separate. */
   fileNames?: string[];
@@ -234,8 +234,11 @@ function draw(el: HTMLElement, e: Entry) {
   const tags: [string, string, string][] = [];
   if (e.hidden)
     tags.push(["tag-hidden", t("tagHidden"), t("hiddenBy", e.hidden)]);
-  if (e.drm)
-    tags.push(["tag-drm", "DRM", t(e.protected ? "drmProtectedHint" : "drmPageHint")]);
+  // DRM: certain when the manifest shows protection (refused), a guess when only the page uses EME (tried).
+  if (e.drmCertain)
+    tags.push(["tag-drm", "DRM", t(e.protected ? "drmProtectedHint" : "drmSomeHint")]);
+  else if (e.drmMaybe)
+    tags.push(["tag-maybe", t("drmMaybe"), t("drmPageHint")]);
   if (e.live)
     tags.push(["tag-live", "LIVE", t("liveHint")]);
   const stateTag: Partial<Record<DownloadStates, [string, string]>> = {
@@ -302,13 +305,16 @@ function draw(el: HTMLElement, e: Entry) {
   const codecNotice = codecs && (o!.mkvAuto || o!.format === "mp4") ? t(o!.mkvAuto ? "noticeMkvAuto" : "noticeMkvAdvised", codecs) : "";
   const notice = e.state === S.FAILED ? "" : e.notice && NOTICES[e.notice] ? t(NOTICES[e.notice]) : codecNotice;
   err.hidden = !(e.state === S.FAILED && e.error) && !notice;
-  err.textContent = resumable ? t("keptResumable", e.kept!.done, e.kept!.total, bytes(e.kept!.bytes)) : e.state === S.FAILED ? e.error : notice;
+  // A refusal for DRM has a fixed text. A failure on a page with EME adds that the stream may be protected.
+  const failed = e.protected ? t("drmRefused") : e.error + (e.drmMaybe ? " " + t("drmMaybeFailed") : "");
+  err.textContent = resumable ? t("keptResumable", e.kept!.done, e.kept!.total, bytes(e.kept!.bytes)) : e.state === S.FAILED ? failed : notice;
   err.classList.toggle("notice", !!notice);
 
   const show = (action: string, on: boolean) => { el.querySelector<HTMLElement>(`[data-action="${action}"]`)!.hidden = !on; };
   const finished = [S.COMPLETED, S.STOPPED].includes(e.state);
   const saving = e.progress?.phase === "mux" || e.progress?.phase === "save";
-  show("start", e.startable && [S.IDLE, S.FETCHING, S.COMPLETED, S.STOPPED].includes(e.state));
+  // A protected item keeps its Download button, also after the refusal: the click shows the reason (no silent block).
+  show("start", e.startable && ([S.IDLE, S.FETCHING, S.COMPLETED, S.STOPPED].includes(e.state) || (e.protected && e.state === S.FAILED)));
   show("resume", e.state === S.PAUSED);
   show("pause", (e.state === S.STARTED || e.state === S.INITIALIZING) && !saving);
   show("stop", e.live && [S.STARTED, S.PAUSED].includes(e.state) && !saving);
@@ -322,10 +328,10 @@ function draw(el: HTMLElement, e: Entry) {
   if (!canPreview(e))
     closePreview(e.id);
   const start = el.querySelector<HTMLButtonElement>('[data-action="start"]')!;
-  start.disabled = e.state === S.FETCHING || e.protected;
+  start.disabled = e.state === S.FETCHING;
   start.classList.toggle("primary", !finished);
-  start.querySelector("span")!.textContent = e.protected ? t("protected") : finished ? t("downloadAgain") : t("download");
-  start.title = e.protected ? t("drmProtectedHint") : "";
+  start.querySelector("span")!.textContent = finished ? t("downloadAgain") : t("download");
+  start.title = "";
 
   drawProgress(el, e);
 }
@@ -334,7 +340,7 @@ function draw(el: HTMLElement, e: Entry) {
 
 /** Streams and plain video/audio files, not DRM. */
 function canPreview(e: Entry): boolean {
-  return e.fetched && e.startable && !e.drm && !e.protected && e.state !== S.FETCHING && ["stream", "file"].includes(kindOf(e).category);
+  return e.fetched && e.startable && !e.drmCertain && !e.protected && e.state !== S.FETCHING && ["stream", "file"].includes(kindOf(e).category);
 }
 
 function previewParts(id: number) {

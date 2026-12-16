@@ -320,6 +320,7 @@ export class Downloadable {
 
   serialize() {
     const video = this.loader.getVideoStreamNames();
+    const drmTracks = video.some((n: string) => n.includes("[DRM]")) || this.loader.getAudioStreamNames().some((n: string) => n.includes("[DRM]"));
     const p = this.loader.publicProgress();
     return {
       id: this.id,
@@ -333,7 +334,12 @@ export class Downloadable {
       state: this.state,
       tabId: this.tabId,
       via: this.via,
-      drm: this.drmPage || video.some((n: string) => n.includes("[DRM]")),
+      /** Any DRM sign: a protected track (certain, the manifest says it) or a page with EME (a guess). */
+      drm: this.drmPage || drmTracks,
+      /** The manifest shows protection on a track: StreamDL refuses to download it. */
+      drmCertain: drmTracks,
+      /** Only the page uses EME and the manifest shows no protection: a guess. The download is tried. */
+      drmMaybe: this.drmPage && !drmTracks,
       /** The selected tracks have DRM, so the item cannot start. */
       protected: [video[this.loader.videoTrackSelected], this.loader.getAudioStreamNames()[this.loader.audioTrackSelected]].some(n => n?.includes("[DRM]")),
       live: video.some((n: string) => n.includes("[LIVE]")),

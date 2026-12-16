@@ -1141,6 +1141,8 @@ DET_PAGES["yt2"] = '<title>First Video - YouTube</title>' + _YT + '<meta propert
 DET_PAGES["yt3"] = '<title>YouTube</title>' + _YT + '<script>' + _YT_FETCH + '.then(() => { window.__listed = true; setTimeout(() => {' \
                    ' document.title = "Late Title - YouTube"; window.__done = true; }, 5000); })</script>'
 DET_PAGES["yt4"] = '<title>YouTube</title>' + _YT + '<meta property="og:title" content="YouTube"><script>' + _YT_FETCH + '.then(() => { window.__done = true; })</script>'
+# An EME page whose playlist cannot be loaded (404 segments): a download that fails on such a page says that the page uses DRM.
+DET_PAGES["drmfail"] = DET_PAGES["drm"].replace('%M%disc/index.m3u8', '%M%flaky/disc/index.m3u8')
 DET_FRAME = '<title>frame</title><video src="%M%det/d.mp4" preload="none"></video>'
 
 TYPES = {".mpd": "application/dash+xml", ".m3u8": "application/x-mpegURL", ".ts": "video/MP2T", ".aac": "audio/aac", ".m4s": "video/iso.segment",
@@ -1849,7 +1851,8 @@ with sync_playwright() as p:
             sw.evaluate("(id) => globalThis.__streamdl.start(id)", by_url[url]["id"])
             try:
                 sw.evaluate("(id) => globalThis.__streamdl.waitFor(id, 'FAILED', 10000)", by_url[url]["id"])
-                check(True, f"{label}: download refused (FAILED), nothing fetched")
+                err_ = sw.evaluate("(id) => globalThis.__streamdl.get(id)", by_url[url]["id"])["error"]
+                check("Protected by DRM, cannot be downloaded" in err_, f"{label}: download refused (FAILED) with the plain reason, nothing fetched", err_)
             except Exception as e:
                 check(False, f"{label}: download refused (FAILED)", str(e)[:200])
         pp.close()
@@ -4937,17 +4940,52 @@ with sync_playwright() as p:
         dr_items = tab_items(drm_tab)
         if dr_items:
             de = entry(pp, list(dr_items.values())[0]["id"])
-            check(de.locator(".tag-drm").is_visible() and de.locator('[data-action="start"]').is_enabled(),
-                  "popup: stream of an EME page tagged DRM (start still possible)")
+            iid = list(dr_items.values())[0]["id"]
+            check(de.locator(".tag-maybe").is_visible() and de.locator(".tag-drm").count() == 0 and de.locator('[data-action="start"]').is_enabled(),
+                  "popup: stream of an EME page with a clear manifest has the soft tag 'may be DRM' (start possible)", de.inner_text()[:120])
+            check(bool(de.locator(".tag-maybe").get_attribute("title")) and "may be protected" in de.locator(".tag-maybe").get_attribute("title"),
+                  "popup: the soft tag has a tooltip that says why", str(de.locator(".tag-maybe").get_attribute("title")))
+            check(de.locator('[data-action="preview"]').is_visible(), "popup: the preview is still offered for a 'may be DRM' item")
+            de.locator('[data-action="start"]').click()
+            check(wait_state(iid, "COMPLETED", 60_000), "popup: the 'may be DRM' item on a clear stream downloads (the guess does not block)", str(api("get", iid).get("error")))
         pp.close()
+        pg = ctx.new_page()
+        pg.goto(f"http://127.0.0.1:{page_port}/det.html?k=drmfail")
+        pg.wait_for_function("document.title.includes('[')", timeout=15_000)
+        ft = api("tabIdOf", "det.html?k=drmfail")
+        flaky["fail"] = True
+        fi = wait_for(lambda: next((i for i in listing() if i["url"] == M + "flaky/disc/index.m3u8" and i["tabId"] == ft and i["state"] == 1), None), 15)
+        if check(bool(fi), "drm guess: the EME page's playlist is listed"):
+            pp = popup(ft)
+            fe = entry(pp, fi["id"])
+            fe.locator('[data-action="start"]').click()
+            wait_state(fi["id"], "FAILED", 30_000)
+            check(bool(wait_for(lambda: "uses DRM" in fe.locator(".error").inner_text(), 5)), "drm guess: a failed download says that the page uses DRM and the stream may be protected",
+                  fe.locator(".error").inner_text())
+            check("HTTP 404" in fe.locator(".error").inner_text(), "drm guess: the real error stays in the text", fe.locator(".error").inner_text())
+            api("remove", fi["id"])
+            pp.close()
+        flaky["fail"] = False
+        pg.close()
     dd = next((i for i in listing() if i["url"] == M + DRM_URL), None)
     st = next((i for i in listing() if i["url"] == M + "std/master.m3u8"), None)
     pp = popup(-1)
     pp.locator("#view-all").click()
     if dd:
         de = entry(pp, dd["id"])
-        check(de.locator(".tag-drm").is_visible() and de.locator('[data-action="start"]').is_disabled(), "popup: protected MPD tagged DRM, start disabled",
-              de.inner_text()[:200])
+        st_ = de.locator('[data-action="start"]')
+        check(de.locator(".tag-drm").is_visible() and de.locator(".tag-maybe").count() == 0 and st_.is_visible() and st_.is_enabled()
+              and "protected by drm" in (de.locator(".tag-drm").get_attribute("title") or "").lower(),
+              "popup: protected MPD tagged DRM with a tooltip, the Download button is enabled (not grey)", de.inner_text()[:200] + " " + str(de.locator(".tag-drm").get_attribute("title")))
+        check(not de.locator('[data-action="start"]').evaluate("b => b.disabled") and de.locator('[data-action="start"]').evaluate("b => getComputedStyle(b).opacity") == "1",
+              "popup: the Download button of a protected item does not look disabled")
+        n_before = len(media_log["paths"])
+        st_.click()
+        check(bool(wait_for(lambda: api("get", dd["id"])["state"] == 5, 10)), "popup: a click on Download of a protected item refuses it (FAILED)")
+        check("Protected by DRM, cannot be downloaded" in de.locator(".error").inner_text(), "popup: the click shows the plain reason on the item", de.locator(".error").inner_text())
+        check(de.locator('[data-action="start"]').is_visible() and de.locator('[data-action="start"]').is_enabled() and de.locator('[data-action="retry"]').is_hidden(),
+              "popup: the button stays after the refusal, no useless Retry")
+        check(not any(p_.startswith("/dashnum/media/") for p_ in media_log["paths"][n_before:]), "popup: the refusal fetched no segment", str(media_log["paths"][n_before:][:5]))
     if st:
         se = entry(pp, st["id"])
         q = se.locator(".q-video")

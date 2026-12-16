@@ -102,16 +102,13 @@
   "message": "Untertitel"
  },
  "drmProtectedHint": {
-  "message": "Dieser Stream ist DRM-geschützt. StreamDL lädt keine geschützten Streams herunter."
+  "message": "Dieser Stream ist durch DRM geschützt. StreamDL kann ihn nicht herunterladen und umgeht DRM nicht."
  },
  "drmPageHint": {
-  "message": "Die Seite nutzt DRM (EME): Dieser Stream ist wahrscheinlich geschützt, der Download kann fehlschlagen oder unbrauchbar sein."
+  "message": "Die Seite nutzt DRM (EME). Dieser Stream kann geschützt sein. StreamDL versucht den Download. Er schlägt fehl, wenn der Stream geschützt ist."
  },
  "liveHint": {
   "message": "Live-Stream: wird aufgenommen, bis er endet oder Sie ihn beenden."
- },
- "protected": {
-  "message": "Geschützt"
  },
  "stateQueued": {
   "message": "Wartet"
@@ -700,5 +697,17 @@
  },
  "listingError": {
   "message": "Fehler: $1"
+ },
+ "drmRefused": {
+  "message": "Durch DRM geschützt, kann nicht heruntergeladen werden."
+ },
+ "drmMaybe": {
+  "message": "evtl. DRM"
+ },
+ "drmMaybeFailed": {
+  "message": "Diese Seite nutzt DRM, daher kann der Stream geschützt sein."
+ },
+ "drmSomeHint": {
+  "message": "Einige Qualitäten dieses Streams sind durch DRM geschützt. Die gewählte Qualität nicht."
  }
 }

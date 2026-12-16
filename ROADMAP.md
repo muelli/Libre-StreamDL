@@ -103,6 +103,14 @@ that passes unattended; a step is not done before that.
   starts the downloads of what it found; the limit of parallel downloads applies (also fixed a race of the limit). Tests:
   `tests/test_streamdl.py --only-listing`, `tests/test_firefox.py --fmt detect`. Firefox for Android: the same call;
   not tried on a phone (docs/ANDROID.md, check 13). A player that starts only on a click is not found.
+- [x] DRM without a silent block (2026-12-16): the certain case (manifest ContentProtection, SAMPLE-AES, Widevine,
+  PlayReady, FairPlay key formats) keeps the tag "DRM", fetches nothing, and the Download button stays usable: the click
+  shows "Protected by DRM, cannot be downloaded". The guess (EME on the page, manifest clear) is the soft tag "may be
+  DRM", the download is tried, and a failure says that the page uses DRM. Decided: the guess marks the streams (HLS,
+  DASH) of the tab that has MediaKeys or an `encrypted` event, not plain files; a blob/MSE player hides which manifest it
+  plays, so it cannot be narrowed per stream. Not decided: whether a stream is really encrypted before a download
+  (init data `tenc`/`pssh` is not read). Tests: full `tests/test_streamdl.py` (dashdrm, sampleaes, det drm, drmfail),
+  `--only-preview`. Out of scope stays: anything that works around DRM.
 - [x] File names on YouTube (single-page apps): title chain site rule, JSON-LD, `meta name=title`, `og:title`,
   `twitter:title`, tab title (`src/pagetitle.ts`), site name and "(3) " removed, site-name-only titles never used, stale
   meta values after a navigation skipped, late titles renamed to waiting items (not user-renamed ones). Tests:
