@@ -74,7 +74,12 @@ On a fetched page the media come from: `og:video`, `twitter:player:stream` (only
 type, an embed page does not count), `<video>`, `<audio>`, `<source>`, JSON-LD `contentUrl`, the `links.media`
 patterns, and every media URL (`.m3u8`, `.mpd`, `.mp4`, `.webm`, `.mp3`, ...) in the page text, also in JSON. The name
 of the items is the rule title (`title.meta`), else `og:title`, `twitter:title`, JSON-LD name, or `<title>`.
-StreamDL does not run the scripts of that page. A page that builds its video in script gives "nothing found".
+StreamDL does not run the scripts of that page. A page that has no media in its text opens in a background tab (see README); a player that starts only on a click gives "nothing found".
+
+File names: for an item of an open tab the name of the video is the rule title, else JSON-LD name, `meta name=title`,
+`og:title`, `twitter:title`, or the tab title. A counter like "(3) " and the site name at the end (` - YouTube`; the site
+name is `og:site_name` or the main part of the host) are removed. A title that is only the site name is never used. You
+need no rule for this. Use `title.strip` for other suffixes.
 
 | `links` field | What it does |
 |---|---|

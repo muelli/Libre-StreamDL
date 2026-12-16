@@ -100,14 +100,26 @@ the media you download.
   "Preview" button: the first segment of the chosen quality (DASH: init and first segment; a file: its first 2 MB)
   remuxed to an MP4 of at most 10 s and 8 MB in memory, plays muted inline; AES-128 decrypted; no preview for DRM;
   a codec that the browser cannot play shows a message. Closing the popup stops the requests.
+- DRM is shown in two ways. Certain (the manifest shows protection): tag "DRM" with a tooltip, the Download button stays
+  enabled, and a click refuses with "Protected by DRM, cannot be downloaded" (nothing is fetched). A guess (only the
+  page uses EME, the manifest shows no protection): the soft tag "may be DRM"; the download is tried, and a failure adds
+  that the page uses DRM. Before, the Download button of a protected item was grey and said "Protected". Nothing works
+  around DRM.
+- Type badge before the name of each popup item, as Video DownloadHelper shows `FMT`/`HLS`: `HLS` (m3u8), `DASH` (mpd), or
+  the container of a plain file from the extension of its URL (`MP4`, `WEBM`, `MP3`, `M4A` ...; `FILE` when there is
+  none). A tooltip says how the media is delivered. Also for items from site rules. The DRM and LIVE tags stay.
 - List pages (channel, playlist, search, gallery): when a page links to video pages, the popup shows a section "Videos on
   this page". The links come from the page itself: the same site, with a thumbnail, a typical video path (`/watch`,
   `/video/`, `/v/`, `?v=`) or a pattern of a site rule (rule field `links`), at most 200. Nothing is fetched until you
   click "Find video" (one entry) or "Find all videos". Then StreamDL reads the page of the link, 2 at a time, with the
   cookies of the browser, and looks for media in its text (`og:video`, `<video>`, `<audio>`, `<source>`, JSON-LD
   `contentUrl`, rule patterns, media URLs in the page text). What it finds becomes items of the tab, named by the title
-  of the video page. Each entry shows its status: reading, found N, nothing found (the page may need scripts: open it),
-  error with Retry. No new permission. Tests: `tests/test_streamdl.py --only-listing`, `tests/test_firefox.py --fmt detect`.
+  of the video page. Each entry shows its status: reading, found N, nothing found (open the page and play the video),
+  error with Retry. A page with no media in its text is opened in a background tab (`tabs.create`, not active, one at a
+  time, closed 1.5 s after its first media, 4 s after its load when it shows none, or after 15 s); the normal
+  detection finds its media and they become items of the list page's tab (the tab of the user is not touched). Option
+  "Open list page links in a background tab when needed" (default on). The button "Find and download all (N)" does the
+  same and then starts the downloads of the new items (the limit of parallel downloads applies). No new permission. Tests: `tests/test_streamdl.py --only-listing`, `tests/test_firefox.py --fmt detect`.
 - Chromium (MV3) build with an offscreen document (not published on AMO).
 - Firefox MV3 build (`pnpm zip:firefox-mv3`, `.output/firefox-mv3`; the AMO release stays MV2): the background is an
   event page that Firefox stops when it is idle. The engine runs in the event page (Workers and Blob URLs work there,
@@ -129,6 +141,21 @@ the media you download.
 - A player that rewrites its URL (`replaceState`) after it loaded the playlist lost its item (video.js demo); the
   item now stays while the same media element plays the same source.
 - A redirect response deleted the tracked request, so the URL before the redirect was lost.
+- Items on YouTube were named "YouTube_index.mp4": the tab title was only the site name when the player asked for its
+  manifest. The name of a video now comes from the site rule, JSON-LD, `meta name=title`, `og:title`, `twitter:title` or
+  the tab title, with a counter "(3) " and the site name (`og:site_name` or the host, " - YouTube") removed. A title that
+  is only the site name is never used (then the name from the URL stays). A title that a single-page app has not updated
+  yet (it still has the value from before the navigation) is skipped. When the title changes or comes late, items that
+  wait get the new name, unless you renamed them.
+- Thumbnails were often black (reported on YouTube): one frame was taken once, at the first time update, and a black or
+  not yet painted frame stayed; a transparent 1x1 placeholder as poster or `og:image` became a black JPEG. Now a
+  picture of one colour or nearly black is rejected (sampled pixels, a transparent picture is drawn on white), a frame is
+  taken from a presented video frame (`requestVideoFrameCallback`) of a visible page and tried again on later
+  time updates (at most 24 times), and `twitter:image` follows `og:image`. No thumbnail is better than a black one.
+- Several downloads started in a row (the popup "Download all", "Find and download all") could all start although the
+  limit of parallel downloads was lower: the limit was checked before it was read. It is read first now.
+- The top row of the popup (tabs and icons) was cut off on the right with two-digit counts or German labels. The icons
+  now move to a second row when the row is too long.
 
 ### Changed
 - Licence AGPL-3.0-or-later (upstream files keep their GPL-3.0-or-later notices, see COPYING and LICENSES/).

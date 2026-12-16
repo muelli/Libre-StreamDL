@@ -413,7 +413,7 @@ export class M3U8Loader extends Loader {
   async start() {
     if (this.protectedTracks.has(this.videoTrack) || (this.audioTrack && this.protectedTracks.has(this.audioTrack))) {
       Log(LogType.WARN, "#m3u8", "the chosen track is protected (SAMPLE-AES / DRM): not downloaded");
-      this.interruptDownload("The chosen track is DRM-protected (SAMPLE-AES or a DRM key format); StreamDL does not download protected streams.");
+      this.interruptDownload("Protected by DRM, cannot be downloaded (SAMPLE-AES or a DRM key format). StreamDL does not work around DRM.");
       return;
     }
     if (this.liveSources().length > 0) {

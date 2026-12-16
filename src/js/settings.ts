@@ -52,6 +52,8 @@ export interface Settings {
   contextMenu: boolean;
   /** Thumbnails in the popup from pixels that the page already has (poster, video frame). Never a new request. */
   thumbnails: boolean;
+  /** List pages: when a linked page shows no media in its text, load it in a background tab (only after a click). */
+  listingTab: boolean;
   /** Scratch data of interrupted downloads: kept this many days, and at most this many MB (the oldest go first). */
   keepPartialDays: number;
   keepPartialMB: number;
@@ -73,6 +75,7 @@ export const DEFAULTS: Settings = {
   toolbarClick: "popup",
   contextMenu: true,
   thumbnails: true,
+  listingTab: true,
   keepPartialDays: 7,
   keepPartialMB: 2048
 };
@@ -100,6 +103,7 @@ export function normalize(raw: Record<string, any>): Settings {
     toolbarClick: raw.toolbarClick === "quick" ? "quick" : "popup",
     contextMenu: raw.contextMenu === undefined ? DEFAULTS.contextMenu : !!raw.contextMenu,
     thumbnails: raw.thumbnails === undefined ? DEFAULTS.thumbnails : !!raw.thumbnails,
+    listingTab: raw.listingTab === undefined ? DEFAULTS.listingTab : !!raw.listingTab,
     keepPartialDays: clamp(raw.keepPartialDays, 1, 365, DEFAULTS.keepPartialDays),
     keepPartialMB: clamp(raw.keepPartialMB, 0, 1 << 20, DEFAULTS.keepPartialMB)
   };

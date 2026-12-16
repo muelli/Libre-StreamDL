@@ -53,7 +53,7 @@ import { api, has, loadCaps } from "../../caps";
 type View = "tab" | "all" | "downloads" | "history";
 interface Entry {
   id: number; type: string; url: string; fileName: string; state: DownloadStates; tabId: number;
-  progress: any; drm: boolean; protected: boolean; live: boolean; startable: boolean; fetched: boolean;
+  progress: any; drm: boolean; drmCertain?: boolean; drmMaybe?: boolean; protected: boolean; live: boolean; startable: boolean; fetched: boolean;
   error: string; downloadId?: number; size: number | null; sizeExact: boolean; duration: number | null;
   /** The files of the save: two when video and audio are kept separate. */
   fileNames?: string[];
@@ -98,6 +98,8 @@ let showThumbs = true;
 /** Links of the page that look like video pages, with the status of each (the background keeps it). */
 interface ListEntry { url: string, title: string, status: "idle" | "resolving" | "found" | "none" | "error", count?: number, error?: string }
 let listed: ListEntry[] = [];
+/** Downloads that "Find and download all" started (the background tells it at the end), or undefined. */
+let listedStarted: number | undefined;
 let listingOpened = false;
 /** Open previews: item id -> Blob URL, "" while the engine makes it. */
 const previews = new Map<number, string>();
@@ -135,6 +137,26 @@ function kindOf(e: { type: string | FileTypes }): { icon: string, label: string,
     case FileTypes.AUDIO_FILE: return { icon: "fa-headphones", label: t("kindAudio"), category: "file" };
     case FileTypes.SUB_VTT: case FileTypes.SUB_SRT: case FileTypes.SUB_TTML: return { icon: "fa-closed-captioning", label: t("kindSubtitles"), category: "subtitle" };
     default: return { icon: "fa-file", label: "", category: "other" };
+  }
+}
+
+/**
+ * The type badge of an item: how the media is delivered. HLS and DASH are streams. A plain file shows its container
+ * from the extension of the URL (else of the file name): MP4, WEBM, MP3 ... ; FILE when there is none.
+ */
+function badgeOf(e: Pick<Entry, "type" | "url" | "fileName">): { text: string, title: string, kind: string } | null {
+  switch (e.type as any) {
+    case FileTypes.VIDEO_M3U8_REMOTE: case FileTypes.VIDEO_M3U8_INLINE: return { text: "HLS", title: t("badgeHls"), kind: "hls" };
+    case FileTypes.VIDEO_DASH_XML: case FileTypes.VIDEO_DASH_JSON: return { text: "DASH", title: t("badgeDash"), kind: "dash" };
+    case FileTypes.VIDEO_FILE: case FileTypes.AUDIO_FILE: case FileTypes.SUB_VTT: case FileTypes.SUB_SRT: case FileTypes.SUB_TTML: {
+      let path = "";
+      try { path = new URL(e.url).pathname; } catch { }
+      const ext = (/\.([A-Za-z0-9]{2,5})$/.exec(path) ?? /\.([A-Za-z0-9]{2,5})$/.exec(e.fileName))?.[1].toUpperCase() ?? "";
+      const text = { M4V: "MP4", OGV: "OGG", OGA: "OGG", MOV: "MOV" }[ext] ?? ext;
+      const subs = [FileTypes.SUB_VTT, FileTypes.SUB_SRT, FileTypes.SUB_TTML].includes(e.type as FileTypes);
+      return { text: text || "FILE", title: t(subs ? "badgeSubs" : text ? "badgeFile" : "badgeFileUnknown", text), kind: "file" };
+    }
+    default: return null;
   }
 }
 
@@ -188,6 +210,12 @@ function draw(el: HTMLElement, e: Entry) {
   el.dataset.category = kind.category;
   el.classList.toggle("is-hidden", !!e.hidden);
   el.querySelector(".type")!.className = "type fas " + kind.icon;
+  const badge = el.querySelector<HTMLElement>(".badge")!;
+  const b = badgeOf(e);
+  badge.hidden = !b;
+  badge.textContent = b?.text ?? "";
+  badge.title = b?.title ?? "";
+  badge.dataset.kind = b?.kind ?? "";
   const name = el.querySelector<HTMLElement>(".name")!;
   name.textContent = e.fileName;
   name.title = (e.fileNames?.length ?? 0) > 1 ? e.fileNames!.join("\n") : e.fileName;
@@ -206,8 +234,11 @@ function draw(el: HTMLElement, e: Entry) {
   const tags: [string, string, string][] = [];
   if (e.hidden)
     tags.push(["tag-hidden", t("tagHidden"), t("hiddenBy", e.hidden)]);
-  if (e.drm)
-    tags.push(["tag-drm", "DRM", t(e.protected ? "drmProtectedHint" : "drmPageHint")]);
+  // DRM: certain when the manifest shows protection (refused), a guess when only the page uses EME (tried).
+  if (e.drmCertain)
+    tags.push(["tag-drm", "DRM", t(e.protected ? "drmProtectedHint" : "drmSomeHint")]);
+  else if (e.drmMaybe)
+    tags.push(["tag-maybe", t("drmMaybe"), t("drmPageHint")]);
   if (e.live)
     tags.push(["tag-live", "LIVE", t("liveHint")]);
   const stateTag: Partial<Record<DownloadStates, [string, string]>> = {
@@ -274,13 +305,16 @@ function draw(el: HTMLElement, e: Entry) {
   const codecNotice = codecs && (o!.mkvAuto || o!.format === "mp4") ? t(o!.mkvAuto ? "noticeMkvAuto" : "noticeMkvAdvised", codecs) : "";
   const notice = e.state === S.FAILED ? "" : e.notice && NOTICES[e.notice] ? t(NOTICES[e.notice]) : codecNotice;
   err.hidden = !(e.state === S.FAILED && e.error) && !notice;
-  err.textContent = resumable ? t("keptResumable", e.kept!.done, e.kept!.total, bytes(e.kept!.bytes)) : e.state === S.FAILED ? e.error : notice;
+  // A refusal for DRM has a fixed text. A failure on a page with EME adds that the stream may be protected.
+  const failed = e.protected ? t("drmRefused") : e.error + (e.drmMaybe ? " " + t("drmMaybeFailed") : "");
+  err.textContent = resumable ? t("keptResumable", e.kept!.done, e.kept!.total, bytes(e.kept!.bytes)) : e.state === S.FAILED ? failed : notice;
   err.classList.toggle("notice", !!notice);
 
   const show = (action: string, on: boolean) => { el.querySelector<HTMLElement>(`[data-action="${action}"]`)!.hidden = !on; };
   const finished = [S.COMPLETED, S.STOPPED].includes(e.state);
   const saving = e.progress?.phase === "mux" || e.progress?.phase === "save";
-  show("start", e.startable && [S.IDLE, S.FETCHING, S.COMPLETED, S.STOPPED].includes(e.state));
+  // A protected item keeps its Download button, also after the refusal: the click shows the reason (no silent block).
+  show("start", e.startable && ([S.IDLE, S.FETCHING, S.COMPLETED, S.STOPPED].includes(e.state) || (e.protected && e.state === S.FAILED)));
   show("resume", e.state === S.PAUSED);
   show("pause", (e.state === S.STARTED || e.state === S.INITIALIZING) && !saving);
   show("stop", e.live && [S.STARTED, S.PAUSED].includes(e.state) && !saving);
@@ -294,10 +328,10 @@ function draw(el: HTMLElement, e: Entry) {
   if (!canPreview(e))
     closePreview(e.id);
   const start = el.querySelector<HTMLButtonElement>('[data-action="start"]')!;
-  start.disabled = e.state === S.FETCHING || e.protected;
+  start.disabled = e.state === S.FETCHING;
   start.classList.toggle("primary", !finished);
-  start.querySelector("span")!.textContent = e.protected ? t("protected") : finished ? t("downloadAgain") : t("download");
-  start.title = e.protected ? t("drmProtectedHint") : "";
+  start.querySelector("span")!.textContent = finished ? t("downloadAgain") : t("download");
+  start.title = "";
 
   drawProgress(el, e);
 }
@@ -306,7 +340,7 @@ function draw(el: HTMLElement, e: Entry) {
 
 /** Streams and plain video/audio files, not DRM. */
 function canPreview(e: Entry): boolean {
-  return e.fetched && e.startable && !e.drm && !e.protected && e.state !== S.FETCHING && ["stream", "file"].includes(kindOf(e).category);
+  return e.fetched && e.startable && !e.drmCertain && !e.protected && e.state !== S.FETCHING && ["stream", "file"].includes(kindOf(e).category);
 }
 
 function previewParts(id: number) {
@@ -503,7 +537,14 @@ function drawListing(tabItems: number) {
     listingOpened = true;
   }
   document.querySelector("#listingCount")!.textContent = "(" + listed.length + ")";
-  document.querySelector<HTMLElement>("#listingAll")!.hidden = !listed.some(e => e.status === "idle" || e.status === "error");
+  const open = listed.filter(e => e.status === "idle" || e.status === "error").length;
+  document.querySelector<HTMLElement>("#listingAll")!.hidden = open === 0;
+  const dl = document.querySelector<HTMLButtonElement>("#listingAllDl")!;
+  dl.hidden = open === 0;
+  dl.querySelector(".label")!.textContent = t("listingFindDownload", open);
+  const started = document.querySelector<HTMLElement>("#listingStarted")!;
+  started.hidden = listedStarted === undefined;
+  started.textContent = listedStarted === undefined ? "" : t("listingDownloading", listedStarted);
   const list = document.querySelector<HTMLElement>("#listingList")!;
   const rows = new Map([...list.children].map(li => [(li as HTMLElement).dataset.url!, li as HTMLElement]));
   list.replaceChildren(...listed.map(e => {
@@ -811,6 +852,7 @@ function onSignal(signal: any) {
     case "listing":
       if (d.tabId === activeTabId) {
         listed = d.entries;
+        listedStarted = typeof d.started === "number" ? d.started : undefined;
         // A list page: show this tab, where the list of videos is, unless the user chose a view.
         if (!userPicked && view !== "tab" && listed.length && ![...entries.values()].some(e => e.tabId === activeTabId))
           view = "tab";
@@ -905,6 +947,7 @@ async function main() {
   });
   wireAddUrls();
   document.querySelector("#listingAll")!.addEventListener("click", () => send("listingResolve", { tabId: activeTabId, urls: [] }));
+  document.querySelector("#listingAllDl")!.addEventListener("click", () => send("listingResolve", { tabId: activeTabId, urls: [], download: true }));
   document.querySelector("#showHidden")!.addEventListener("click", () => {
     showHidden = !showHidden;
     refreshView();

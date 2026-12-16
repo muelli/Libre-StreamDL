@@ -50,13 +50,14 @@
         <button type="button" role="tab" id="view-downloads" data-view="downloads" aria-selected="false"><span data-i18n="viewDownloads">Downloads</span> <span class="count"></span></button>
         <button type="button" role="tab" id="view-history" data-view="history" aria-selected="false"><span data-i18n="viewHistory">History</span> <span class="count"></span></button>
       </div>
-      <span class="spacer"></span>
-      <button type="button" class="icon-btn" id="addUrlButton" data-i18n-title="addUrlOpen" aria-expanded="false" aria-controls="addUrls"><i class="fas fa-link" aria-hidden="true"></i></button>
-      <button type="button" class="icon-btn" id="blockSite" aria-pressed="false" hidden><i class="fas fa-eye-slash" aria-hidden="true"></i></button>
-      <button type="button" class="icon-btn" id="downloadAll" data-i18n-title="downloadAll" hidden><i class="fas fa-download" aria-hidden="true"></i></button>
-      <button type="button" class="icon-btn" id="clearButton" data-i18n-title="clearList"><i class="fas fa-broom" aria-hidden="true"></i></button>
-      <button type="button" class="icon-btn" id="clearHistory" data-i18n-title="clearHistory" hidden><i class="fas fa-broom" aria-hidden="true"></i></button>
-      <button type="button" class="icon-btn" id="optionsButton" data-i18n-title="openOptions"><i class="fas fa-gear" aria-hidden="true"></i></button>
+      <div class="tools">
+        <button type="button" class="icon-btn" id="addUrlButton" data-i18n-title="addUrlOpen" aria-expanded="false" aria-controls="addUrls"><i class="fas fa-link" aria-hidden="true"></i></button>
+        <button type="button" class="icon-btn" id="blockSite" aria-pressed="false" hidden><i class="fas fa-eye-slash" aria-hidden="true"></i></button>
+        <button type="button" class="icon-btn" id="downloadAll" data-i18n-title="downloadAll" hidden><i class="fas fa-download" aria-hidden="true"></i></button>
+        <button type="button" class="icon-btn" id="clearButton" data-i18n-title="clearList"><i class="fas fa-broom" aria-hidden="true"></i></button>
+        <button type="button" class="icon-btn" id="clearHistory" data-i18n-title="clearHistory" hidden><i class="fas fa-broom" aria-hidden="true"></i></button>
+        <button type="button" class="icon-btn" id="optionsButton" data-i18n-title="openOptions"><i class="fas fa-gear" aria-hidden="true"></i></button>
+      </div>
     </header>
 
     <section id="siteAccess" class="site-access" hidden>
@@ -89,7 +90,11 @@
     <details id="listing" class="listing" hidden>
       <summary><span data-i18n="listingTitle">Videos on this page</span> <span class="count" id="listingCount"></span></summary>
       <p class="listing-help" data-i18n="listingHelp">These links look like video pages. StreamDL reads a page only when you click a button.</p>
-      <div class="listing-actions"><button type="button" class="btn primary" id="listingAll"><i class="fas fa-magnifying-glass" aria-hidden="true"></i> <span data-i18n="listingFindAll">Find all videos</span></button></div>
+      <div class="listing-actions">
+        <button type="button" class="btn primary" id="listingAll"><i class="fas fa-magnifying-glass" aria-hidden="true"></i> <span data-i18n="listingFindAll">Find all videos</span></button>
+        <button type="button" class="btn" id="listingAllDl" data-i18n-title="listingFindDownloadHint"><i class="fas fa-download" aria-hidden="true"></i> <span class="label"></span></button>
+      </div>
+      <p id="listingStarted" class="listing-help" role="status" aria-live="polite" hidden></p>
       <ul id="listingList" class="listing-list"></ul>
     </details>
 
@@ -109,7 +114,7 @@
           <i class="type fas" aria-hidden="true"></i>
           <img class="thumb" alt="" width="64" height="36" loading="lazy" decoding="async" hidden />
           <div class="title">
-            <span class="name"></span>
+            <span class="badge" hidden></span><span class="name"></span>
             <form class="rename" hidden>
               <input class="name-input" type="text" spellcheck="false" data-i18n-aria="fileName" />
               <button type="submit" class="icon-btn" data-i18n-title="save"><i class="fas fa-check" aria-hidden="true"></i></button>

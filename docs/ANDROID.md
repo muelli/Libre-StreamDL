@@ -151,6 +151,7 @@ Checks, each with the expected result:
 | 10 | History view | entries listed; no "Show file"/"Open" when the API is missing; "Download again" works |
 | 11 | Memory: on a phone with 3-4 GB RAM, download a 300-500 MB stream; watch `about:memory` or Android "Running services" | the download completes; Firefox is not killed; note the peak memory |
 | 12 | During a long download, switch to another app for 2 minutes, then come back | the download continues, or the item shows "Interrupted" with Retry (no silent loss) |
+| 13 | List page (a channel with links to video pages that build their video in script): tap "Find all videos" | a page without media in its text opens in a background tab and closes again after at most 15 s, and its media become items; if Firefox for Android does not load background tabs, the entry says "nothing found" (switch off the option "Open list page links in a background tab when needed") |
 
 Report the results (and the values of `__streamdl.caps()`) in an issue.
 
@@ -161,6 +162,9 @@ Report the results (and the values of `__streamdl.caps()`) in an issue.
   and "Downloads at the same time" on such phones.
 - Background killing: Android can stop Firefox while it is not in front. The background page and its download stop
   too; after a restart the item is "Interrupted" and Retry starts it from zero (no resume, as on desktop).
+- List pages in a background tab: the code calls `tabs.create({ active: false })` (supported on Android since 54). A
+  rejected call or a page that does not load gives "nothing found". Android may not load a background tab until it is
+  in front, and a new tab can show in the tab list for a moment. Not tried on a phone (check 13).
 - Scratch space: the scratch files are in the extension's private storage (OPFS). A full phone storage fails the
   download with a write error.
 - Downloads folder naming: without the downloads API the name comes from the link's `download` attribute; the

@@ -25,6 +25,14 @@ background refuses a URL that is not in the list of the tab. Without a click on 
 fetch: opening the popup only reads the page that you look at. The host permission `<all_urls>` allows the fetch;
 `src/listing.ts`, `background.ts` (`listingResolve`).
 
+List pages in a background tab: no new permission. When the text of a linked page has no media, the background calls
+`tabs.create({ url, active: false })` for that link (the same site, the same click as above), and `tabs.remove` for it
+15 s later at the latest. Both calls need no permission (`tabs` is only needed to read `url`/`title` of any tab, and the
+host permission `<all_urls>` already gives that). One such tab exists at a time. The tab is not active, so it does not take
+the focus of the user. Only the normal detection (`webRequest`, content script) reads it; its media become items of the
+tab of the list page. The option "Open list page links in a background tab when needed" switches this off.
+`background.ts` (`hiddenResolve`).
+
 Removed in 0.1.0: `tabs` (only `tab.title`/`tab.url` of web pages were read; the host permission already grants that,
 and `tabs.query`/`tabs.create`/`tabs.onUpdated` need no permission). Upstream also had `notifications` at one point
 (removed upstream before this fork).

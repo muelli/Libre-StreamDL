@@ -973,6 +973,14 @@ LISTING_PAGES = {
                   'document.getElementById("app").innerHTML = "<video src=" + u + "></video>";</script>',
     "watch/other": '<title>Other</title><video src="%M%files/two.mp4"></video>',
 }
+# A second list page for the background tab: two pages that build their video in script (after 600 ms, from pieces, so that the
+# text of the page has no media URL), a page with a playlist in its text, and a page without any media.
+LISTING_PAGES["index2"] = ('<title>Channel two</title><a href="/listing/watch/script.html">Script clip</a> <a href="/listing/watch/script2.html">Script clip two</a>'
+                           ' <a href="/listing/watch/hls.html">HLS clip</a> <a href="/listing/watch/empty.html">Empty page</a>')
+for _n, _f in (("script", "two"), ("script2", "one")):
+    LISTING_PAGES["watch/" + _n] = ('<title>Script Page ' + _f + ' | Site</title><script>setTimeout(() => { const v = document.createElement("video");'
+                                    ' v.src = ["http://127.0.0.1:", "%P%", "/files/' + _f + '.mp4"].join(""); v.preload = "auto"; v.muted = true; document.body.appendChild(v); }, 600)</script>')
+LISTING_PAGES["watch/empty"] = '<title>Empty</title><p>No video here.</p>'
 LISTING_PAGES["clip"] = '<title>Clip</title><script>var cfg = {"file":"%M%files/one.mp4","quality":"hd"};</script>'
 # Requests for the video pages: path, Cookie and Referer. Two at a time at most is the rule of the extension.
 listing_log = {"fetched": [], "active": 0, "max": 0, "lock": threading.Lock()}
@@ -1025,6 +1033,25 @@ def make_det_fixtures(d: str) -> None:
     ffrun("-f", "lavfi", "-i", "color=c=black:size=16x16:rate=1", "-frames:v", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p", os.path.join(det, "pixel.mp4"))
     shutil.copy(os.path.join(det, "pixel.mp4"), os.path.join(det, "pixel2.mp4"))
     open(os.path.join(d, DET_KEY), "w").write("ok")
+
+
+def make_thumb_fixtures(d: str) -> None:
+    """Media for the thumbnail pages (MSE players, placeholder pictures). Added to the det folder, which other fixtures share."""
+    det = os.path.join(d, "det")
+    key = os.path.join(d, ".done-thumb1")
+    if os.path.exists(key):
+        return
+    os.makedirs(det, exist_ok=True)
+    # MSE players: fragmented MP4 (init + fragments) that the page appends to a SourceBuffer. msecolor shows colours at once.
+    # mseblack starts with 2.5 s of black, as a video with a fade-in or a black leader does.
+    frag = ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-profile:v", "baseline", "-level", "3.0", "-g", "25", "-movflags", "frag_keyframe+empty_moov+default_base_moof"]
+    ffrun("-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25", "-t", "6", *frag, os.path.join(det, "msecolor.mp4"))
+    ffrun("-f", "lavfi", "-i", "color=c=black:size=320x180:rate=25:d=2.5", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25:d=4",
+          "-filter_complex", "[0:v][1:v]concat=n=2:v=1[o]", "-map", "[o]", *frag, os.path.join(det, "mseblack.mp4"))
+    # Placeholders that a page shows before the real picture: a 1x1 transparent PNG and an empty file.
+    open(os.path.join(det, "blank.png"), "wb").write(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="))
+    open(os.path.join(det, "empty.jpg"), "wb").close()
+    open(key, "w").write("ok")
 
 
 # Page-side detection pages. %M% is the media origin. ' [done]' in the title shows that the script ran.
@@ -1086,10 +1113,40 @@ DET_PAGES["poster"] = ('<title>det poster</title><video poster="/det/poster.jpg"
 # A playing same-origin video gives a frame. A cross-origin one taints the canvas: no thumbnail.
 DET_PAGES["frame"] = ('<title>det frame</title><video src="/det/a.mp4" autoplay muted loop playsinline></video>'
                       '<video src="%M%det/c.mp4" autoplay muted loop playsinline></video><script>document.title += " [done]"</script>')
+# MSE players, no src URL: the thumbnail is a frame of the blob video, and the item is the HLS playlist that the page also loads.
+def _mse_page(name: str, extra: str = "") -> str:
+    return ('<title>det ' + name + '</title>' + extra + '<video id=v muted playsinline></video><script>(async () => { try { const ms = new MediaSource();'
+            ' v.src = URL.createObjectURL(ms); await new Promise(r => ms.addEventListener("sourceopen", r, {once: true}));'
+            ' const sb = ms.addSourceBuffer(\'video/mp4; codecs="avc1.42E01E"\'); sb.appendBuffer(await (await fetch("/det/' + name + '.mp4")).arrayBuffer());'
+            ' await new Promise(r => sb.addEventListener("updateend", r, {once: true})); ms.endOfStream();'
+            ' await (await fetch("%M%std/master.m3u8")).text(); v.play(); document.title += " [done]"; } catch (e) { document.title += " [error " + e + "]"; } })()</script>')
+
+
+DET_PAGES["msecolor"] = _mse_page("msecolor")
+DET_PAGES["mseblack"] = _mse_page("mseblack")
+# Placeholder pictures: poster and og:image are a transparent 1x1 PNG or an empty file. A JPEG of that is black.
+DET_PAGES["blankposter"] = ('<title>det blankposter</title><meta property="og:image" content="/det/blank.png">'
+                            '<video poster="/det/blank.png" src="%M%det/a.mp4" preload="none"></video>'
+                            '<video poster="/det/empty.jpg" src="%M%det/b.mp4" preload="none"></video><script>document.title += " [done]"</script>')
+# A video site that is a single-page app (YouTube): the tab title is only the site name when the player asks for its manifest,
+# and the real title comes later. window.__done is the end marker (the title must stay clean).
+_YT = '<meta property="og:site_name" content="YouTube">'
+_YT_FETCH = 'fetch("%M%std/master.m3u8").then(r => r.text())'
+DET_PAGES["yt1"] = '<title>YouTube</title>' + _YT + '<meta property="og:title" content="YouTube"><script>' + _YT_FETCH + '.then(() => setTimeout(() => {' \
+                   ' document.title = "(3) Real Late Title - YouTube"; window.__done = true; }, 1500))</script>'
+# The URL and the tab title change, but og:title keeps the title of the first video (stale) for a while.
+DET_PAGES["yt2"] = '<title>First Video - YouTube</title>' + _YT + '<meta property="og:title" content="First Video"><script>' + _YT_FETCH + '.then(() => setTimeout(() => {' \
+                   ' history.pushState({}, "", "/det.html?k=yt2&v=2"); document.title = "Second Video - YouTube";' \
+                   ' fetch("%M%disc/index.m3u8").then(r => r.text()).then(() => { window.__done = true; }); }, 3000))</script>'
+DET_PAGES["yt3"] = '<title>YouTube</title>' + _YT + '<script>' + _YT_FETCH + '.then(() => { window.__listed = true; setTimeout(() => {' \
+                   ' document.title = "Late Title - YouTube"; window.__done = true; }, 5000); })</script>'
+DET_PAGES["yt4"] = '<title>YouTube</title>' + _YT + '<meta property="og:title" content="YouTube"><script>' + _YT_FETCH + '.then(() => { window.__done = true; })</script>'
+# An EME page whose playlist cannot be loaded (404 segments): a download that fails on such a page says that the page uses DRM.
+DET_PAGES["drmfail"] = DET_PAGES["drm"].replace('%M%disc/index.m3u8', '%M%flaky/disc/index.m3u8')
 DET_FRAME = '<title>frame</title><video src="%M%det/d.mp4" preload="none"></video>'
 
 TYPES = {".mpd": "application/dash+xml", ".m3u8": "application/x-mpegURL", ".ts": "video/MP2T", ".aac": "audio/aac", ".m4s": "video/iso.segment",
-         ".mp4": "video/mp4", ".mp3": "audio/mpeg", ".vtt": "text/vtt", ".html": "text/html; charset=utf-8", ".jpg": "image/jpeg"}
+         ".mp4": "video/mp4", ".mp3": "audio/mpeg", ".vtt": "text/vtt", ".html": "text/html; charset=utf-8", ".jpg": "image/jpeg", ".png": "image/png"}
 
 PAGE = """<!doctype html><meta charset=utf-8><title>%TITLE%</title><body>player simulation
 <script>
@@ -1280,6 +1337,7 @@ make_dash2_fixtures(args.fixtures)
 make_dashlivesubs_fixtures(args.fixtures)
 make_dash3_fixtures(args.fixtures)
 make_det_fixtures(args.fixtures)
+make_thumb_fixtures(args.fixtures)
 for _poster in ("poster.jpg", "poster2.jpg"):
     if not os.path.exists(os.path.join(args.fixtures, "det", _poster)):
         ffrun("-f", "lavfi", "-i", "testsrc2=size=320x180", "-frames:v", "1", os.path.join(args.fixtures, "det", _poster))
@@ -1464,12 +1522,12 @@ def media_extra(h, method):
 
 def page_extra(h, method):
     u = urlparse(h.path)
-    if u.path == "/det/poster.jpg":
+    if u.path in ("/det/poster.jpg", "/det/blank.png", "/det/empty.jpg"):
         # Cacheable, as images on real sites are. The thumbnail reads it from the HTTP cache only.
-        page_log["poster"] += 1
-        body = open(os.path.join(args.fixtures, "det", "poster.jpg"), "rb").read()
+        page_log["poster"] += u.path == "/det/poster.jpg"
+        body = open(os.path.join(args.fixtures, u.path[1:]), "rb").read()
         h.send_response(200)
-        h.send_header("Content-Type", "image/jpeg")
+        h.send_header("Content-Type", "image/png" if u.path.endswith(".png") else "image/jpeg")
         h.send_header("Content-Length", str(len(body)))
         h.send_header("Cache-Control", "max-age=3600")
         http.server.BaseHTTPRequestHandler.end_headers(h)
@@ -1793,7 +1851,8 @@ with sync_playwright() as p:
             sw.evaluate("(id) => globalThis.__streamdl.start(id)", by_url[url]["id"])
             try:
                 sw.evaluate("(id) => globalThis.__streamdl.waitFor(id, 'FAILED', 10000)", by_url[url]["id"])
-                check(True, f"{label}: download refused (FAILED), nothing fetched")
+                err_ = sw.evaluate("(id) => globalThis.__streamdl.get(id)", by_url[url]["id"])["error"]
+                check("Protected by DRM, cannot be downloaded" in err_, f"{label}: download refused (FAILED) with the plain reason, nothing fetched", err_)
             except Exception as e:
                 check(False, f"{label}: download refused (FAILED)", str(e)[:200])
         pp.close()
@@ -1882,7 +1941,8 @@ with sync_playwright() as p:
         check(sum(n.endswith(".mp4") for n in saved) == 6 + len(DASH) + len(HLS3) and sum(n.endswith(".vtt") for n in saved) == 1,
               f"extensions: {6 + len(DASH) + len(HLS3)} .mp4 (HLS and DASH remuxed) and one .vtt (no subtitle side file)", str(saved))
         for name in DASH:
-            check(any(n.startswith(name + "_manifest") and n.endswith(".mp4") for n in saved), f"{name}: file name is <page title>_<mpd name>.mp4", str(saved))
+            # The page adds " [done]" to its title when its script has run: a title that comes late is the name (retitle).
+            check(any(re.fullmatch(re.escape(name) + r"(_\[done\])?_manifest\.mp4", n) for n in saved), f"{name}: file name is <page title>_<mpd name>.mp4", str(saved))
         errors = [l for l in logs if " - ERROR - " in l]
         check(not errors, "no ERROR lines in the trace log", "\n    " + "\n    ".join(e[:300] for e in errors[:8]))
         check(media_log["denied"] == 0, "no request was refused by the media origin (Referer reached it)",
@@ -3009,6 +3069,46 @@ with sync_playwright() as p:
         check(bool(edit) and edit["groupKey"] not in keys.get("archive.org", set()), "archive.org: another edit (_edit) is another video", str(edit))
         check(api("siteRule", "https://example.org/watch/1") is None, "no rule for a site without a rule")
 
+        print("\n=== file names: a generic or late page title (a single-page app such as YouTube)")
+        P_ = f"http://127.0.0.1:{page_port}/"
+
+        def yt_page(key: str):
+            pg = ctx.new_page()
+            pg.goto(P_ + f"det.html?k={key}")
+            tab = api("tabIdOf", f"det.html?k={key}")
+            find = lambda u: next((i for i in listing() if i["tabId"] == tab and i["url"] == M + u), None)
+            return pg, tab, find
+
+        pg, tab, find = yt_page("yt1")
+        first = wait_for(lambda: find("std/master.m3u8"), 15)
+        check(bool(first) and not first["fileName"].startswith("YouTube"), "title: the site name alone ('YouTube') is no file name", first and first["fileName"])
+        pg.wait_for_function("window.__done", timeout=15_000)
+        late = wait_for(lambda: (lambda i: i if i and i["fileName"].startswith("Real_Late_Title") else None)(find("std/master.m3u8")), 15)
+        check(bool(late), "title: the item gets the real title once the page sets it ('(3) ' and ' - YouTube' removed)", (find("std/master.m3u8") or {}).get("fileName"))
+        pg.close()
+
+        pg, tab, find = yt_page("yt2")
+        pg.wait_for_function("window.__done", timeout=20_000)
+        second = wait_for(lambda: (lambda i: i if i and i["fileName"].startswith("Second_Video") else None)(find("disc/index.m3u8")), 15)
+        check(bool(second), "title: after a navigation the tab title wins over a stale og:title", (find("disc/index.m3u8") or {}).get("fileName"))
+        pg.close()
+
+        pg, tab, find = yt_page("yt3")
+        it = wait_for(lambda: (lambda i: i if i and i["state"] == 1 else None)(find("std/master.m3u8")), 15)
+        if it:
+            api("rename", it["id"], "my-name.mp4")
+            pg.wait_for_function("window.__done", timeout=20_000)
+            time.sleep(3)
+            check(find("std/master.m3u8")["fileName"] == "my-name.mp4", "title: a name that the user typed stays when the title changes", find("std/master.m3u8")["fileName"])
+        pg.close()
+
+        pg, tab, find = yt_page("yt4")
+        pg.wait_for_function("window.__done", timeout=15_000)
+        time.sleep(3)
+        it = find("std/master.m3u8")
+        check(bool(it) and "YouTube" not in it["fileName"], "title: a page with only the site name as title gives the name from the URL", it and it["fileName"])
+        pg.close()
+
         print("\n=== site rules on a test page: title, include and ignore patterns, Referer, derivative group")
         rp = ctx.new_page()
         rp.goto(f"http://127.0.0.1:{page_port}/sites/rule.html")
@@ -3027,6 +3127,11 @@ with sync_playwright() as p:
         check(not any(p.startswith("/ads/") for p in media_log["paths"]), "rule: the ignored URL is never requested")
         pp = popup(r_tab)
         check(pp.locator("#batchBar").is_visible(), "batch: the bar shows for three items")
+        for it_, want_ in ((al, "MP4"), (be, "MP4"), (sm, "MP4")):
+            if it_:
+                b_ = entry(pp, it_["id"]).locator(".badge")
+                check(b_.is_visible() and b_.inner_text() == want_ and "Plain media file" in (b_.get_attribute("title") or ""),
+                      f"badge: an item from a site rule shows its container ({want_}) with a tooltip", f"{b_.inner_text()} {b_.get_attribute('title')}")
         if be and sm:
             entry(pp, be["id"]).locator(".pick").check()
             entry(pp, sm["id"]).locator(".pick").check()
@@ -3209,6 +3314,8 @@ with sync_playwright() as p:
         denied_l = media_log["denied"]
         listing_log["fetched"].clear()
         listing_log["max"] = 0
+        # The first part is about the text of the pages only: no background tab.
+        sw.evaluate("() => chrome.storage.local.set({listingTab: false})")
         print("\n=== list pages: a channel page that links to video pages")
         pg = ctx.new_page()
         pg.goto(f"http://127.0.0.1:{page_port}/listing/index.html")
@@ -3273,6 +3380,69 @@ with sync_playwright() as p:
             check(bool(new) and os.path.getsize(new[0]["filename"]) > 1000, "listing: the file is saved", str(new))
         pp.close()
         pg.close()
+
+        print("\n=== list pages: a page that builds its video in script (background tab), then 'Find and download all'")
+        sw.evaluate("() => chrome.storage.local.set({listingTab: true, maxDownloads: 1})")
+        time.sleep(0.5)
+        tabs_now = lambda: sw.evaluate("async () => (await chrome.tabs.query({})).length")
+        pg = ctx.new_page()
+        pg.goto(f"http://127.0.0.1:{page_port}/listing/index2.html")
+        tab = api("tabIdOf", "listing/index2.html")
+        time.sleep(1.5)
+        pp = popup(tab)
+        rows = pp.locator("#listingList li")
+        check(wait_for(lambda: rows.count() == 4, 10), "background tab: the list has four entries", str(rows.count()))
+        btn = pp.locator("#listingAllDl")
+        check(btn.is_visible() and "(4)" in btn.inner_text() and pp.locator("#listingAll").is_visible(),
+              "find and download: a second button shows the count next to 'Find all videos'", btn.inner_text())
+        check(bool(btn.get_attribute("title")), "find and download: the button has a tooltip")
+        n_items0, base_tabs = len(tab_items(tab)), tabs_now()
+        check(n_items0 == 0, "find and download: nothing is listed before the click", str(sorted(tab_items(tab))))
+        dls0 = len(api("downloads"))
+        btn.click()
+        peak, states_peak = base_tabs, 0
+        end = time.time() + 120
+        while time.time() < end:
+            peak = max(peak, tabs_now())
+            running = [i for i in listing() if i["tabId"] == tab and i["state"] in (2, 3)]
+            states_peak = max(states_peak, len(running))
+            if all(rows.nth(i).get_attribute("data-status") in ("found", "none", "error") for i in range(4)) and pp.locator("#listingStarted").is_visible():
+                break
+            time.sleep(0.15)
+        st = [rows.nth(i).get_attribute("data-status") for i in range(4)]
+        check(st == ["found", "found", "found", "none"], "background tab: script pages and the playlist page found, the empty page 'nothing found'", str(st))
+        check(peak <= base_tabs + 1, "background tab: at most one extra tab at a time", f"{base_tabs} -> {peak}")
+        check(bool(wait_for(lambda: tabs_now() == base_tabs, 10)), "background tab: the tab is closed again", f"{base_tabs} -> {tabs_now()}")
+        got = tab_items(tab)
+        check(set(got) == {"files/two.mp4", "files/one.mp4", "std/master.m3u8"}, "background tab: the items belong to the tab of the list page", str(sorted(got)))
+        check(all(i["via"] == "listing" for i in got.values()), "background tab: items are marked 'listing'", str({k: i["via"] for k, i in got.items()}))
+        check(got.get("files/two.mp4", {}).get("fileName", "").startswith("Script_Page_two_"), "background tab: the item is named by the title of its page",
+              str({k: i["fileName"] for k, i in got.items()}))
+        check("2 " in (pp.locator("#listingStarted").inner_text() or "") or "3 " in (pp.locator("#listingStarted").inner_text() or ""),
+              "find and download: the popup says how many downloads started", pp.locator("#listingStarted").inner_text())
+        check(bool(wait_for(lambda: all(i["state"] == 6 for i in tab_items(tab).values()) and len(tab_items(tab)) == 3, 90)),
+              "find and download: every found item downloaded", str({k: i["state"] for k, i in tab_items(tab).items()}))
+        check(states_peak <= 1, "find and download: the limit of parallel downloads (1) holds, the others wait", str(states_peak))
+        queued = [l for l in api("logs", 5000) if "QUEUED (maximum number of downloads running)" in l]
+        check(len(queued) >= 1, "find and download: started in a row with a limit of 1, the others wait in the queue", str(len(queued)))
+        check(len(api("downloads")) - dls0 == 3, "find and download: three files saved", str(len(api("downloads")) - dls0))
+        pp.close()
+        # The page of the user stays: its own tab was never navigated.
+        check(pg.url.endswith("/listing/index2.html"), "background tab: the tab of the user was not navigated", pg.url)
+        pg.close()
+        # The setting off: no tab is opened, the script page gives 'nothing found'.
+        sw.evaluate("() => chrome.storage.local.set({listingTab: false})")
+        time.sleep(0.5)
+        pg = ctx.new_page()
+        pg.goto(f"http://127.0.0.1:{page_port}/listing/index2.html")
+        tab2 = api("tabIdOf", "listing/index2.html")
+        time.sleep(1.5)
+        base_tabs = tabs_now()
+        res = api("listingFind", tab2, [f"http://127.0.0.1:{page_port}/listing/watch/script.html"])
+        check([e["status"] for e in res["entries"] if e["url"].endswith("/watch/script.html")] == ["none"], "background tab: option off: the script page gives 'nothing found'", str(res["entries"]))
+        check(tabs_now() == base_tabs, "background tab: option off: no tab opened")
+        pg.close()
+        sw.evaluate("() => chrome.storage.local.remove(['listingTab', 'maxDownloads'])")
 
         print("\n=== list pages: a page with its own video, a rule with selector, include, exclude, title and media patterns")
         vp = ctx.new_page()
@@ -3773,6 +3943,37 @@ with sync_playwright() as p:
             check(all(i["id"] != got[fa]["id"] for i in listing()), "thumbnail: removed with its item")
         pg.close()
 
+        print("\n=== thumbnails: never a black picture (MSE player, black start, placeholder poster)")
+        stats_pg = ctx.new_page()
+        stats_pg.goto("about:blank")
+        STATS_JS = """async (src) => { const img = new Image(); img.src = src; await img.decode();
+            const c = document.createElement('canvas'); c.width = 32; c.height = 18; const g = c.getContext('2d'); g.drawImage(img, 0, 0, 32, 18);
+            const d = g.getImageData(0, 0, 32, 18).data; let sum = 0, sq = 0, n = 0;
+            for (let i = 0; i < d.length; i += 4) { const l = 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]; sum += l; sq += l * l; n++; }
+            const mean = sum / n; return { mean, sd: Math.sqrt(Math.max(0, sq / n - mean * mean)) }; }"""
+        picture = lambda t: isinstance(t, str) and (lambda st: st["mean"] > 20 and st["sd"] > 8)(stats_pg.evaluate(STATS_JS, t))
+        master = M + "std/master.m3u8"
+        for key, what in (("msecolor", "MSE player (no src URL)"), ("mseblack", "MSE player that starts with 2.5 s of black")):
+            pg = ctx.new_page()
+            pg.goto(P + f"det.html?k={key}")
+            pg.wait_for_function("document.title.includes('[')", timeout=15_000)
+            tab = api("tabIdOf", f"det.html?k={key}")
+            got_t = lambda: next((i.get("thumb") for i in listing() if i["tabId"] == tab and i["url"] == master), None)
+            wait_for(lambda: picture(got_t()), 30)
+            tt = got_t()
+            st = stats_pg.evaluate(STATS_JS, tt) if tt else None
+            check(bool(tt) and picture(tt), f"thumbnail: {what}: a real frame, not black", str(st))
+            if tt:
+                # The thumbnail does not turn black later (a later frame must not replace it).
+                time.sleep(2)
+                check(picture(got_t()), f"thumbnail: {what}: still a real frame 2 s later")
+            pg.close()
+        pg, tab, got = page_items("blankposter", {M + "det/a.mp4", M + "det/b.mp4"})
+        check(all(i.get("thumb") is None for i in got.values()), "thumbnail: a transparent 1x1 poster/og:image and an empty poster give none, not a black picture",
+              str([(u, (i.get("thumb") or "")[:30]) for u, i in got.items()]))
+        pg.close()
+        stats_pg.close()
+
         print("\n=== thumbnails: option off")
         sw.evaluate("() => chrome.storage.local.set({thumbnails: false})")
         time.sleep(0.5)
@@ -3802,6 +4003,22 @@ with sync_playwright() as p:
                 items[label] = it
         pp = popup(-1)
         pp.locator("#view-all").click()
+        print("\n=== type badge: HLS, DASH, plain file (and DRM next to it)")
+        for label, text, hint in (("hls ts", "HLS", "HLS stream"), ("dash", "DASH", "DASH stream"), ("plain mp4", "MP4", "Plain media file (MP4)"),
+                                  ("dash drm", "DASH", "DASH stream")):
+            it = items.get(label)
+            if it:
+                ent = entry(pp, it["id"])
+                b_ = ent.locator(".badge")
+                check(b_.is_visible() and b_.inner_text() == text and hint in (b_.get_attribute("title") or ""), f"badge {label}: shows {text} with the tooltip '{hint}'",
+                      f"{b_.inner_text()} / {b_.get_attribute('title')}")
+                # Top left: the badge is the first thing of the title line, before the name.
+                pos = ent.evaluate("e => { const b = e.querySelector('.badge').getBoundingClientRect(), n = e.querySelector('.name').getBoundingClientRect(), t = e.getBoundingClientRect();"
+                                   " return [b.left < n.left, b.top - t.top < 20, b.top <= n.top + 4]; }")
+                check(all(pos), f"badge {label}: top left, before the file name", str(pos))
+        if items.get("dash drm"):
+            ent = entry(pp, items["dash drm"]["id"])
+            check(ent.locator(".tag-drm").is_visible() and ent.locator(".badge").is_visible(), "badge: the DRM tag stays next to the badge")
         for label, url in cases:
             it = items.get(label)
             if not it:
@@ -3883,7 +4100,14 @@ with sync_playwright() as p:
             if (r.width > 0 && (r.right > vw + 0.5 || r.left < -0.5))
                 wide.push((el.id || el.className || el.tagName) + ' ' + Math.round(r.left) + '..' + Math.round(r.right));
         }
-        return { vw, sw: document.documentElement.scrollWidth, bsw: document.body.scrollWidth, small, wide,
+        // The top row (tabs and icons): every part lies inside the viewport and the row does not scroll.
+        const bar = document.querySelector('.bar'), cut = [];
+        for (const el of (bar ? bar.querySelectorAll('*') : [])) {
+            if (!shown(el)) continue;
+            const r = el.getBoundingClientRect();
+            if (r.width > 0 && (r.right > vw + 0.5 || r.left < -0.5)) cut.push((el.id || el.className || el.tagName) + ' ' + Math.round(r.left) + '..' + Math.round(r.right));
+        }
+        return { vw, sw: document.documentElement.scrollWidth, bsw: document.body.scrollWidth, small, wide, cut, barScroll: bar ? bar.scrollWidth - bar.clientWidth : 0,
                  coarse: matchMedia('(hover: none) and (pointer: coarse)').matches };
     }"""
 
@@ -3906,11 +4130,32 @@ with sync_playwright() as p:
         check(r["sw"] <= r["vw"] and r["bsw"] <= r["vw"] and not r["wide"], f"{label}: no horizontal scroll, nothing wider than the screen",
               f"scrollWidth {r['sw']}/{r['bsw']}, wide: {r['wide'][:6]}")
         check(not r["small"], f"{label}: every touch target at least 44 x 44 px", str(r["small"][:8]))
+        check(not r["cut"] and r["barScroll"] <= 0, f"{label}: the top row is not cut off", f"{r['cut'][:6]} scroll {r['barScroll']}")
         os.makedirs(SHOTS, exist_ok=True)
         # Through CDP: a Playwright screenshot resets the device metrics of the page.
         with open(os.path.join(SHOTS, shot), "wb") as f:
             f.write(base64.b64decode(pg._shot()))
         return r
+
+    def topbar_checks(url: str):
+        """The top row (tabs, icons) at the desktop width of 460 px and at 360 px, with English and German labels and two-digit
+        counts (the German strings from the shipped _locales). Every part lies inside the viewport; the row does not scroll."""
+        de_msgs = json.load(open(os.path.join(args.ext, "_locales", "de", "messages.json")))
+        labels = {"en": ["This tab", "All", "Downloads", "History"], "de": [de_msgs[k]["message"] for k in ("viewTab", "viewAll", "viewDownloads", "viewHistory")]}
+        for width in (460, 360):
+            pg = ctx.new_page()
+            pg.set_viewport_size({"width": width, "height": 700})
+            pg.goto(url)
+            pg.wait_for_selector("#dl-entries")
+            time.sleep(0.5)
+            for lang, names in labels.items():
+                pg.evaluate("""(names) => { document.querySelectorAll('.views [role=tab]').forEach((b, i) => {
+                    b.querySelector('span:not(.count)').textContent = names[i]; b.querySelector('.count').textContent = '88'; });
+                    for (const id of ['blockSite', 'downloadAll', 'clearHistory']) document.getElementById(id).hidden = false; }""", names)
+                r = pg.evaluate(LAYOUT_JS)
+                check(not r["cut"] and r["barScroll"] <= 0 and r["sw"] <= r["vw"], f"top row at {width} px ({lang}, counts 88, all icons): nothing cut off",
+                      f"{r['cut'][:6]} scroll {r['barScroll']} page {r['sw']}/{r['vw']}")
+            pg.close()
 
     def mobile_sections():
         """Firefox for Android readiness (docs/ANDROID.md): layout at 360 px with touch, and the guards for the APIs
@@ -3929,6 +4174,7 @@ with sync_playwright() as p:
         pp.wait_for_selector(".entry")
         time.sleep(0.8)
         r = check_layout(pp, "popup 'This tab'", "mobile-popup-tab.png")
+        topbar_checks(f"chrome-extension://{ext_id}/popup.html?tab={m_tab}")
         print(f"  info  touch media query (hover: none and pointer: coarse) matches: {r['coarse']}")
         e_ = pp.locator(f'.entry[data-id="{mf["id"]}"]') if mf else None
         if e_ is not None:
@@ -4695,17 +4941,52 @@ with sync_playwright() as p:
         dr_items = tab_items(drm_tab)
         if dr_items:
             de = entry(pp, list(dr_items.values())[0]["id"])
-            check(de.locator(".tag-drm").is_visible() and de.locator('[data-action="start"]').is_enabled(),
-                  "popup: stream of an EME page tagged DRM (start still possible)")
+            iid = list(dr_items.values())[0]["id"]
+            check(de.locator(".tag-maybe").is_visible() and de.locator(".tag-drm").count() == 0 and de.locator('[data-action="start"]').is_enabled(),
+                  "popup: stream of an EME page with a clear manifest has the soft tag 'may be DRM' (start possible)", de.inner_text()[:120])
+            check(bool(de.locator(".tag-maybe").get_attribute("title")) and "may be protected" in de.locator(".tag-maybe").get_attribute("title"),
+                  "popup: the soft tag has a tooltip that says why", str(de.locator(".tag-maybe").get_attribute("title")))
+            check(de.locator('[data-action="preview"]').is_visible(), "popup: the preview is still offered for a 'may be DRM' item")
+            de.locator('[data-action="start"]').click()
+            check(wait_state(iid, "COMPLETED", 60_000), "popup: the 'may be DRM' item on a clear stream downloads (the guess does not block)", str(api("get", iid).get("error")))
         pp.close()
+        pg = ctx.new_page()
+        pg.goto(f"http://127.0.0.1:{page_port}/det.html?k=drmfail")
+        pg.wait_for_function("document.title.includes('[')", timeout=15_000)
+        ft = api("tabIdOf", "det.html?k=drmfail")
+        flaky["fail"] = True
+        fi = wait_for(lambda: next((i for i in listing() if i["url"] == M + "flaky/disc/index.m3u8" and i["tabId"] == ft and i["state"] == 1), None), 15)
+        if check(bool(fi), "drm guess: the EME page's playlist is listed"):
+            pp = popup(ft)
+            fe = entry(pp, fi["id"])
+            fe.locator('[data-action="start"]').click()
+            wait_state(fi["id"], "FAILED", 30_000)
+            check(bool(wait_for(lambda: "uses DRM" in fe.locator(".error").inner_text(), 5)), "drm guess: a failed download says that the page uses DRM and the stream may be protected",
+                  fe.locator(".error").inner_text())
+            check("HTTP 404" in fe.locator(".error").inner_text(), "drm guess: the real error stays in the text", fe.locator(".error").inner_text())
+            api("remove", fi["id"])
+            pp.close()
+        flaky["fail"] = False
+        pg.close()
     dd = next((i for i in listing() if i["url"] == M + DRM_URL), None)
     st = next((i for i in listing() if i["url"] == M + "std/master.m3u8"), None)
     pp = popup(-1)
     pp.locator("#view-all").click()
     if dd:
         de = entry(pp, dd["id"])
-        check(de.locator(".tag-drm").is_visible() and de.locator('[data-action="start"]').is_disabled(), "popup: protected MPD tagged DRM, start disabled",
-              de.inner_text()[:200])
+        st_ = de.locator('[data-action="start"]')
+        check(de.locator(".tag-drm").is_visible() and de.locator(".tag-maybe").count() == 0 and st_.is_visible() and st_.is_enabled()
+              and "protected by drm" in (de.locator(".tag-drm").get_attribute("title") or "").lower(),
+              "popup: protected MPD tagged DRM with a tooltip, the Download button is enabled (not grey)", de.inner_text()[:200] + " " + str(de.locator(".tag-drm").get_attribute("title")))
+        check(not de.locator('[data-action="start"]').evaluate("b => b.disabled") and de.locator('[data-action="start"]').evaluate("b => getComputedStyle(b).opacity") == "1",
+              "popup: the Download button of a protected item does not look disabled")
+        n_before = len(media_log["paths"])
+        st_.click()
+        check(bool(wait_for(lambda: api("get", dd["id"])["state"] == 5, 10)), "popup: a click on Download of a protected item refuses it (FAILED)")
+        check("Protected by DRM, cannot be downloaded" in de.locator(".error").inner_text(), "popup: the click shows the plain reason on the item", de.locator(".error").inner_text())
+        check(de.locator('[data-action="start"]').is_visible() and de.locator('[data-action="start"]').is_enabled() and de.locator('[data-action="retry"]').is_hidden(),
+              "popup: the button stays after the refusal, no useless Retry")
+        check(not any(p_.startswith("/dashnum/media/") for p_ in media_log["paths"][n_before:]), "popup: the refusal fetched no segment", str(media_log["paths"][n_before:][:5]))
     if st:
         se = entry(pp, st["id"])
         q = se.locator(".q-video")

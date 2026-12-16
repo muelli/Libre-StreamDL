@@ -45,8 +45,9 @@
  * - The page language and the site rule (sites.ts): title, URL patterns.
  * - All of this again after a single-page-app navigation.
  * - On request: does a media element of the old URL still play the same source (a query rewrite, not a new page)?
- * - Thumbnails (settings: thumbnails): a same-origin poster or og:image from the HTTP cache only, else one frame
- *   of the playing video. A tainted canvas or an image that is not in the cache gives none. No new request.
+ * - Thumbnails (settings: thumbnails): a same-origin poster, og:image or twitter:image from the HTTP cache only, else one
+ *   frame of the playing video. A tainted canvas, an image that is not in the cache, and a blank picture (one colour,
+ *   black, transparent) give none: a frame is tried again later, a few times. No new request.
  * - On request of the popup (streamdl-links): the links of a list page that look like video pages (src/listing.ts).
  *   The script sends them only on that request and fetches nothing.
  * The script only reads. It does not change the page or inject page scripts.
@@ -54,6 +55,7 @@
 import { DEFAULT_MAX_LINKS, matchesAny, ruleFor, ruleTitle, type SiteRule } from "../../sites";
 import { isBlocked, normalizeRules, RULES_KEY } from "../hiderules";
 import { collectLinks } from "../../listing";
+import { bestTitle } from "../../pagetitle";
 
 export default defineContentScript({
   matches: ["<all_urls>"],
@@ -93,11 +95,32 @@ export default defineContentScript({
     };
     const send = (m: any) => post({ type: "content-media", ...m });
 
+    /** Values of the title sources, most trusted first: JSON-LD name, meta title, og:title, twitter:title, tab title. */
+    function titleSources(): [string, string][] {
+      let ld = "";
+      for (const sc of document.querySelectorAll('script[type="application/ld+json"]')) {
+        try {
+          const data = JSON.parse(sc.textContent ?? "");
+          const node = [data, ...(Array.isArray(data) ? data : []), ...(Array.isArray(data?.["@graph"]) ? data["@graph"] : [])]
+            .find(n => n && typeof n.name === "string" && /VideoObject|AudioObject/.test(String(n["@type"])));
+          if (node) { ld = node.name; break; }
+        } catch { /* not JSON */ }
+      }
+      const meta = (n: string) => document.querySelector<HTMLMetaElement>(`meta[name="${n}"], meta[property="${n}"]`)?.content ?? "";
+      return [["ld", ld], ["meta", meta("title")], ["og", meta("og:title")], ["twitter", meta("twitter:title")], ["doc", document.title]];
+    }
+    /** Values of the sources before the last navigation of a single-page app: they can be stale (not updated yet). */
+    let staleTitles = new Map<string, string>();
+    const siteName = () => document.querySelector<HTMLMetaElement>('meta[property="og:site_name"]')?.content ?? "";
+    const bestOfPage = () => bestTitle(titleSources(), staleTitles, location.hostname, siteName());
+    let lastInfo = "";
+
     function pageInfo() {
       if (window !== window.top)
         return {};
-      const og = document.querySelector<HTMLMetaElement>('meta[property="og:title"], meta[name="og:title"], meta[name="twitter:title"]')?.content?.trim();
-      return { title: document.title, ogTitle: og || "", ruleTitle: ruleTitle(rule, document), rule: rule?.id ?? "", lang: document.documentElement.lang || "" };
+      const info = { title: document.title, ogTitle: bestOfPage(), ruleTitle: ruleTitle(rule, document), siteName: siteName(), rule: rule?.id ?? "", lang: document.documentElement.lang || "" };
+      lastInfo = info.ogTitle + "\n" + info.ruleTitle;
+      return info;
     }
 
     /** Name of a <source>: its title, label, transcode key or height, with the file type. */
@@ -171,14 +194,41 @@ export default defineContentScript({
     const posterTries = new WeakMap<Element, number>();
     let ogDone = false;
 
-    /** A small JPEG data URL. A cross-origin source taints the canvas: toDataURL then throws. */
+    /**
+     * True for a picture that is no use as a thumbnail: nearly one colour (an empty or placeholder image, a frame that
+     * is not painted yet) or nearly black (a black leader). A JPEG has no alpha, so a transparent picture would be
+     * black: the canvas is white before the picture is drawn, and an empty picture is then one white colour.
+     */
+    function blank(c: HTMLCanvasElement): boolean {
+      const g = c.getContext("2d")!;
+      const d = g.getImageData(0, 0, c.width, c.height).data;
+      let sum = 0, sq = 0, n = 0;
+      for (let i = 0; i < d.length; i += 4 * 7) {
+        const l = 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+        sum += l;
+        sq += l * l;
+        n++;
+      }
+      const mean = sum / n, sd = Math.sqrt(Math.max(0, sq / n - mean * mean));
+      return sd < 4 || (mean < 12 && sd < 10);
+    }
+
+    /**
+     * A small JPEG data URL, or undefined when there is no usable picture. A cross-origin source taints the canvas:
+     * getImageData then throws.
+     */
     function jpeg(src: CanvasImageSource, w: number, h: number): string | undefined {
       if (!w || !h)
         return undefined;
       const c = document.createElement("canvas");
       c.width = THUMB_WIDTH;
       c.height = Math.max(1, Math.min(THUMB_WIDTH, Math.round(THUMB_WIDTH * h / w)));
-      c.getContext("2d")!.drawImage(src, 0, 0, c.width, c.height);
+      const g = c.getContext("2d", { willReadFrequently: true })!;
+      g.fillStyle = "#fff";
+      g.fillRect(0, 0, c.width, c.height);
+      g.drawImage(src, 0, 0, c.width, c.height);
+      if (blank(c))
+        return undefined;
       for (const q of [0.7, 0.5, 0.3]) {
         const url = c.toDataURL("image/jpeg", q);
         if (url.length <= THUMB_MAX)
@@ -227,25 +277,46 @@ export default defineContentScript({
           }
         }).catch(() => { });
       }
-      const og = window === window.top && !ogDone ? metaOf("og:image") : undefined;
-      if (og) {
+      const og = window === window.top && !ogDone ? [metaOf("og:image"), metaOf("twitter:image")].filter(Boolean) as string[] : [];
+      if (og.length) {
         ogDone = true;
-        cachedImage(og).then(data => { if (data) sendThumb(null, data, "page"); }).catch(() => { });
+        // og:image first, then twitter:image when that gives no usable picture.
+        og.reduce((p, u) => p.then(done => done || cachedImage(u).then(data => { if (data) sendThumb(null, data, "page"); return !!data; }).catch(() => false)), Promise.resolve(false));
       }
     }
 
-    // One frame of each playing video, when it has a picture. Not for a video with a poster thumbnail.
-    document.addEventListener("timeupdate", ev => {
+    // One frame of each playing video. A frame can be black or not painted (a black leader, the first frames of an MSE
+    // player, a hidden tab), so a frame is checked (blank) and tried again later, a few times, until one is usable.
+    // The frame must have been presented (requestVideoFrameCallback), and the page must be visible.
+    const FRAME_TRIES = 24, FRAME_GAP_MS = 700;
+    const frameTries = new WeakMap<Element, number>(), frameAt = new WeakMap<Element, number>();
+    function tryFrame(ev: Event) {
       const el = ev.target as HTMLVideoElement;
-      if (!thumbsWanted || el?.localName !== "video" || frameDone.has(el) || posterDone.has(el) || el.videoWidth === 0 || el.readyState < 2 || el.currentTime < 0.3)
+      if (!thumbsWanted || el?.localName !== "video" || frameDone.has(el) || posterDone.has(el) || el.videoWidth === 0 || el.readyState < 2 || document.hidden)
         return;
-      frameDone.add(el);
-      try {
-        const data = jpeg(el, el.videoWidth, el.videoHeight);
-        if (data)
-          sendThumb(el, data, "frame");
-      } catch { /* tainted canvas: no thumbnail */ }
-    }, true);
+      const now = Date.now(), tries = frameTries.get(el) ?? 0;
+      if (tries >= FRAME_TRIES || now - (frameAt.get(el) ?? 0) < FRAME_GAP_MS)
+        return;
+      frameAt.set(el, now);
+      frameTries.set(el, tries + 1);
+      const grab = () => {
+        if (frameDone.has(el) || posterDone.has(el) || el.videoWidth === 0)
+          return;
+        try {
+          const data = jpeg(el, el.videoWidth, el.videoHeight);
+          if (data) {
+            frameDone.add(el);
+            sendThumb(el, data, "frame");
+          }
+        } catch { /* tainted canvas: no thumbnail */ }
+      };
+      if (typeof el.requestVideoFrameCallback === "function")
+        el.requestVideoFrameCallback(grab);
+      else
+        grab();
+    }
+    for (const ev of ["timeupdate", "seeked", "playing"])
+      document.addEventListener(ev, tryFrame, true);
 
     let timer: ReturnType<typeof setTimeout> | undefined;
     const soon = () => { timer ??= setTimeout(() => { timer = undefined; scan(); }, 200); };
@@ -297,8 +368,19 @@ export default defineContentScript({
     });
 
     // A script can set og:title after load.
-    if (window === window.top)
+    if (window === window.top) {
       setTimeout(() => { send(pageInfo()); }, 1500);
+      // A player page sets its title late (the tab title, the meta tags). A change is reported at once: the background
+      // gives the new title to the items of the tab that the user has not renamed.
+      let titleTimer: ReturnType<typeof setTimeout> | undefined;
+      new MutationObserver(() => {
+        titleTimer ??= setTimeout(() => {
+          titleTimer = undefined;
+          if (bestOfPage() + "\n" + ruleTitle(rule, document) !== lastInfo)
+            send(pageInfo());
+        }, 400);
+      }).observe(document.head ?? document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["content"] });
+    }
 
     // Single-page app: the URL changes without a new document. The background then removes the old items.
     // After a short time, the script reports the media of the page again, with the new title.
@@ -311,6 +393,7 @@ export default defineContentScript({
       const snapshot = () => [...document.querySelectorAll<HTMLMediaElement>("video, audio")]
         .map(el => [el, srcOf(el)] as [HTMLMediaElement, string]).filter(([, src]) => !!src);
       before = snapshot();
+      let lastTitles = titleSources();
       browser.runtime.onMessage.addListener((m: any, _sender: any, reply: (r: any) => void) => {
         if (m?.type === "streamdl-links") {
           reply({ url: location.href, links: off ? [] : collectLinks(document, location.href, ruleFor(location.href, metaOf)) });
@@ -325,9 +408,12 @@ export default defineContentScript({
         const now = location.href.split("#")[0];
         if (now === href) {
           before = snapshot();
+          lastTitles = titleSources();
           return;
         }
         href = now;
+        // What the sources had before the URL changed. A source that still has that value did not update yet.
+        staleTitles = new Map(lastTitles);
         setTimeout(() => {
           rule = ruleFor(location.href, metaOf);
           maxLinks = rule?.maxLinks ?? DEFAULT_MAX_LINKS;

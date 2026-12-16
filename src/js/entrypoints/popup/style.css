@@ -98,11 +98,14 @@ body {
   z-index: 1;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px 6px;
   padding: 8px 10px;
   background: var(--card);
   border-bottom: 1px solid var(--border);
 }
+/* A long row (two-digit counts, German labels) moves the icons to a second row. Nothing is cut off. */
+.bar { flex-wrap: wrap; }
+.tools { display: flex; align-items: center; gap: 2px; margin-left: auto; }
 /* The logo shows the name. The h1 stays for screen readers. */
 .bar h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .spacer { flex: 1; }
@@ -112,7 +115,7 @@ body {
   border: 0;
   background: transparent;
   color: var(--muted);
-  padding: 4px 8px;
+  padding: 4px 6px;
   border-radius: 4px;
   font: inherit;
   white-space: nowrap;
@@ -168,7 +171,7 @@ button { font: inherit; color: inherit; }
 .head { display: flex; align-items: flex-start; gap: 7px; }
 .head .type { color: var(--muted); margin-top: 2px; width: 16px; text-align: center; }
 .title { flex: 1; min-width: 0; }
-.name { display: block; font-weight: 600; word-break: break-all; cursor: text; }
+.name { display: inline; font-weight: 600; word-break: break-all; cursor: text; }
 .rename { display: flex; gap: 3px; }
 .rename input {
   flex: 1;
@@ -180,9 +183,24 @@ button { font: inherit; color: inherit; }
   background: var(--bg);
   color: var(--text);
 }
+/* Type badge before the name: HLS, DASH, or the container of a plain file. */
+.badge {
+  display: inline-block;
+  margin-right: 5px;
+  padding: 0 4px;
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.45;
+  vertical-align: 1px;
+  cursor: help;
+}
 .tags { display: flex; gap: 3px; flex-shrink: 0; }
 .tag { font-size: 10.5px; font-weight: 700; padding: 1px 5px; border-radius: 3px; background: var(--accent-soft); white-space: nowrap; }
 .tag-drm { background: var(--warn-bg); color: var(--warn); }
+.tag-maybe { background: none; color: var(--warn); border: 1px dashed var(--warn); padding: 0 4px; }
 .tag-live { background: var(--bad-bg); color: var(--bad); }
 .tag-done { color: var(--ok); }
 .tag-failed { background: var(--bad-bg); color: var(--bad); }
@@ -289,7 +307,6 @@ button { font: inherit; color: inherit; }
   .head .pick { width: 44px; height: 44px; margin: 0; }
   label:has(> input[type="checkbox"]) { min-height: 44px; display: inline-flex; align-items: center; gap: 8px; }
 
-  .bar { flex-wrap: wrap; row-gap: 4px; }
   .views { order: 2; flex: 1 1 100%; }
   .views [role="tab"] { flex: 1 1 0; min-width: 0; padding: 4px 2px; overflow: hidden; text-overflow: ellipsis; }
 

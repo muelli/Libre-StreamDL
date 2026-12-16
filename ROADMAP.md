@@ -96,8 +96,32 @@ that passes unattended; a step is not done before that.
   (2 at a time, same site, browser cookies), finds media in their text and adds items named by the page title. Status for
   each entry; "nothing found" for pages that need scripts. Nothing is fetched before the click. Tests:
   `tests/test_streamdl.py --only-listing`, `tests/test_firefox.py --fmt detect`. (2026-12-15)
-- [ ] List pages: run the page of a link in a hidden tab to find media that needs scripts; start the downloads of
-  "Find all videos" without the second click.
+- [x] List pages follow-up (2026-12-16): a page with no media in its text opens in a background tab (`tabs.create`,
+  `active: false`, no permission; 1 at a time; closed 1.5 s after its first media, 4 s after load when it shows none, or
+  after 15 s). The normal detection reports its media; they become items of the list page's tab (via "listing"), named by
+  the title of the page. Option "Open list page links in a background tab when needed". "Find and download all (N)"
+  starts the downloads of what it found; the limit of parallel downloads applies (also fixed a race of the limit). Tests:
+  `tests/test_streamdl.py --only-listing`, `tests/test_firefox.py --fmt detect`. Firefox for Android: the same call;
+  not tried on a phone (docs/ANDROID.md, check 13). A player that starts only on a click is not found.
+- [x] DRM without a silent block (2026-12-16): the certain case (manifest ContentProtection, SAMPLE-AES, Widevine,
+  PlayReady, FairPlay key formats) keeps the tag "DRM", fetches nothing, and the Download button stays usable: the click
+  shows "Protected by DRM, cannot be downloaded". The guess (EME on the page, manifest clear) is the soft tag "may be
+  DRM", the download is tried, and a failure says that the page uses DRM. Decided: the guess marks the streams (HLS,
+  DASH) of the tab that has MediaKeys or an `encrypted` event, not plain files; a blob/MSE player hides which manifest it
+  plays, so it cannot be narrowed per stream. Not decided: whether a stream is really encrypted before a download
+  (init data `tenc`/`pssh` is not read). Tests: full `tests/test_streamdl.py` (dashdrm, sampleaes, det drm, drmfail),
+  `--only-preview`. Out of scope stays: anything that works around DRM.
+- [x] File names on YouTube (single-page apps): title chain site rule, JSON-LD, `meta name=title`, `og:title`,
+  `twitter:title`, tab title (`src/pagetitle.ts`), site name and "(3) " removed, site-name-only titles never used, stale
+  meta values after a navigation skipped, late titles renamed to waiting items (not user-renamed ones). Tests:
+  `tests/test_streamdl.py --only-sites` (yt1 to yt4). (2026-12-16)
+- [x] Black thumbnails (YouTube): a frame is checked by sampled pixels (one colour or nearly black: rejected, a transparent
+  picture is drawn on white), taken from a presented frame of a visible page and tried again up to 24 times; poster, then
+  `og:image`, then `twitter:image`; none rather than black. Tests: `tests/test_streamdl.py --only-preview` (MSE player,
+  MSE player with 2.5 s of black first, transparent and empty placeholder posters). (2026-12-16)
+- [x] Type badge in the popup (HLS, DASH, container of a plain file, tooltip; Video DownloadHelper shows FMT/HLS). The
+  badge is the extension of the URL in upper case, as it tells two similar items apart better than FILE. Tests:
+  `tests/test_streamdl.py --only-preview` (badge), `--only-sites` (site rule items). (2026-12-16)
 - [x] History that survives restarts (storage.local, at most 200, popup view "History" with show/open/download
   again/remove/clear, option "keep history"). Tests: `tests/test_streamdl.py` (history). (2026-12-05)
 - [x] Recovery after a service-worker or engine restart: the worker restart does not touch the engine (popup port,

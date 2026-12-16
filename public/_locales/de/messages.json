@@ -83,20 +83,32 @@
  "kindAudio": {
   "message": "Audiodatei"
  },
+ "badgeHls": {
+  "message": "HLS-Stream (.m3u8): eine Liste vieler kleiner Teile. StreamDL fügt sie zu einer Datei zusammen."
+ },
+ "badgeDash": {
+  "message": "DASH-Stream (.mpd): eine Liste vieler kleiner Teile, oft Video und Audio getrennt. StreamDL fügt sie zu einer Datei zusammen."
+ },
+ "badgeFile": {
+  "message": "Einfache Mediendatei ($1): eine Datei auf dem Server, kein Stream."
+ },
+ "badgeFileUnknown": {
+  "message": "Einfache Mediendatei: eine Datei auf dem Server, kein Stream."
+ },
+ "badgeSubs": {
+  "message": "Untertiteldatei ($1)."
+ },
  "kindSubtitles": {
   "message": "Untertitel"
  },
  "drmProtectedHint": {
-  "message": "Dieser Stream ist DRM-geschützt. StreamDL lädt keine geschützten Streams herunter."
+  "message": "Dieser Stream ist durch DRM geschützt. StreamDL kann ihn nicht herunterladen und umgeht DRM nicht."
  },
  "drmPageHint": {
-  "message": "Die Seite nutzt DRM (EME): Dieser Stream ist wahrscheinlich geschützt, der Download kann fehlschlagen oder unbrauchbar sein."
+  "message": "Die Seite nutzt DRM (EME). Dieser Stream kann geschützt sein. StreamDL versucht den Download. Er schlägt fehl, wenn der Stream geschützt ist."
  },
  "liveHint": {
   "message": "Live-Stream: wird aufgenommen, bis er endet oder Sie ihn beenden."
- },
- "protected": {
-  "message": "Geschützt"
  },
  "stateQueued": {
   "message": "Wartet"
@@ -548,6 +560,21 @@
  "shortcutNone": {
   "message": "nicht gesetzt"
  },
+ "optListingTab": {
+  "message": "Links einer Listenseite bei Bedarf in einem Hintergrund-Tab öffnen"
+ },
+ "optListingTabHint": {
+  "message": "Nur nach einem Klick auf \"Video suchen\" oder \"Alle Videos suchen\" und nur für eine Seite, die in ihrem Text keine Medien zeigt. Die Seite führt ihre Skripte bis zu 15 s in einem Hintergrund-Tab aus. Danach schließt StreamDL den Tab."
+ },
+ "listingFindDownload": {
+  "message": "Alle suchen und herunterladen ($1)"
+ },
+ "listingFindDownloadHint": {
+  "message": "Liest die Seiten der Liste und startet dann den Download jedes gefundenen Videos. Die Grenze für parallele Downloads gilt: Die anderen warten in der Warteschlange."
+ },
+ "listingDownloading": {
+  "message": "$1 Downloads gestartet"
+ },
  "optThumbnails": {
   "message": "Vorschaubilder anzeigen"
  },
@@ -670,5 +697,17 @@
  },
  "listingError": {
   "message": "Fehler: $1"
+ },
+ "drmRefused": {
+  "message": "Durch DRM geschützt, kann nicht heruntergeladen werden."
+ },
+ "drmMaybe": {
+  "message": "evtl. DRM"
+ },
+ "drmMaybeFailed": {
+  "message": "Diese Seite nutzt DRM, daher kann der Stream geschützt sein."
+ },
+ "drmSomeHint": {
+  "message": "Einige Qualitäten dieses Streams sind durch DRM geschützt. Die gewählte Qualität nicht."
  }
 }

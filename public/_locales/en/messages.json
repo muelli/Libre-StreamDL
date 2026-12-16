@@ -83,20 +83,32 @@
  "kindAudio": {
   "message": "Audio file"
  },
+ "badgeHls": {
+  "message": "HLS stream (.m3u8): a playlist of many small parts. StreamDL joins them into one file."
+ },
+ "badgeDash": {
+  "message": "DASH stream (.mpd): a list of many small parts, often video and audio apart. StreamDL joins them into one file."
+ },
+ "badgeFile": {
+  "message": "Plain media file ($1): one file on the server, not a stream."
+ },
+ "badgeFileUnknown": {
+  "message": "Plain media file: one file on the server, not a stream."
+ },
+ "badgeSubs": {
+  "message": "Subtitle file ($1)."
+ },
  "kindSubtitles": {
   "message": "Subtitles"
  },
  "drmProtectedHint": {
-  "message": "This stream is DRM-protected. StreamDL does not download protected streams."
+  "message": "This stream is protected by DRM. StreamDL cannot download it and does not work around DRM."
  },
  "drmPageHint": {
-  "message": "The page uses DRM (EME): this stream is probably protected and the download may fail or be unplayable."
+  "message": "The page uses DRM (EME). This stream may be protected. StreamDL tries the download. It fails when the stream is protected."
  },
  "liveHint": {
   "message": "Live stream: recorded until it ends or you stop it."
- },
- "protected": {
-  "message": "Protected"
  },
  "stateQueued": {
   "message": "Queued"
@@ -548,6 +560,21 @@
  "shortcutNone": {
   "message": "not set"
  },
+ "optListingTab": {
+  "message": "Open list page links in a background tab when needed"
+ },
+ "optListingTabHint": {
+  "message": "Only after you click \"Find video\" or \"Find all videos\", and only for a page that shows no media in its text. The page runs its scripts in a background tab for up to 15 s. Then StreamDL closes the tab."
+ },
+ "listingFindDownload": {
+  "message": "Find and download all ($1)"
+ },
+ "listingFindDownloadHint": {
+  "message": "Reads the pages of the list, then starts the download of every video that it finds. The limit of parallel downloads applies: the others wait in the queue."
+ },
+ "listingDownloading": {
+  "message": "$1 downloads started"
+ },
  "optThumbnails": {
   "message": "Show thumbnails"
  },
@@ -670,5 +697,17 @@
  },
  "listingError": {
   "message": "Error: $1"
+ },
+ "drmRefused": {
+  "message": "Protected by DRM, cannot be downloaded."
+ },
+ "drmMaybe": {
+  "message": "may be DRM"
+ },
+ "drmMaybeFailed": {
+  "message": "This page uses DRM, so the stream may be protected."
+ },
+ "drmSomeHint": {
+  "message": "Some qualities of this stream are protected by DRM. The quality that you chose is not."
  }
 }

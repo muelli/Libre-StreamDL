@@ -45,6 +45,8 @@ import { JSONDASH } from "./loaders/jsondash";
 import { MPDLoader } from "./loaders/mpd";
 import { Log, LogType, errorText } from "./common";
 import { outputInfo, outputNames } from "./output";
+import { DEFAULT_TEMPLATE, fileNameFrom } from "./filename";
+import { hooks } from "./engine/hooks";
 import type { KeptState } from "./history";
 import type { CaptionsSpec } from "../sites";
 import type { DetectedReq } from "./engine/Engine";
@@ -78,6 +80,8 @@ export class Downloadable {
   captions?: CaptionsSpec;
   /** The user chose the tracks. The page language does not change them any more. */
   userSelected = false;
+  /** The user typed a name: the page title never changes it. */
+  userNamed = false;
   /** Other URL keys of this item (before a redirect, qualities). The engine lists them only once. */
   aliases = new Set<string>();
   /** Time of detection (ms). */
@@ -176,6 +180,9 @@ export class Downloadable {
     this.tabTitle = tabTitle;
     try {
       await this.loader.fetch(tabTitle);
+      // A better title came while the data was loading.
+      if (this.tabTitle !== tabTitle)
+        await this.nameFromTitle();
       if (this.captions && !this.restore) {
         await this.loader.addCaptions(this.captions);
         this.update();   // the item is listed already: show the new subtitles
@@ -188,6 +195,35 @@ export class Downloadable {
       this.loader.error = "Could not read " + (this.loader.progressMode == 1 ? "the playlist" : "the file") + ": " + errorText(e);
       this.state = DownloadStates.FAILED;
     }
+  }
+
+  /**
+   * A new page title (the page sets it late, or a single-page app changes it). The file name follows it while the item
+   * waits and the user did not rename it. Returns true when the name changed.
+   */
+  async retitle(title: string | undefined): Promise<boolean> {
+    if ((this.tabTitle ?? "") === (title ?? ""))
+      return false;
+    this.tabTitle = title;
+    return this.nameFromTitle();
+  }
+
+  private async nameFromTitle(): Promise<boolean> {
+    const urlName = this.loader.urlName;
+    // No name from the URL yet: the first fetch is still running and uses the new title when it ends (start0).
+    if (!urlName || this.userNamed || ![DownloadStates.IDLE, DownloadStates.FETCHING].includes(this.state))
+      return false;
+    let template = DEFAULT_TEMPLATE;
+    try {
+      template = String((await hooks.host.getSettings()).filenameTemplate || DEFAULT_TEMPLATE);
+    } catch { }
+    const ext = this.loader.fileName.match(/\.[A-Za-z0-9]{1,5}$/)?.[0] ?? "";
+    const name = fileNameFrom(template, urlName, this.tabTitle, this.loader.referer || this.loader.sourceUrl).replace(/\.[A-Za-z0-9]{1,5}$/, "") + ext;
+    if (name === this.loader.fileName)
+      return false;
+    this.loader.fileName = name;
+    this.update();
+    return true;
   }
 
   get state() {
@@ -284,6 +320,7 @@ export class Downloadable {
 
   serialize() {
     const video = this.loader.getVideoStreamNames();
+    const drmTracks = video.some((n: string) => n.includes("[DRM]")) || this.loader.getAudioStreamNames().some((n: string) => n.includes("[DRM]"));
     const p = this.loader.publicProgress();
     return {
       id: this.id,
@@ -297,7 +334,12 @@ export class Downloadable {
       state: this.state,
       tabId: this.tabId,
       via: this.via,
-      drm: this.drmPage || video.some((n: string) => n.includes("[DRM]")),
+      /** Any DRM sign: a protected track (certain, the manifest says it) or a page with EME (a guess). */
+      drm: this.drmPage || drmTracks,
+      /** The manifest shows protection on a track: StreamDL refuses to download it. */
+      drmCertain: drmTracks,
+      /** Only the page uses EME and the manifest shows no protection: a guess. The download is tried. */
+      drmMaybe: this.drmPage && !drmTracks,
       /** The selected tracks have DRM, so the item cannot start. */
       protected: [video[this.loader.videoTrackSelected], this.loader.getAudioStreamNames()[this.loader.audioTrackSelected]].some(n => n?.includes("[DRM]")),
       live: video.some((n: string) => n.includes("[LIVE]")),
