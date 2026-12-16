@@ -901,7 +901,7 @@ def dash_live_mpd(variant: str) -> str:
     return x
 
 
-DET_KEY = ".done-det2"
+DET_KEY = ".done-det1"
 SITES_KEY = ".done-sites1"
 SITES_LIST = 35   # links on the list page: more than the default link limit (30)
 
@@ -1024,6 +1024,16 @@ def make_det_fixtures(d: str) -> None:
     ffrun("-f", "lavfi", "-i", "sine=frequency=330:sample_rate=44100", "-t", "20", "-c:a", "libmp3lame", "-b:a", "128k", os.path.join(det, "e.mp3"))
     ffrun("-f", "lavfi", "-i", "color=c=black:size=16x16:rate=1", "-frames:v", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p", os.path.join(det, "pixel.mp4"))
     shutil.copy(os.path.join(det, "pixel.mp4"), os.path.join(det, "pixel2.mp4"))
+    open(os.path.join(d, DET_KEY), "w").write("ok")
+
+
+def make_thumb_fixtures(d: str) -> None:
+    """Media for the thumbnail pages (MSE players, placeholder pictures). Added to the det folder, which other fixtures share."""
+    det = os.path.join(d, "det")
+    key = os.path.join(d, ".done-thumb1")
+    if os.path.exists(key):
+        return
+    os.makedirs(det, exist_ok=True)
     # MSE players: fragmented MP4 (init + fragments) that the page appends to a SourceBuffer. msecolor shows colours at once.
     # mseblack starts with 2.5 s of black, as a video with a fade-in or a black leader does.
     frag = ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-profile:v", "baseline", "-level", "3.0", "-g", "25", "-movflags", "frag_keyframe+empty_moov+default_base_moof"]
@@ -1033,7 +1043,7 @@ def make_det_fixtures(d: str) -> None:
     # Placeholders that a page shows before the real picture: a 1x1 transparent PNG and an empty file.
     open(os.path.join(det, "blank.png"), "wb").write(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="))
     open(os.path.join(det, "empty.jpg"), "wb").close()
-    open(os.path.join(d, DET_KEY), "w").write("ok")
+    open(key, "w").write("ok")
 
 
 # Page-side detection pages. %M% is the media origin. ' [done]' in the title shows that the script ran.
@@ -1110,6 +1120,19 @@ DET_PAGES["mseblack"] = _mse_page("mseblack")
 DET_PAGES["blankposter"] = ('<title>det blankposter</title><meta property="og:image" content="/det/blank.png">'
                             '<video poster="/det/blank.png" src="%M%det/a.mp4" preload="none"></video>'
                             '<video poster="/det/empty.jpg" src="%M%det/b.mp4" preload="none"></video><script>document.title += " [done]"</script>')
+# A video site that is a single-page app (YouTube): the tab title is only the site name when the player asks for its manifest,
+# and the real title comes later. window.__done is the end marker (the title must stay clean).
+_YT = '<meta property="og:site_name" content="YouTube">'
+_YT_FETCH = 'fetch("%M%std/master.m3u8").then(r => r.text())'
+DET_PAGES["yt1"] = '<title>YouTube</title>' + _YT + '<meta property="og:title" content="YouTube"><script>' + _YT_FETCH + '.then(() => setTimeout(() => {' \
+                   ' document.title = "(3) Real Late Title - YouTube"; window.__done = true; }, 1500))</script>'
+# The URL and the tab title change, but og:title keeps the title of the first video (stale) for a while.
+DET_PAGES["yt2"] = '<title>First Video - YouTube</title>' + _YT + '<meta property="og:title" content="First Video"><script>' + _YT_FETCH + '.then(() => setTimeout(() => {' \
+                   ' history.pushState({}, "", "/det.html?k=yt2&v=2"); document.title = "Second Video - YouTube";' \
+                   ' fetch("%M%disc/index.m3u8").then(r => r.text()).then(() => { window.__done = true; }); }, 3000))</script>'
+DET_PAGES["yt3"] = '<title>YouTube</title>' + _YT + '<script>' + _YT_FETCH + '.then(() => { window.__listed = true; setTimeout(() => {' \
+                   ' document.title = "Late Title - YouTube"; window.__done = true; }, 5000); })</script>'
+DET_PAGES["yt4"] = '<title>YouTube</title>' + _YT + '<meta property="og:title" content="YouTube"><script>' + _YT_FETCH + '.then(() => { window.__done = true; })</script>'
 DET_FRAME = '<title>frame</title><video src="%M%det/d.mp4" preload="none"></video>'
 
 TYPES = {".mpd": "application/dash+xml", ".m3u8": "application/x-mpegURL", ".ts": "video/MP2T", ".aac": "audio/aac", ".m4s": "video/iso.segment",
@@ -1304,6 +1327,7 @@ make_dash2_fixtures(args.fixtures)
 make_dashlivesubs_fixtures(args.fixtures)
 make_dash3_fixtures(args.fixtures)
 make_det_fixtures(args.fixtures)
+make_thumb_fixtures(args.fixtures)
 for _poster in ("poster.jpg", "poster2.jpg"):
     if not os.path.exists(os.path.join(args.fixtures, "det", _poster)):
         ffrun("-f", "lavfi", "-i", "testsrc2=size=320x180", "-frames:v", "1", os.path.join(args.fixtures, "det", _poster))
@@ -3032,6 +3056,46 @@ with sync_playwright() as p:
         edit = api("siteRule", "https://archive.org/details/DuckandC1951", "https://archive.org/download/DuckandC1951/DuckandC1951_edit.mp4")
         check(bool(edit) and edit["groupKey"] not in keys.get("archive.org", set()), "archive.org: another edit (_edit) is another video", str(edit))
         check(api("siteRule", "https://example.org/watch/1") is None, "no rule for a site without a rule")
+
+        print("\n=== file names: a generic or late page title (a single-page app such as YouTube)")
+        P_ = f"http://127.0.0.1:{page_port}/"
+
+        def yt_page(key: str):
+            pg = ctx.new_page()
+            pg.goto(P_ + f"det.html?k={key}")
+            tab = api("tabIdOf", f"det.html?k={key}")
+            find = lambda u: next((i for i in listing() if i["tabId"] == tab and i["url"] == M + u), None)
+            return pg, tab, find
+
+        pg, tab, find = yt_page("yt1")
+        first = wait_for(lambda: find("std/master.m3u8"), 15)
+        check(bool(first) and not first["fileName"].startswith("YouTube"), "title: the site name alone ('YouTube') is no file name", first and first["fileName"])
+        pg.wait_for_function("window.__done", timeout=15_000)
+        late = wait_for(lambda: (lambda i: i if i and i["fileName"].startswith("Real_Late_Title") else None)(find("std/master.m3u8")), 15)
+        check(bool(late), "title: the item gets the real title once the page sets it ('(3) ' and ' - YouTube' removed)", (find("std/master.m3u8") or {}).get("fileName"))
+        pg.close()
+
+        pg, tab, find = yt_page("yt2")
+        pg.wait_for_function("window.__done", timeout=20_000)
+        second = wait_for(lambda: (lambda i: i if i and i["fileName"].startswith("Second_Video") else None)(find("disc/index.m3u8")), 15)
+        check(bool(second), "title: after a navigation the tab title wins over a stale og:title", (find("disc/index.m3u8") or {}).get("fileName"))
+        pg.close()
+
+        pg, tab, find = yt_page("yt3")
+        it = wait_for(lambda: (lambda i: i if i and i["state"] == 1 else None)(find("std/master.m3u8")), 15)
+        if it:
+            api("rename", it["id"], "my-name.mp4")
+            pg.wait_for_function("window.__done", timeout=20_000)
+            time.sleep(3)
+            check(find("std/master.m3u8")["fileName"] == "my-name.mp4", "title: a name that the user typed stays when the title changes", find("std/master.m3u8")["fileName"])
+        pg.close()
+
+        pg, tab, find = yt_page("yt4")
+        pg.wait_for_function("window.__done", timeout=15_000)
+        time.sleep(3)
+        it = find("std/master.m3u8")
+        check(bool(it) and "YouTube" not in it["fileName"], "title: a page with only the site name as title gives the name from the URL", it and it["fileName"])
+        pg.close()
 
         print("\n=== site rules on a test page: title, include and ignore patterns, Referer, derivative group")
         rp = ctx.new_page()

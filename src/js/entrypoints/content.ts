@@ -55,6 +55,7 @@
 import { DEFAULT_MAX_LINKS, matchesAny, ruleFor, ruleTitle, type SiteRule } from "../../sites";
 import { isBlocked, normalizeRules, RULES_KEY } from "../hiderules";
 import { collectLinks } from "../../listing";
+import { bestTitle } from "../../pagetitle";
 
 export default defineContentScript({
   matches: ["<all_urls>"],
@@ -94,11 +95,32 @@ export default defineContentScript({
     };
     const send = (m: any) => post({ type: "content-media", ...m });
 
+    /** Values of the title sources, most trusted first: JSON-LD name, meta title, og:title, twitter:title, tab title. */
+    function titleSources(): [string, string][] {
+      let ld = "";
+      for (const sc of document.querySelectorAll('script[type="application/ld+json"]')) {
+        try {
+          const data = JSON.parse(sc.textContent ?? "");
+          const node = [data, ...(Array.isArray(data) ? data : []), ...(Array.isArray(data?.["@graph"]) ? data["@graph"] : [])]
+            .find(n => n && typeof n.name === "string" && /VideoObject|AudioObject/.test(String(n["@type"])));
+          if (node) { ld = node.name; break; }
+        } catch { /* not JSON */ }
+      }
+      const meta = (n: string) => document.querySelector<HTMLMetaElement>(`meta[name="${n}"], meta[property="${n}"]`)?.content ?? "";
+      return [["ld", ld], ["meta", meta("title")], ["og", meta("og:title")], ["twitter", meta("twitter:title")], ["doc", document.title]];
+    }
+    /** Values of the sources before the last navigation of a single-page app: they can be stale (not updated yet). */
+    let staleTitles = new Map<string, string>();
+    const siteName = () => document.querySelector<HTMLMetaElement>('meta[property="og:site_name"]')?.content ?? "";
+    const bestOfPage = () => bestTitle(titleSources(), staleTitles, location.hostname, siteName());
+    let lastInfo = "";
+
     function pageInfo() {
       if (window !== window.top)
         return {};
-      const og = document.querySelector<HTMLMetaElement>('meta[property="og:title"], meta[name="og:title"], meta[name="twitter:title"]')?.content?.trim();
-      return { title: document.title, ogTitle: og || "", ruleTitle: ruleTitle(rule, document), rule: rule?.id ?? "", lang: document.documentElement.lang || "" };
+      const info = { title: document.title, ogTitle: bestOfPage(), ruleTitle: ruleTitle(rule, document), siteName: siteName(), rule: rule?.id ?? "", lang: document.documentElement.lang || "" };
+      lastInfo = info.ogTitle + "\n" + info.ruleTitle;
+      return info;
     }
 
     /** Name of a <source>: its title, label, transcode key or height, with the file type. */
@@ -346,8 +368,19 @@ export default defineContentScript({
     });
 
     // A script can set og:title after load.
-    if (window === window.top)
+    if (window === window.top) {
       setTimeout(() => { send(pageInfo()); }, 1500);
+      // A player page sets its title late (the tab title, the meta tags). A change is reported at once: the background
+      // gives the new title to the items of the tab that the user has not renamed.
+      let titleTimer: ReturnType<typeof setTimeout> | undefined;
+      new MutationObserver(() => {
+        titleTimer ??= setTimeout(() => {
+          titleTimer = undefined;
+          if (bestOfPage() + "\n" + ruleTitle(rule, document) !== lastInfo)
+            send(pageInfo());
+        }, 400);
+      }).observe(document.head ?? document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["content"] });
+    }
 
     // Single-page app: the URL changes without a new document. The background then removes the old items.
     // After a short time, the script reports the media of the page again, with the new title.
@@ -360,6 +393,7 @@ export default defineContentScript({
       const snapshot = () => [...document.querySelectorAll<HTMLMediaElement>("video, audio")]
         .map(el => [el, srcOf(el)] as [HTMLMediaElement, string]).filter(([, src]) => !!src);
       before = snapshot();
+      let lastTitles = titleSources();
       browser.runtime.onMessage.addListener((m: any, _sender: any, reply: (r: any) => void) => {
         if (m?.type === "streamdl-links") {
           reply({ url: location.href, links: off ? [] : collectLinks(document, location.href, ruleFor(location.href, metaOf)) });
@@ -374,9 +408,12 @@ export default defineContentScript({
         const now = location.href.split("#")[0];
         if (now === href) {
           before = snapshot();
+          lastTitles = titleSources();
           return;
         }
         href = now;
+        // What the sources had before the URL changed. A source that still has that value did not update yet.
+        staleTitles = new Map(lastTitles);
         setTimeout(() => {
           rule = ruleFor(location.href, metaOf);
           maxLinks = rule?.maxLinks ?? DEFAULT_MAX_LINKS;

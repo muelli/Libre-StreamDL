@@ -620,6 +620,16 @@ export class Engine {
     this.thumbsWaiting.set(tabId, list.slice(-THUMB_WAIT_COUNT));
   }
 
+  /** A new page title for the items of a tab that wait and that the user did not rename. */
+  private async retitle(tabId: number, title: string) {
+    let changed = false;
+    for (const d of this.Downloadables)
+      if (d && d.tabId === tabId && d.announced && await d.retitle(title))
+        changed = true;
+    if (changed)
+      this.persist();
+  }
+
   private setThumb(d: Downloadable, keys: string[], data: string, kind: string): boolean {
     const rank = THUMB_RANK[kind] ?? 0;
     const fits = keys.length > 0 ? keys.some(k => norm(d.source) === k || d.aliases.has(k)) : kind === "page" || STREAM_TYPES.has(d.type);
@@ -874,6 +884,7 @@ export class Engine {
     if (ext && !name.toLowerCase().endsWith(ext.toLowerCase()))
       name += ext;
     d.loader.fileName = name;
+    d.userNamed = true;
     if (d.restore)
       d.restore.fileName = name;
     d.update();
@@ -944,6 +955,7 @@ export class Engine {
       case "busy": return this.busy();
       case "tabs": return { mse: [...this.mseTabs.keys()], drm: [...this.drmTabs.keys()] };
       case "thumb": return this.queued(() => this.thumb(Number(cmd.tabId), (cmd.urls ?? []).map(String), String(cmd.data), String(cmd.kind)));
+      case "retitle": return this.queued(() => this.retitle(Number(cmd.tabId), String(cmd.title)));
       case "clearThumbs": return this.queued(() => this.clearThumbs());
       case "preview": {
         const r = await this.preview(this.item(id!), String(cmd.token ?? id), Number(cmd.maxBytes) || undefined);

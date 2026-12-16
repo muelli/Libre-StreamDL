@@ -132,6 +132,12 @@ the media you download.
 - A player that rewrites its URL (`replaceState`) after it loaded the playlist lost its item (video.js demo); the
   item now stays while the same media element plays the same source.
 - A redirect response deleted the tracked request, so the URL before the redirect was lost.
+- Items on YouTube were named "YouTube_index.mp4": the tab title was only the site name when the player asked for its
+  manifest. The name of a video now comes from the site rule, JSON-LD, `meta name=title`, `og:title`, `twitter:title` or
+  the tab title, with a counter "(3) " and the site name (`og:site_name` or the host, " - YouTube") removed. A title that
+  is only the site name is never used (then the name from the URL stays). A title that a single-page app has not updated
+  yet (it still has the value from before the navigation) is skipped. When the title changes or comes late, items that
+  wait get the new name, unless you renamed them.
 - Thumbnails were often black (reported on YouTube): one frame was taken once, at the first time update, and a black or
   not yet painted frame stayed; a transparent 1x1 placeholder as poster or `og:image` became a black JPEG. Now a
   picture of one colour or nearly black is rejected (sampled pixels, a transparent picture is drawn on white), a frame is

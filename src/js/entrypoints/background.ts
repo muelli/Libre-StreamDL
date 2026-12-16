@@ -42,6 +42,7 @@ import { errorText, Log, LogType, safeFetch } from "../common";
 import { rules } from "../../siterules";
 import { captionsFor, groupKey, matchesAny, qualityLabel, ruleFor, type SiteRule } from "../../sites";
 import { MAX_LISTING, parseVideoPage, sameSite, type LinkCandidate } from "../../listing";
+import { usableTitle } from "../../pagetitle";
 import type { DetectedReq } from "../engine/Engine";
 // Only Chromium builds use chrome.* (no @types/chrome here).
 declare const chrome: any;
@@ -82,7 +83,7 @@ interface iReq {
 }
 
 /** Page data from the top frame of a tab (content script). Cleared when the tab navigates. */
-interface TabInfo { title?: string, ogTitle?: string, ruleTitle?: string, rule?: string, lang?: string, at?: number }
+interface TabInfo { siteName?: string, title?: string, ogTitle?: string, ruleTitle?: string, rule?: string, lang?: string, at?: number }
 const Tabs = new Map<number, TabInfo>();
 /** For each tab: the last main_frame URL (no fragment), and the last URL that the tab showed (SPA navigation). */
 const mainNav = new Map<number, string>();
@@ -604,6 +605,16 @@ function typeOfElementUrl(url: string, tag: string): FileTypes | null {
   return tag === "audio" ? FileTypes.AUDIO_FILE : FileTypes.VIDEO_FILE;   // unknown extension: use the element type
 }
 
+/**
+ * The title for file names: the site rule, the best title of the content script (JSON-LD, meta, og:title, tab title,
+ * without the site name), else the tab title if it names a video. Never only the site name ("YouTube").
+ */
+function pageTitleOf(info: TabInfo | undefined, pageUrl: string | undefined, tabTitle?: string): string {
+  let host = "";
+  try { host = new URL(pageUrl ?? "").hostname; } catch { }
+  return info?.ruleTitle || info?.ogTitle || usableTitle(tabTitle ?? info?.title, host, info?.siteName);
+}
+
 let domSeq = 0;
 function onContent(m: any, sender: any) {
   const tabId: number = sender?.tab?.id ?? -1;
@@ -622,8 +633,17 @@ function onContent(m: any, sender: any) {
       forwardChain = forwardChain.then(() => engineCall({ op: "captions", tabId, captions }))
         .catch(e => Log(LogType.ERROR, "#SW", "captions failed: " + errStr(e)));
   }
-  if (top && (m.title !== undefined || m.ogTitle !== undefined))
-    { Tabs.set(tabId, { title: m.title || undefined, ogTitle: m.ogTitle || undefined, ruleTitle: m.ruleTitle || undefined, rule: m.rule || undefined, lang: m.lang || undefined, at: Date.now() }); touchSession(); }
+  if (top && (m.title !== undefined || m.ogTitle !== undefined)) {
+    const prev = Tabs.get(tabId);
+    const before = pageTitleOf(prev, sender.tab.url);
+    Tabs.set(tabId, { siteName: m.siteName || undefined, title: m.title || undefined, ogTitle: m.ogTitle || undefined, ruleTitle: m.ruleTitle || undefined, rule: m.rule || undefined, lang: m.lang || undefined, at: Date.now() });
+    touchSession();
+    // The page sets its title late, or a single-page app changes it: the items that wait get the new name.
+    const title = pageTitleOf(Tabs.get(tabId), sender.tab.url);
+    // The first report also counts: an item that waited for it was named from the tab title, which can be the site name.
+    if (title !== before || !prev)
+      forwardChain = forwardChain.then(() => engineCall({ op: "retitle", tabId, title })).catch(e => Log(LogType.ERROR, "#SW", "retitle failed: " + errStr(e)));
+  }
   // Also in the forward chain: a page change that waits there must not clear these marks of the new page.
   if (m.mse)
     forwardChain = forwardChain.then(() => engineCall({ op: "mse", tabId })).catch(e => Log(LogType.ERROR, "#SW", "mse failed: " + errStr(e)));
@@ -715,7 +735,7 @@ function enqueue(req: iReq) {
       try {
         const tab = await browser.tabs.get(req.tabId);
         // og:title is usually the video name. The tab title often also has the site name.
-        tabTitle = req.title || info?.ruleTitle || info?.ogTitle || tab.title;
+        tabTitle = req.title || pageTitleOf(info, tab.url, tab.title) || undefined;
         referer ||= tab.url;   // no Referer: use the page URL
         pageUrl = tab.url;
       } catch { }
@@ -958,7 +978,7 @@ let restored: Promise<void> = Promise.resolve();
 /** Facts about the start of this page, for the test API. */
 const boot = { wake: false, marker: undefined as number | undefined, items: 0, resumed: 0, count: 0, at: Date.now() };
 /** Engine commands that change what exportTabs returns. */
-const MUTATING = new Set(["detected", "clearTab", "mse", "drm", "thumb", "captions", "langs", "select", "output", "rename", "remove", "cancel", "start", "redownload", "clearThumbs"]);
+const MUTATING = new Set(["detected", "clearTab", "mse", "drm", "thumb", "retitle", "captions", "langs", "select", "output", "rename", "remove", "cancel", "start", "redownload", "clearThumbs"]);
 
 /**
  * A new event page: the page state (titles, URLs, engine items) comes back from storage.session.

@@ -98,6 +98,10 @@ that passes unattended; a step is not done before that.
   `tests/test_streamdl.py --only-listing`, `tests/test_firefox.py --fmt detect`. (2026-12-15)
 - [ ] List pages: run the page of a link in a hidden tab to find media that needs scripts; start the downloads of
   "Find all videos" without the second click.
+- [x] File names on YouTube (single-page apps): title chain site rule, JSON-LD, `meta name=title`, `og:title`,
+  `twitter:title`, tab title (`src/pagetitle.ts`), site name and "(3) " removed, site-name-only titles never used, stale
+  meta values after a navigation skipped, late titles renamed to waiting items (not user-renamed ones). Tests:
+  `tests/test_streamdl.py --only-sites` (yt1 to yt4). (2026-12-16)
 - [x] Black thumbnails (YouTube): a frame is checked by sampled pixels (one colour or nearly black: rejected, a transparent
   picture is drawn on white), taken from a presented frame of a visible page and tried again up to 24 times; poster, then
   `og:image`, then `twitter:image`; none rather than black. Tests: `tests/test_streamdl.py --only-preview` (MSE player,

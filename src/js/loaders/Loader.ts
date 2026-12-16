@@ -194,6 +194,8 @@ export class Loader {
   audioTrackSelected: number;
   referer: string;
   fileName: string;
+  /** The name from the URL, before the page title is in the file name (set by fetch). */
+  urlName?: string;
   paused: boolean;
   fetched: boolean;
   ext?: string;
@@ -354,6 +356,8 @@ export class Loader {
       settings = await hooks.host.getSettings();
       template = String(settings.filenameTemplate || DEFAULT_TEMPLATE);
     } catch { }
+    // The name from the URL stays: a better page title can come later (retitle).
+    this.urlName ??= this.fileName;
     this.fileName = fileNameFrom(template, this.fileName, tabTitle, this.referer || this.sourceUrl);
     initOutput(this, settings.outputFormat, settings.avOutput);
     this.emit("fetched");

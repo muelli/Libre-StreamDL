@@ -76,6 +76,11 @@ patterns, and every media URL (`.m3u8`, `.mpd`, `.mp4`, `.webm`, `.mp3`, ...) in
 of the items is the rule title (`title.meta`), else `og:title`, `twitter:title`, JSON-LD name, or `<title>`.
 StreamDL does not run the scripts of that page. A page that builds its video in script gives "nothing found".
 
+File names: for an item of an open tab the name of the video is the rule title, else JSON-LD name, `meta name=title`,
+`og:title`, `twitter:title`, or the tab title. A counter like "(3) " and the site name at the end (` - YouTube`; the site
+name is `og:site_name` or the main part of the host) are removed. A title that is only the site name is never used. You
+need no rule for this. Use `title.strip` for other suffixes.
+
 | `links` field | What it does |
 |---|---|
 | `selector` | CSS selector of the links (default `a[href]`) |
