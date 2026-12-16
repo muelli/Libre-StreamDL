@@ -388,7 +388,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   defined by the Mozilla Public License, v. 2.0.
 
 ------------------------------------------------------------------------------
-m3u8-parser 7.2.0 (Apache-2.0)
+m3u8-parser 7.2.1 (Apache-2.0)
 HLS playlist parser
 
 ------------------------------------------------------------------------------
