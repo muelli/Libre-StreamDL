@@ -49,9 +49,9 @@
   "devDependencies": {
     "@types/m3u8-parser": "^7.2.6",
     "@typescript-eslint/eslint-plugin": "^8.69.0",
-    "@typescript-eslint/parser": "^8.69.0",
-    "eslint": "^10.9.1",
-    "m3u8-parser": "^7.2.0",
+    "@typescript-eslint/parser": "^8.75.0",
+    "eslint": "^10.16.0",
+    "m3u8-parser": "^7.2.1",
     "typescript": "^5.9.3",
     "vite-plugin-node-polyfills": "^0.25.0",
     "wxt": "^0.20.27",
@@ -61,6 +61,6 @@
     "@fortawesome/fontawesome-free": "^7.3.1",
     "eventemitter3": "^5.0.4",
     "mediabunny": "1.66.3",
-    "pretty-bytes": "^7.1.3"
+    "pretty-bytes": "^7.2.0"
   }
 }
