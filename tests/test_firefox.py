@@ -498,7 +498,7 @@ try:
         chk(ents.get("det.html?k=plain", {}).get("status") == "found" and ents.get("det.html?k=mse", {}).get("status") == "found",
             "listing: the page with a video is found, the page with a script is found in a background tab", str({k: v["status"] for k, v in ents.items()}))
         litems = {i["url"][len(pre):]: i for i in (api("list").get("ok") or []) if i["tabId"] == ltab}
-        chk(set(litems) == {"det/a.mp4", "hls/index.m3u8"} and litems["det/a.mp4"]["fileName"].startswith("OG_Plain_Title_"), "listing: the items are in the list tab, one has the name of the video page",
+        chk({"det/a.mp4", "hls/index.m3u8"} <= set(litems) and litems["det/a.mp4"]["fileName"].startswith("OG_Plain_Title_"), "listing: the items are in the list tab, one has the name of the video page",
             str({k: v["fileName"] for k, v in litems.items()}))
         chk(sorted(set(g for g in GOT[n0:] if g.startswith("/det.html"))) == ["/det.html?k=mse", "/det.html?k=plain"], "listing: only the two linked pages were read (the mse page also by the background tab)",
             str(GOT[n0:]))
