@@ -3883,7 +3883,14 @@ with sync_playwright() as p:
             if (r.width > 0 && (r.right > vw + 0.5 || r.left < -0.5))
                 wide.push((el.id || el.className || el.tagName) + ' ' + Math.round(r.left) + '..' + Math.round(r.right));
         }
-        return { vw, sw: document.documentElement.scrollWidth, bsw: document.body.scrollWidth, small, wide,
+        // The top row (tabs and icons): every part lies inside the viewport and the row does not scroll.
+        const bar = document.querySelector('.bar'), cut = [];
+        for (const el of (bar ? bar.querySelectorAll('*') : [])) {
+            if (!shown(el)) continue;
+            const r = el.getBoundingClientRect();
+            if (r.width > 0 && (r.right > vw + 0.5 || r.left < -0.5)) cut.push((el.id || el.className || el.tagName) + ' ' + Math.round(r.left) + '..' + Math.round(r.right));
+        }
+        return { vw, sw: document.documentElement.scrollWidth, bsw: document.body.scrollWidth, small, wide, cut, barScroll: bar ? bar.scrollWidth - bar.clientWidth : 0,
                  coarse: matchMedia('(hover: none) and (pointer: coarse)').matches };
     }"""
 
@@ -3906,11 +3913,32 @@ with sync_playwright() as p:
         check(r["sw"] <= r["vw"] and r["bsw"] <= r["vw"] and not r["wide"], f"{label}: no horizontal scroll, nothing wider than the screen",
               f"scrollWidth {r['sw']}/{r['bsw']}, wide: {r['wide'][:6]}")
         check(not r["small"], f"{label}: every touch target at least 44 x 44 px", str(r["small"][:8]))
+        check(not r["cut"] and r["barScroll"] <= 0, f"{label}: the top row is not cut off", f"{r['cut'][:6]} scroll {r['barScroll']}")
         os.makedirs(SHOTS, exist_ok=True)
         # Through CDP: a Playwright screenshot resets the device metrics of the page.
         with open(os.path.join(SHOTS, shot), "wb") as f:
             f.write(base64.b64decode(pg._shot()))
         return r
+
+    def topbar_checks(url: str):
+        """The top row (tabs, icons) at the desktop width of 460 px and at 360 px, with English and German labels and two-digit
+        counts (the German strings from the shipped _locales). Every part lies inside the viewport; the row does not scroll."""
+        de_msgs = json.load(open(os.path.join(args.ext, "_locales", "de", "messages.json")))
+        labels = {"en": ["This tab", "All", "Downloads", "History"], "de": [de_msgs[k]["message"] for k in ("viewTab", "viewAll", "viewDownloads", "viewHistory")]}
+        for width in (460, 360):
+            pg = ctx.new_page()
+            pg.set_viewport_size({"width": width, "height": 700})
+            pg.goto(url)
+            pg.wait_for_selector("#dl-entries")
+            time.sleep(0.5)
+            for lang, names in labels.items():
+                pg.evaluate("""(names) => { document.querySelectorAll('.views [role=tab]').forEach((b, i) => {
+                    b.querySelector('span:not(.count)').textContent = names[i]; b.querySelector('.count').textContent = '88'; });
+                    for (const id of ['blockSite', 'downloadAll', 'clearHistory']) document.getElementById(id).hidden = false; }""", names)
+                r = pg.evaluate(LAYOUT_JS)
+                check(not r["cut"] and r["barScroll"] <= 0 and r["sw"] <= r["vw"], f"top row at {width} px ({lang}, counts 88, all icons): nothing cut off",
+                      f"{r['cut'][:6]} scroll {r['barScroll']} page {r['sw']}/{r['vw']}")
+            pg.close()
 
     def mobile_sections():
         """Firefox for Android readiness (docs/ANDROID.md): layout at 360 px with touch, and the guards for the APIs
@@ -3929,6 +3957,7 @@ with sync_playwright() as p:
         pp.wait_for_selector(".entry")
         time.sleep(0.8)
         r = check_layout(pp, "popup 'This tab'", "mobile-popup-tab.png")
+        topbar_checks(f"chrome-extension://{ext_id}/popup.html?tab={m_tab}")
         print(f"  info  touch media query (hover: none and pointer: coarse) matches: {r['coarse']}")
         e_ = pp.locator(f'.entry[data-id="{mf["id"]}"]') if mf else None
         if e_ is not None:

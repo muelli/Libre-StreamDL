@@ -129,6 +129,8 @@ the media you download.
 - A player that rewrites its URL (`replaceState`) after it loaded the playlist lost its item (video.js demo); the
   item now stays while the same media element plays the same source.
 - A redirect response deleted the tracked request, so the URL before the redirect was lost.
+- The top row of the popup (tabs and icons) was cut off on the right with two-digit counts or German labels. The icons
+  now move to a second row when the row is too long.
 
 ### Changed
 - Licence AGPL-3.0-or-later (upstream files keep their GPL-3.0-or-later notices, see COPYING and LICENSES/).

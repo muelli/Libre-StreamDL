@@ -98,11 +98,14 @@ body {
   z-index: 1;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px 6px;
   padding: 8px 10px;
   background: var(--card);
   border-bottom: 1px solid var(--border);
 }
+/* A long row (two-digit counts, German labels) moves the icons to a second row. Nothing is cut off. */
+.bar { flex-wrap: wrap; }
+.tools { display: flex; align-items: center; gap: 2px; margin-left: auto; }
 /* The logo shows the name. The h1 stays for screen readers. */
 .bar h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .spacer { flex: 1; }
@@ -112,7 +115,7 @@ body {
   border: 0;
   background: transparent;
   color: var(--muted);
-  padding: 4px 8px;
+  padding: 4px 6px;
   border-radius: 4px;
   font: inherit;
   white-space: nowrap;
@@ -289,7 +292,6 @@ button { font: inherit; color: inherit; }
   .head .pick { width: 44px; height: 44px; margin: 0; }
   label:has(> input[type="checkbox"]) { min-height: 44px; display: inline-flex; align-items: center; gap: 8px; }
 
-  .bar { flex-wrap: wrap; row-gap: 4px; }
   .views { order: 2; flex: 1 1 100%; }
   .views [role="tab"] { flex: 1 1 0; min-width: 0; padding: 4px 2px; overflow: hidden; text-overflow: ellipsis; }
 
