@@ -27,7 +27,7 @@
  of the License, or (at your option) any later version.
 
  Section 13 of the GNU GPL v3 permits combining this file with work licensed
- under the GNU AGPL v3. StreamDL as a whole is distributed under the GNU Affero
+ under the GNU AGPL v3. Segmentum as a whole is distributed under the GNU Affero
  General Public License, version 3 or later (see COPYING). The upstream parts of
  this file remain available under the GNU GPL, version 3 or later (see
  LICENSES/GPL-3.0-or-later.txt).
@@ -38,12 +38,12 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
-    <title>StreamDL</title>
+    <title>Segmentum</title>
   </head>
   <body>
     <header class="bar">
       <img src="/icons/icon.svg" alt="" width="22" height="22" />
-      <h1>StreamDL</h1>
+      <h1>Segmentum</h1>
       <div class="views" role="tablist" data-i18n-aria="viewsLabel">
         <button type="button" role="tab" id="view-tab" data-view="tab" aria-selected="true"><span data-i18n="viewTab">This tab</span> <span class="count"></span></button>
         <button type="button" role="tab" id="view-all" data-view="all" aria-selected="false"><span data-i18n="viewAll">All</span> <span class="count"></span></button>
@@ -61,7 +61,7 @@
     </header>
 
     <section id="siteAccess" class="site-access" hidden>
-      <p data-i18n="siteAccessNeeded">Libre StreamDL has no access to websites. It cannot find videos until you allow it.</p>
+      <p data-i18n="siteAccessNeeded">Segmentum has no access to websites. It cannot find videos until you allow it.</p>
       <button type="button" class="btn primary" id="siteAccessGrant"><i class="fas fa-unlock" aria-hidden="true"></i> <span data-i18n="siteAccessGrant">Allow access to websites</span></button>
       <p id="siteAccessResult" role="status" aria-live="polite"></p>
     </section>
@@ -89,7 +89,7 @@
 
     <details id="listing" class="listing" hidden>
       <summary><span data-i18n="listingTitle">Videos on this page</span> <span class="count" id="listingCount"></span></summary>
-      <p class="listing-help" data-i18n="listingHelp">These links look like video pages. StreamDL reads a page only when you click a button.</p>
+      <p class="listing-help" data-i18n="listingHelp">These links look like video pages. Segmentum reads a page only when you click a button.</p>
       <div class="listing-actions">
         <button type="button" class="btn primary" id="listingAll"><i class="fas fa-magnifying-glass" aria-hidden="true"></i> <span data-i18n="listingFindAll">Find all videos</span></button>
         <button type="button" class="btn" id="listingAllDl" data-i18n-title="listingFindDownloadHint"><i class="fas fa-download" aria-hidden="true"></i> <span class="label"></span></button>

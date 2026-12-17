@@ -186,9 +186,9 @@ async function exportFile() {
   const url = URL.createObjectURL(new Blob([exportRules(rules)], { type: "application/json" }));
   try {
     if (has("downloads"))
-      await browser.downloads.download({ url, filename: "libre-streamdl-rules.json", conflictAction: "uniquify" });
+      await browser.downloads.download({ url, filename: "segmentum-rules.json", conflictAction: "uniquify" });
     else
-      Object.assign(document.createElement("a"), { href: url, download: "libre-streamdl-rules.json" }).click();
+      Object.assign(document.createElement("a"), { href: url, download: "segmentum-rules.json" }).click();
     rulesStatus(t("optExported"));
   } catch (e: any) {
     rulesStatus(String(e?.message ?? e), true);

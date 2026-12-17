@@ -1,6 +1,6 @@
 {
  "extName": {
-  "message": "StreamDL"
+  "message": "Segmentum"
  },
  "extDescription": {
   "message": "Download videos and streams (HLS, DASH, files) from web pages."
@@ -84,10 +84,10 @@
   "message": "Audio file"
  },
  "badgeHls": {
-  "message": "HLS stream (.m3u8): a playlist of many small parts. StreamDL joins them into one file."
+  "message": "HLS stream (.m3u8): a playlist of many small parts. Segmentum joins them into one file."
  },
  "badgeDash": {
-  "message": "DASH stream (.mpd): a list of many small parts, often video and audio apart. StreamDL joins them into one file."
+  "message": "DASH stream (.mpd): a list of many small parts, often video and audio apart. Segmentum joins them into one file."
  },
  "badgeFile": {
   "message": "Plain media file ($1): one file on the server, not a stream."
@@ -102,10 +102,10 @@
   "message": "Subtitles"
  },
  "drmProtectedHint": {
-  "message": "This stream is protected by DRM. StreamDL cannot download it and does not work around DRM."
+  "message": "This stream is protected by DRM. Segmentum cannot download it and does not work around DRM."
  },
  "drmPageHint": {
-  "message": "The page uses DRM (EME). This stream may be protected. StreamDL tries the download. It fails when the stream is protected."
+  "message": "The page uses DRM (EME). This stream may be protected. Segmentum tries the download. It fails when the stream is protected."
  },
  "liveHint": {
   "message": "Live stream: recorded until it ends or you stop it."
@@ -201,7 +201,7 @@
   "message": "$1 left"
  },
  "emptyTab": {
-  "message": "Nothing found in this tab yet. Start the video on the page, then open StreamDL again."
+  "message": "Nothing found in this tab yet. Start the video on the page, then open Segmentum again."
  },
  "emptyAll": {
   "message": "Nothing found yet."
@@ -219,7 +219,7 @@
   "message": "The file is no longer there"
  },
  "optionsTitle": {
-  "message": "StreamDL settings"
+  "message": "Segmentum settings"
  },
  "optSaving": {
   "message": "Saving"
@@ -228,7 +228,7 @@
   "message": "Folder inside the download folder"
  },
  "optSubfolderPlaceholder": {
-  "message": "e.g. StreamDL"
+  "message": "e.g. Segmentum"
  },
  "optSubfolderHint": {
   "message": "Empty: directly in the browser's download folder."
@@ -408,7 +408,7 @@
   "message": "Sites without detection"
  },
  "optSitesOffHint": {
-  "message": "StreamDL lists nothing on these sites and their subdomains and sends no request for them. The eye button in the popup adds the site of the tab."
+  "message": "Segmentum lists nothing on these sites and their subdomains and sends no request for them. The eye button in the popup adds the site of the tab."
  },
  "optSiteInput": {
   "message": "Site, for example example.org"
@@ -504,25 +504,25 @@
   "message": "The file is not JSON: $1"
  },
  "importSchema": {
-  "message": "The file is not a StreamDL rule file ($1). Nothing was changed."
+  "message": "The file is not a Segmentum rule file ($1). Nothing was changed."
  },
  "importTooMany": {
   "message": "Too many entries (at most $1)."
  },
  "menuDownloadThis": {
-  "message": "Download this video with StreamDL"
+  "message": "Download this video with Segmentum"
  },
  "menuDownloadAll": {
   "message": "Download all videos on this page"
  },
  "menuOpenList": {
-  "message": "Open StreamDL list"
+  "message": "Open Segmentum list"
  },
  "cmdExecute": {
   "message": "Same as a click on the toolbar button"
  },
  "cmdOpenList": {
-  "message": "Open the StreamDL list"
+  "message": "Open the Segmentum list"
  },
  "cmdDownloadFirst": {
   "message": "Download the first item of this tab"
@@ -546,7 +546,7 @@
   "message": "Quick download: when the tab has exactly one item, a click downloads it with the default choices. With more items, a click opens the list. The context menu and Alt+Shift+L always open the list."
  },
  "optContextMenu": {
-  "message": "Show StreamDL in the context menu"
+  "message": "Show Segmentum in the context menu"
  },
  "optShortcuts": {
   "message": "Keyboard shortcuts"
@@ -564,7 +564,7 @@
   "message": "Open list page links in a background tab when needed"
  },
  "optListingTabHint": {
-  "message": "Only after you click \"Find video\" or \"Find all videos\", and only for a page that shows no media in its text. The page runs its scripts in a background tab for up to 15 s. Then StreamDL closes the tab."
+  "message": "Only after you click \"Find video\" or \"Find all videos\", and only for a page that shows no media in its text. The page runs its scripts in a background tab for up to 15 s. Then Segmentum closes the tab."
  },
  "listingFindDownload": {
   "message": "Find and download all ($1)"
@@ -579,7 +579,7 @@
   "message": "Show thumbnails"
  },
  "optThumbnailsHint": {
-  "message": "From the poster image or a video frame that the page already shows. StreamDL makes no request for them. They stay in memory only."
+  "message": "From the poster image or a video frame that the page already shows. Segmentum makes no request for them. They stay in memory only."
  },
  "preview": {
   "message": "Preview"
@@ -618,10 +618,10 @@
   "message": "When the browser shows that the download is complete, close this tab."
  },
  "saveGone": {
-  "message": "This file is no longer available. Start the download again in StreamDL."
+  "message": "This file is no longer available. Start the download again in Segmentum."
  },
  "optNoDownloadsApi": {
-  "message": "This browser has no downloads API. For each file, StreamDL opens a page with a link that saves it in the download folder of the browser."
+  "message": "This browser has no downloads API. For each file, Segmentum opens a page with a link that saves it in the download folder of the browser."
  },
  "keptResumable": {
   "message": "Interrupted, can resume ($1 of $2 segments, $3 kept)"
@@ -657,13 +657,13 @@
   "message": "Kept partial downloads: $1 ($2 MB)"
  },
  "siteAccessNeeded": {
-  "message": "Libre StreamDL has no access to websites. It cannot find videos until you allow it."
+  "message": "Segmentum has no access to websites. It cannot find videos until you allow it."
  },
  "siteAccessGrant": {
   "message": "Allow access to websites"
  },
  "siteAccessReload": {
-  "message": "Access granted. Reload the open pages so that StreamDL can see their videos."
+  "message": "Access granted. Reload the open pages so that Segmentum can see their videos."
  },
  "siteAccessDenied": {
   "message": "Access was not granted."
@@ -672,7 +672,7 @@
   "message": "Videos on this page"
  },
  "listingHelp": {
-  "message": "These links look like video pages. StreamDL reads a page only when you click a button."
+  "message": "These links look like video pages. Segmentum reads a page only when you click a button."
  },
  "listingFind": {
   "message": "Find video"

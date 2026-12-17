@@ -250,7 +250,7 @@ const ID = {
   Cluster: 0x1F43B675, Timestamp: 0xE7, BlockGroup: 0xA0, Block: 0xA1, BlockDuration: 0x9B,
   Cues: 0x1C53BB6B, CuePoint: 0xBB, CueTime: 0xB3, CueTrackPositions: 0xB7, CueTrack: 0xF7, CueClusterPosition: 0xF1
 };
-const APP = "Libre StreamDL";
+const APP = "Segmentum";
 const enc = new TextEncoder();
 
 type Bytes = Uint8Array<ArrayBuffer>;

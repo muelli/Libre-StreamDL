@@ -5,7 +5,7 @@ import { FileTypes } from './FileTypes';
  * This file is part of StreamDL.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
- * (unmodified upstream file; StreamDL as a whole is distributed under
+ * (unmodified upstream file; Segmentum as a whole is distributed under
  * AGPL-3.0-or-later, see COPYING)
  *
  * StreamDL is free software: you can redistribute it and/or modify

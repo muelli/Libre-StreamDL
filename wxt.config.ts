@@ -27,7 +27,7 @@
  * of the License, or (at your option) any later version.
  *
  * Section 13 of the GNU GPL v3 permits combining this file with work licensed
- * under the GNU AGPL v3. StreamDL as a whole is distributed under the GNU Affero
+ * under the GNU AGPL v3. Segmentum as a whole is distributed under the GNU Affero
  * General Public License, version 3 or later (see COPYING). The upstream parts of
  * this file remain available under the GNU GPL, version 3 or later (see
  * LICENSES/GPL-3.0-or-later.txt).
@@ -45,8 +45,8 @@ const TEST_BUILD = process.env.STREAMDL_TEST === "1";
 
 // The add-on id cannot change after the first upload to AMO.
 // `pnpm release-check` fails while the id is a placeholder.
-const GECKO_ID = "libre-streamdl@muelli.github.io";
-const HOMEPAGE = "https://github.com/muelli/Libre-StreamDL";
+const GECKO_ID = "segmentum@muelli.github.io";
+const HOMEPAGE = "https://github.com/muelli/segmentum";
 const AUTHOR = "Tobias Mueller";
 // `wxt build -b firefox --mv3`: the Firefox MV3 build (event page). Its zip must not replace the MV2 zip.
 const FIREFOX_MV3 = browser === "firefox" && process.argv.includes("--mv3");
@@ -77,7 +77,7 @@ export default defineConfig({
         keepProfileChanges: true
     },
     manifest: ({ browser, manifestVersion }) => ({
-        name: "Libre StreamDL",
+        name: "Segmentum",
         description: "Download videos and streams (HLS, DASH, files) from web pages. No DRM circumvention, no tracking.",
         // The popup and options strings are in public/_locales (en, de).
         default_locale: "en",
@@ -100,7 +100,7 @@ export default defineConfig({
             // Firefox scales the SVG for the toolbar. Chromium needs raster icons.
             default_icon: browser === "firefox" ? { "16": "icons/icon.svg", "32": "icons/icon.svg" }
                 : { "16": "icons/icon-16.png", "32": "icons/icon-32.png", "48": "icons/icon-48.png" },
-            default_title: "Libre StreamDL"
+            default_title: "Segmentum"
         },
         // PERMISSIONS.md gives the reason for each permission.
         permissions: [

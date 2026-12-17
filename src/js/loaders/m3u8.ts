@@ -27,7 +27,7 @@
  * of the License, or (at your option) any later version.
  *
  * Section 13 of the GNU GPL v3 permits combining this file with work licensed
- * under the GNU AGPL v3. StreamDL as a whole is distributed under the GNU Affero
+ * under the GNU AGPL v3. Segmentum as a whole is distributed under the GNU Affero
  * General Public License, version 3 or later (see COPYING). The upstream parts of
  * this file remain available under the GNU GPL, version 3 or later (see
  * LICENSES/GPL-3.0-or-later.txt).
@@ -413,7 +413,7 @@ export class M3U8Loader extends Loader {
   async start() {
     if (this.protectedTracks.has(this.videoTrack) || (this.audioTrack && this.protectedTracks.has(this.audioTrack))) {
       Log(LogType.WARN, "#m3u8", "the chosen track is protected (SAMPLE-AES / DRM): not downloaded");
-      this.interruptDownload("Protected by DRM, cannot be downloaded (SAMPLE-AES or a DRM key format). StreamDL does not work around DRM.");
+      this.interruptDownload("Protected by DRM, cannot be downloaded (SAMPLE-AES or a DRM key format). Segmentum does not work around DRM.");
       return;
     }
     if (this.liveSources().length > 0) {
