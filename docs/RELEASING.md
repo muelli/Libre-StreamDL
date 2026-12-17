@@ -44,7 +44,7 @@ unset SEGMENTUM_SEED AMO_JWT_ISSUER AMO_JWT_SECRET
 
 1. Write the CHANGELOG section `## <version>` with the part `### Release notes (for AMO "Release notes")`.
    Change `version` in `package.json`. Run `pnpm release-check` after `pnpm zip`.
-2. Commit, then `git tag v<version>` and `git push origin v<version>`.
+2. Commit, then `git tag v<version>` and `git push github v<version>`.
 3. Watch the run. When `amo` is on, the new version goes to the review queue of Mozilla.
 
 ## The first AMO submission
