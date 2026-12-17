@@ -749,7 +749,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ------------------------------------------------------------------------------
-vite-plugin-node-polyfills 0.25.0 (MIT)
+vite-plugin-node-polyfills 0.28.0 (MIT)
 Buffer/global shims
 https://github.com/davidmyersdev/vite-plugin-node-polyfills
 ------------------------------------------------------------------------------
