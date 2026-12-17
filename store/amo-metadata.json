@@ -20,17 +20,7 @@
     ]
   },
   "tags": [
-    "download",
-    "video",
-    "stream",
-    "hls",
-    "m3u8",
-    "dash",
-    "mpd",
-    "downloader",
-    "media",
-    "mp4",
-    "mkv"
+    "download"
   ],
   "homepage": {
     "en-US": "https://github.com/muelli/segmentum",

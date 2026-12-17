@@ -7,7 +7,7 @@ policy (`PRIVACY.md`), and gives it to `web-ext sign --amo-metadata`. See [docs/
 | Field in the file | Content |
 |---|---|
 | `name`, `summary`, `description` | English (`en-US`) and German (`de`). Name 50, summary 250 characters at most |
-| `categories`, `tags` | Download Management; Photos, Music & Videos; 11 tags |
+| `categories`, `tags` | Download Management; Photos, Music & Videos; tag `download` (AMO accepts only tags from its own fixed list; the API refused the other ten we tried) |
 | `homepage`, `support_url` | the repository and its issue tracker |
 | `version.custom_license` | AGPL-3.0-or-later (AMO has no ready-made AGPL entry, so the text names the licence and links to it) |
 | `version.approval_notes` | notes for the AMO reviewers (build steps, permissions, test stream) |
