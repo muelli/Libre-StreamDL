@@ -3,7 +3,7 @@
 This fork restarts versioning at 0.1.0 (new add-on id; upstream StreamDL by Hari Saksena was at 1.3.1 when it was
 forked). Dates are release-preparation dates.
 
-## 0.1.0 (unreleased, prepared 2026-12-05)
+## 0.1.0 (2026-12-17)
 
 First release of the fork. Licence: AGPL-3.0-or-later for the whole (upstream parts stay GPL-3.0-or-later).
 
@@ -12,7 +12,7 @@ First release of the fork. Licence: AGPL-3.0-or-later for the whole (upstream pa
 First release of Segmentum, a fork of StreamDL. Downloads HLS (.m3u8) and DASH (.mpd) streams and plain video/audio files from
 web pages and saves them as MP4 or MKV, or as audio only (.m4a, .mp3, .mka), also long videos, without holding them
 in memory. Picks quality, audio track and subtitles (embedded in the file); AES-128 encrypted HLS (key in the playlist) and live recording (HLS and DASH)
-supported. Download history is kept on your device, and downloads interrupted by a restart continue where they stopped. DRM-protected streams are only marked, never downloaded. No data collection, no remote requests besides
+supported. Download history is kept on your device, and downloads interrupted by a restart continue where they stopped. Each item shows its type (HLS, DASH or file), a thumbnail and the title of the page as file name. On list pages, one button finds and downloads all videos. DRM-protected streams are only marked, never downloaded. No data collection, no remote requests besides
 the media you download.
 
 ### Release automation
