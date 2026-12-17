@@ -1,13 +1,13 @@
-# Licences in StreamDL
+# Licences in Segmentum
 
-## StreamDL itself
+## Segmentum itself
 
 | Part | Licence | Text |
 |---|---|---|
-| StreamDL as a whole (combined work), all files written for this fork | AGPL-3.0-or-later | `../COPYING`, `AGPL-3.0-or-later.txt` |
+| Segmentum as a whole (combined work), all files written for this fork | AGPL-3.0-or-later | `../COPYING`, `AGPL-3.0-or-later.txt` |
 | Files from the original StreamDL by Hari Saksena (copyright lines "Hari Saksena" / "cognizance"), as far as not modified | GPL-3.0-or-later | `GPL-3.0-or-later.txt` |
 | Our modifications in those files | AGPL-3.0-or-later | |
-| Icon (`public/icons/icon.svg`, PNGs rendered from it) | upstream StreamDL, GPL-3.0-or-later | |
+| Icon (`public/icons/icon.svg`, PNGs rendered from it) | written for Segmentum, AGPL-3.0-or-later | |
 
 Every source file carries an `SPDX-License-Identifier`: `AGPL-3.0-or-later` (ours), `GPL-3.0-or-later AND
 AGPL-3.0-or-later` (upstream file with our modifications; the upstream notice is kept verbatim, followed by a note

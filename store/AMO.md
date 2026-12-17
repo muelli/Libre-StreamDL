@@ -6,9 +6,9 @@ Text to paste into the AMO developer hub when submitting. Fields marked TODO nee
 
 | Field | Value |
 |---|---|
-| Name | Libre StreamDL (slug `libre-streamdl`; distinct from the original "StreamDL" listing) |
-| Add-on URL (slug) | TODO, e.g. `streamdl-fork` (`streamdl` is taken by upstream) |
-| Add-on id | `libre-streamdl@muelli.github.io` (permanent) |
+| Name | Segmentum (slug `segmentum`) |
+| Add-on URL (slug) | `segmentum` |
+| Add-on id | `segmentum@muelli.github.io` (permanent) |
 | Version | 0.1.0 |
 | Categories (Firefox) | Download Management; Photos, Music & Videos |
 | Tags | download, video, stream, hls, m3u8, dash, mpd, downloader, media, mp4, mkv |
@@ -19,7 +19,7 @@ Text to paste into the AMO developer hub when submitting. Fields marked TODO nee
 | Support e-mail | TODO (optional) |
 | Firefox for Android | tick only after the phone checklist in docs/ANDROID.md passed (code is prepared, not tried on a phone) |
 | Requires payment / experimental | no / no |
-| Source code upload | yes: `.output/streamdl-0.1.0-sources.zip` (Vite/WXT bundling; see BUILD.md) |
+| Source code upload | yes: `.output/segmentum-0.1.0-sources.zip` (Vite/WXT bundling; see BUILD.md) |
 
 ## Summary (EN, max. 250 characters)
 
@@ -33,7 +33,7 @@ Dateien. Qualität, Tonspur und Untertitel wählbar, Live-Aufnahme. Kein Trackin
 
 ## Description (EN)
 
-Libre StreamDL detects the media a web page loads (HLS playlists, DASH manifests, MP4/WebM/MP3 and other files, also
+Segmentum detects the media a web page loads (HLS playlists, DASH manifests, MP4/WebM/MP3 and other files, also
 `<video>` and `<audio>` elements and links to media files) and lists them per tab in the toolbar popup. One click
 saves a video as a single MP4 or MKV file, or only its sound.
 
@@ -65,16 +65,17 @@ saves a video as a single MP4 or MKV file, or only its sound.
 **Permissions**
 - Access your data for all websites: to see which media files pages load and to download them from their servers.
 - Downloads: to save the finished file and show it.
-- Context menu (no prompt): "Download this video", "Download all videos on this page" and "Open StreamDL list" when
+- Context menu (no prompt): "Download this video", "Download all videos on this page" and "Open Segmentum list" when
   you right-click a page, a video or a link. Can be switched off in the options.
 
 Please respect copyright and the terms of the sites you use; download only what you are allowed to.
 
-Based on StreamDL by Hari Saksena (Antiquete). Source code and bug reports: https://github.com/muelli/Libre-StreamDL.
+Origin: a fork of StreamDL by Hari Saksena (Antiquete), GPL-3.0-or-later, https://gitlab.com/Antiquete/streamdl.
+Source code and bug reports: https://github.com/muelli/segmentum.
 
 ## Beschreibung (DE)
 
-Libre StreamDL erkennt die Medien, die eine Webseite lädt (HLS-Playlists, DASH-Manifeste, MP4/WebM/MP3 und andere Dateien,
+Segmentum erkennt die Medien, die eine Webseite lädt (HLS-Playlists, DASH-Manifeste, MP4/WebM/MP3 und andere Dateien,
 auch `<video>`- und `<audio>`-Elemente und Links auf Mediendateien) und listet sie pro Tab im Popup der
 Symbolleiste. Ein Klick speichert ein Video als eine MP4- oder MKV-Datei oder nur seinen Ton.
 
@@ -110,11 +111,12 @@ Symbolleiste. Ein Klick speichert ein Video als eine MP4- oder MKV-Datei oder nu
   Servern herunterzuladen.
 - Downloads: um die fertige Datei zu speichern und anzuzeigen.
 - Kontextmenü (ohne Abfrage): „Dieses Video herunterladen“, „Alle Videos dieser Seite herunterladen“ und
-  „StreamDL-Liste öffnen“ beim Rechtsklick auf eine Seite, ein Video oder einen Link. In den Einstellungen abschaltbar.
+  „Segmentum-Liste öffnen“ beim Rechtsklick auf eine Seite, ein Video oder einen Link. In den Einstellungen abschaltbar.
 
 Bitte beachten Sie Urheberrecht und Nutzungsbedingungen der Seiten; laden Sie nur herunter, was Sie dürfen.
 
-Basiert auf StreamDL von Hari Saksena (Antiquete). Quellcode und Fehlermeldungen: https://github.com/muelli/Libre-StreamDL.
+Herkunft: ein Fork von StreamDL von Hari Saksena (Antiquete), GPL-3.0-or-later, https://gitlab.com/Antiquete/streamdl.
+Quellcode und Fehlermeldungen: https://github.com/muelli/segmentum.
 
 ## Release notes 0.1.0
 

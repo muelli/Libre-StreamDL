@@ -1,6 +1,6 @@
 # Privacy policy
 
-StreamDL (this fork, version 0.1.0 and later) collects no data, has no telemetry, no analytics, no crash reporting,
+Segmentum (this fork, version 0.1.0 and later) collects no data, has no telemetry, no analytics, no crash reporting,
 no accounts, no ads and no server of its own. Nothing about you, your browsing or your downloads leaves your computer
 through the extension except the requests to the websites' own media servers listed below.
 
@@ -54,7 +54,7 @@ has itself referenced or loaded, or to an address that you typed in "Download fr
 | Live playlists re-read every few seconds | only while you record a live stream | the media server |
 | List pages: a `GET` of a page that a link of the current page points to (same site, at most 2 MB, 2 at a time) to look for media in its text | only when you click "Find video" (that page) or "Find all videos" (the pages of the list); never when the popup opens or the page loads | the site of the page you look at, with the browser's cookies |
 | List pages, background tab: the page of a link opens in a background tab (it loads like a normal page: its scripts, images and trackers run, with the cookies of the browser) when its text shows no media, for at most 15 s, then the tab closes. Option "Open list page links in a background tab when needed" (default on) | only after you click "Find video", "Find all videos" or "Find and download all"; never when the popup opens or the page loads | the site of the page you look at, and what that page loads |
-| "Download from URL": a `HEAD` request (else the first byte) for the type of an address without a media extension, then the same requests as above | only for the http/https addresses that you type or paste, or the link or element that you right-click with "Download this video with StreamDL" when the page has no item for it | the server of that address, with the Referer that you give (or none; from the context menu: the page) |
+| "Download from URL": a `HEAD` request (else the first byte) for the type of an address without a media extension, then the same requests as above | only for the http/https addresses that you type or paste, or the link or element that you right-click with "Download this video with Segmentum" when the page has no item for it | the server of that address, with the Referer that you give (or none; from the context menu: the page) |
 
 These requests carry the page as `Referer` (as the page's own player would) and the browser's cookies for that media
 host (`credentials: "include"`), so that downloads work where the page requires a login. The extension does not read,
@@ -77,4 +77,4 @@ extension's own background page, nowhere else.
 
 ## Contact
 
-Contact and issue tracker of this fork: https://github.com/muelli/Libre-StreamDL/issues
+Contact and issue tracker of this fork: https://github.com/muelli/segmentum/issues

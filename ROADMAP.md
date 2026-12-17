@@ -84,7 +84,7 @@ that passes unattended; a step is not done before that.
   JSON export/import with a strict check. Tests: `tests/test_streamdl.py --only-rules`, `tests/test_firefox.py --fmt detect`. (2026-12-07)
 - [x] Toolbar button, context menu, keyboard shortcuts (Video DownloadHelper parity): option "quick download" (one
   item: a click downloads it), context menu "Download this video" / "Download all videos on this page" / "Open
-  StreamDL list" (setting to hide it, new permission `contextMenus`), shortcuts Alt+Shift+S/L/D/P. A notification
+  Segmentum list" (setting to hide it, new permission `contextMenus`), shortcuts Alt+Shift+S/L/D/P. A notification
   when a download completes is out of scope (no `notifications` permission). Tests: `tests/test_streamdl.py
   --only-actions`, `tests/test_firefox.py --fmt control`. (2026-12-08)
 - [x] Thumbnails and preview (Video DownloadHelper parity): poster or `og:image` only from the browser cache, else a

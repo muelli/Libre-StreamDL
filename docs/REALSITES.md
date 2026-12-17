@@ -1,4 +1,4 @@
-# StreamDL on real sites
+# Segmentum on real sites
 
 Run on 2026-12-07 with `tests/isolated.sh tests/test_realsites.py` (Chromium test build, Playwright Chromium,
 headless). Only free or public test content; one page load and one short download for each site (lowest quality,

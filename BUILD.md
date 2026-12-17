@@ -1,7 +1,7 @@
-# Building StreamDL from source
+# Building Segmentum from source
 
 These are the exact steps to rebuild the Firefox extension from the source archive
-(`streamdl-<version>-sources.zip`) or a git checkout. They are written for AMO reviewers and anyone checking that the
+(`segmentum-<version>-sources.zip`) or a git checkout. They are written for AMO reviewers and anyone checking that the
 uploaded `.xpi`/`.zip` matches the sources.
 
 ## Requirements
@@ -27,8 +27,8 @@ Output:
 | Path | What |
 |---|---|
 | `.output/firefox-mv2/` | the unpacked extension (load it in `about:debugging` > This Firefox > Load Temporary Add-on > `manifest.json`) |
-| `.output/streamdl-<version>-firefox.zip` | the file uploaded to AMO |
-| `.output/streamdl-<version>-sources.zip` | the source archive uploaded to AMO with it |
+| `.output/segmentum-<version>-firefox.zip` | the file uploaded to AMO |
+| `.output/segmentum-<version>-sources.zip` | the source archive uploaded to AMO with it |
 
 `pnpm build` builds `.output/firefox-mv2/` without zipping. The code is bundled by Vite (through WXT) but **not
 minified** (`build.minify: false` in `wxt.config.ts`), so the shipped files can be read and diffed directly.
@@ -43,7 +43,7 @@ COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm@10.34.9 zip
 ## Compare with the uploaded add-on
 
 ```bash
-# uploaded.zip = the file downloaded from AMO (or .output/streamdl-<version>-firefox.zip)
+# uploaded.zip = the file downloaded from AMO (or .output/segmentum-<version>-firefox.zip)
 mkdir uploaded && (cd uploaded && unzip -q ../uploaded.zip)
 diff -r uploaded .output/firefox-mv2 && echo identical
 ```
@@ -53,7 +53,7 @@ diff -r uploaded .output/firefox-mv2 && echo identical
 The build is reproducible: the same sources and lockfile give byte-identical files in `.output/firefox-mv2`, also in
 another directory (absolute paths in the unminified bundle's `//#region` comments are made relative by a small plugin
 in `wxt.config.ts`). `scripts/verify-reproducible.sh` checks it: it unpacks the sources zip into a fresh directory
-(default `$HOME/.cache/streamdl-repro`), installs, builds, and compares the SHA-256 of every file with the local
+(default `$HOME/.cache/segmentum-repro`), installs, builds, and compares the SHA-256 of every file with the local
 build and with the files inside the extension zip. Checked for 0.1.0 (26 files identical). The zip containers
 themselves may differ in timestamps; compare the unpacked files.
 
@@ -71,7 +71,7 @@ sources (see `LICENSES/THIRD-PARTY.md`). No package is used only as minified cod
 
 - Chromium (MV3, not on AMO): `pnpm build:chrome` / `pnpm zip:chrome` -> `.output/chrome-mv3/`.
 - Firefox MV3 (event page, not the AMO upload): `pnpm build:firefox-mv3` / `pnpm zip:firefox-mv3` ->
-  `.output/firefox-mv3/` and `streamdl-<version>-firefox-mv3.zip`. Reproducibility:
+  `.output/firefox-mv3/` and `segmentum-<version>-firefox-mv3.zip`. Reproducibility:
   `scripts/verify-reproducible.sh <dir> firefox-mv3` (after `pnpm zip:firefox-mv3`). Lint: `pnpm lint:amo:mv3`.
 - Test builds: `./build-chrome.sh` (Chromium, into `.output/chrome-mv3/`, which `tests/test_streamdl.py` loads) and
   `./build-chrome.sh firefox` (into `.output-test/firefox-mv2/`, which `tests/test_firefox.py` makes and loads) and

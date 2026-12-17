@@ -35,7 +35,7 @@ Source: MDN browser-compat-data 8.1.12 (npm `@mdn/browser-compat-data`, `webexte
 | `runtime.openOptionsPage` | yes (57) | the gear button in the popup; the options open in a tab (`open_in_tab`) |
 | `i18n.getUILanguage` | yes | used, with a fallback to `navigator.language` |
 | `browserAction` `setBadgeText`, `setBadgeBackgroundColor`, `setPopup`, `getPopup`, `onClicked`, `openPopup` | yes (79) | used. Android shows the button in the main menu, not in a toolbar. |
-| `contextMenus` / `menus` | **no** | `setupMenus` makes no entry; the setting "Show StreamDL in the context menu" hides. "Download all videos on this page" stays in the popup. |
+| `contextMenus` / `menus` | **no** | `setupMenus` makes no entry; the setting "Show Segmentum in the context menu" hides. "Download all videos on this page" stays in the popup. |
 | `commands` (keyboard shortcuts) | **no** | no listener; the shortcut list and its button in the options hide |
 | `windows.create` | **no** | "open the list" without a user action opens `popup.html?tab=<id>` in a tab instead of a small window |
 | `downloads` (all functions) | **no** (removed in 79: Fennec only). In Firefox 162 the namespace exists, but its functions are stubs (see below). | see "Saving files" below |
@@ -102,7 +102,7 @@ the debugger socket (`adb forward`, Firefox remote debugging protocol).
 |---|---|
 | Start, `__streamdl.caps()` | no error. `contextMenus`, `commands`, `windows` false. `downloads`: the namespace is there but a stub, see above; now counted as missing. |
 | Detection of a `<video src>` mp4 | works; the main menu entry shows the badge "1"; "This tab" shows the item (so `tabs.query({active, currentWindow})` is right on Android) |
-| Popup (opened from main menu, Extensions, StreamDL) | a full screen page; fits the width, no sideways scrolling, tabs "This tab / All / Downloads / History" in one row, buttons large |
+| Popup (opened from main menu, Extensions, Segmentum) | a full screen page; fits the width, no sideways scrolling, tabs "This tab / All / Downloads / History" in one row, buttons large |
 | Options (gear button) | open in a tab; fit the width; hint "no downloads API" shows; no context menu or shortcut setting |
 | Plain mp4 download (625 kB) | with the probe: save tab opens, "Save file" opens the Firefox dialog "Download file?", the file is in `/sdcard/Download`, byte for byte the same as the source; closing the tab completes the item and writes the history entry |
 | HLS download (one TS segment, mp4 output) | remux works in the engine; the saved file is h264 + aac, 6 s (ffprobe) |
@@ -139,15 +139,15 @@ Checks, each with the expected result:
 
 | # | Step | Expected |
 |---|---|---|
-| 1 | Main menu, Add-ons: StreamDL is there; open the background console in `about:debugging` and run `__streamdl.caps()` (test build) | no error at start; `contextMenus`, `commands`, `windows` false. Note the value of `downloads`. |
-| 2 | Open a page with a video (for example a media.ccc.de talk, Wikimedia Commons file page) and play it | the StreamDL entry in the main menu shows a badge with the number of items |
-| 3 | Tap StreamDL in the main menu | the list opens; it fits the screen width, no sideways scrolling, buttons easy to tap; "This tab" shows the page's items (if it shows nothing, note what "All" shows) |
+| 1 | Main menu, Add-ons: Segmentum is there; open the background console in `about:debugging` and run `__streamdl.caps()` (test build) | no error at start; `contextMenus`, `commands`, `windows` false. Note the value of `downloads`. |
+| 2 | Open a page with a video (for example a media.ccc.de talk, Wikimedia Commons file page) and play it | the Segmentum entry in the main menu shows a badge with the number of items |
+| 3 | Tap Segmentum in the main menu | the list opens; it fits the screen width, no sideways scrolling, buttons easy to tap; "This tab" shows the page's items (if it shows nothing, note what "All" shows) |
 | 4 | Change quality, audio and output pickers; tap Preview | the pickers open the Android chooser; the preview plays inside the list |
 | 5 | Tap Download on a short video (under 50 MB) | progress, speed and time left update; at the end either the browser downloads the file directly (`downloads` true) or a tab "Save the file" opens |
 | 6 | On the save page tap "Save file" | Firefox shows its download message; the file is in the Downloads folder with the shown name and plays in a video player; close the tab: the item is "Completed" |
 | 7 | Start a download, close the save tab without tapping | the item is "Failed" with "the save page was closed"; Retry works |
 | 8 | Options (gear button) | settings fit the screen; no context menu switch, no shortcut list; the hint about the missing downloads API shows when `downloads` is false |
-| 9 | Option "A click on the toolbar button: Downloads the only item", page with one video, tap StreamDL in the menu | the download starts without the list |
+| 9 | Option "A click on the toolbar button: Downloads the only item", page with one video, tap Segmentum in the menu | the download starts without the list |
 | 10 | History view | entries listed; no "Show file"/"Open" when the API is missing; "Download again" works |
 | 11 | Memory: on a phone with 3-4 GB RAM, download a 300-500 MB stream; watch `about:memory` or Android "Running services" | the download completes; Firefox is not killed; note the peak memory |
 | 12 | During a long download, switch to another app for 2 minutes, then come back | the download continues, or the item shows "Interrupted" with Retry (no silent loss) |

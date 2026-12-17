@@ -7,12 +7,12 @@
 -->
 # Per-site rules
 
-Most sites need no rule: StreamDL finds what the page plays on the network and in the page. A rule helps when a site
+Most sites need no rule: Segmentum finds what the page plays on the network and in the page. A rule helps when a site
 has a better title than its tab title, offers one video in many files, links media without a media extension,
 shows previews that are not videos, or wants a different Referer.
 
 Rules are data in [`src/sites.ts`](../src/sites.ts) (array `SITES`): strings and regular expressions, no code for a
-site. They ship with the extension. StreamDL never fetches rules or code from a server.
+site. They ship with the extension. Segmentum never fetches rules or code from a server.
 
 `src/siterules.ts` is a different list: it maps responses (Content-Type, URL) to a loader. Do not put site rules there.
 
@@ -26,7 +26,7 @@ site. They ship with the extension. StreamDL never fetches rules or code from a 
   meta: ["og:platform", "PeerTube"],   // instead of hosts: a meta tag (name or property, content) on any host
   referer: "origin",                   // Referer of our media requests: "page" (default), "origin", "none"
   include: ["/stream/\\d+$"],          // links that are media without a media extension
-  ignore: ["/previews/"],              // media URLs that are never listed or requested by StreamDL
+  ignore: ["/previews/"],              // media URLs that are never listed or requested by Segmentum
   title: { selector: "h1.title", meta: "og:title", strip: " \\| Example$" },
   group: { key: "/video/(\\d+)/", label: "/(\\d+p)\\.mp4$" },
   maxLinks: 500,                       // more media links for list pages (default 30)
@@ -51,7 +51,7 @@ never matches; it does not break detection.
 | `meta` | content script | matches `<meta name=...>` or `<meta property=...>` of the page; for software on many hosts |
 | `referer` | engine requests | `origin` sends only `https://host/`; `none` sends no Referer |
 | `include` | link scan | links whose URL matches are reported as media; the size check (HEAD) drops web pages |
-| `ignore` | link scan, media elements, network | the URL is never listed or requested by StreamDL |
+| `ignore` | link scan, media elements, network | the URL is never listed or requested by Segmentum |
 | `title` | file name `{title}` | text of the first element of `selector`, else the meta content; `strip` removes matches |
 | `group.key` | plain files | files of one tab whose URLs give the same key (all capture groups) are one item; each file is one quality |
 | `group.label` | plain files | the first capture group names the quality; without it the height and type in the URL, else the file name |
@@ -62,7 +62,7 @@ never matches; it does not break detection.
 ## List pages
 
 A page can link to video pages instead of showing media (channel, playlist, search, gallery). The popup then shows
-"Videos on this page". StreamDL reads a linked page only when you click "Find video" or "Find all videos".
+"Videos on this page". Segmentum reads a linked page only when you click "Find video" or "Find all videos".
 
 Without a rule, a link is an entry when it is on the same site (same host without `www.`, or a host of the rule), it is
 not a media file, not the page itself, and one of these is true: its path or query looks like a video page (`/watch`,
@@ -74,7 +74,7 @@ On a fetched page the media come from: `og:video`, `twitter:player:stream` (only
 type, an embed page does not count), `<video>`, `<audio>`, `<source>`, JSON-LD `contentUrl`, the `links.media`
 patterns, and every media URL (`.m3u8`, `.mpd`, `.mp4`, `.webm`, `.mp3`, ...) in the page text, also in JSON. The name
 of the items is the rule title (`title.meta`), else `og:title`, `twitter:title`, JSON-LD name, or `<title>`.
-StreamDL does not run the scripts of that page. A page that has no media in its text opens in a background tab (see README); a player that starts only on a click gives "nothing found".
+Segmentum does not run the scripts of that page. A page that has no media in its text opens in a background tab (see README); a player that starts only on a click gives "nothing found".
 
 File names: for an item of an open tab the name of the video is the rule title, else JSON-LD name, `meta name=title`,
 `og:title`, `twitter:title`, or the tab title. A counter like "(3) " and the site name at the end (` - YouTube`; the site
@@ -95,7 +95,7 @@ Check a rule with `tests/test_streamdl.py --only-listing` (the test rule `test-l
 Group keys apply to the URL without query and fragment. Video and audio files never share an item, even with the
 same key. Two files with the same file name in one group are one file (mirrors).
 
-Without a rule StreamDL still groups the `<source>` list of one `<video>` (each source is a quality, named by its
+Without a rule Segmentum still groups the `<source>` list of one `<video>` (each source is a quality, named by its
 `title`, `label`, `data-transcodekey` or `data-height` and its type), and it lists a file only once when it is seen as a
 link and as a redirected request.
 

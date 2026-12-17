@@ -2,7 +2,7 @@
   <img src="./public/icons/icon.svg" alt="" width="96">
 </p>
 
-# StreamDL
+# Segmentum
 
 A browser extension that finds the videos and streams a web page plays and saves them as files: HLS (`.m3u8`), DASH
 (`.mpd`) and plain video/audio files, remuxed to MP4 or MKV, or saved as audio only. Free software (AGPL-3.0-or-later), no tracking, no remote
@@ -12,7 +12,13 @@ This is a fork of [StreamDL by Hari Saksena (Antiquete)](https://gitlab.com/Anti
 extended into a free alternative to Video DownloadHelper. Firefox (MV2) is the release target on addons.mozilla.org;
 a Chromium (MV3) build and a Firefox MV3 build (event page) exist and are tested the same way.
 
-Homepage, repository and issue tracker: https://github.com/muelli/Libre-StreamDL
+Homepage, repository and issue tracker: https://github.com/muelli/segmentum
+
+## Origin
+
+Segmentum is a fork of StreamDL by Hari Saksena (Antiquete), <https://gitlab.com/Antiquete/streamdl>, which is
+GPL-3.0-or-later. The name and the logo of StreamDL are not used here. The upstream copyright and licence notices stay
+in the files that come from it.
 
 ## Features
 
@@ -33,7 +39,7 @@ Homepage, repository and issue tracker: https://github.com/muelli/Libre-StreamDL
 | List pages | the popup lists the links of a page that look like video pages (same site; thumbnail, `/watch` or `/video/` path, site rule patterns; at most 200). A click on "Find video" or "Find all videos" reads those pages (2 at a time) and adds the media that they contain as items; a page without media in its text opens in a background tab (at most 1 at a time, closed after at most 15 s). "Find and download all (N)" also starts the downloads of what it finds (the limit of parallel downloads applies). Nothing is read before the click |
 | Popup | this tab / all / downloads; a type badge before each name (`HLS`, `DASH`, or the container of a plain file: `MP4`, `WEBM`, `MP3` ...; `FILE` when unknown; tooltip with the description) next to the DRM and LIVE tags; quality, audio and subtitle choice; output format, audio only, "Merge into one file" or "Keep separate" (disabled when sound and picture are in one track) (the name shows the final extension); progress in bytes and time with speed and time left; pause, resume, cancel, remove, retry with the error cause; rename; copy/open URL; select items and download or remove the selected ones; "download all videos on this page" (only the links that the page shows, no crawling); clear; light/dark; English, German |
 | Thumbnails, preview | a small picture left of each title: the `<video poster>`, `og:image` or `twitter:image` only when the page already loaded it (read from the browser cache, no new request), else one frame of the playing video (also from MSE players); a black, one-colour or transparent picture is never used, then there is no thumbnail; in memory only, option "Show thumbnails". "Preview" in the popup: the first segment of the chosen quality (DASH: init and first segment, a file: its first 2 MB), remuxed to an MP4 of at most 10 s and 8 MB in memory, plays muted in the popup; AES-128 decrypted; no preview for DRM |
-| Toolbar, menu, keys | badge with the number of items; option "quick download": a click on the toolbar button downloads the only item of the tab with the default choices (more items: the list opens); context menu on pages, videos, audio and links: "Download this video with StreamDL" (an unknown link goes the "Download from URL" way), "Download all videos on this page", "Open StreamDL list" (also on the toolbar button), can be switched off; keyboard shortcuts (table below) |
+| Toolbar, menu, keys | badge with the number of items; option "quick download": a click on the toolbar button downloads the only item of the tab with the default choices (more items: the list opens); context menu on pages, videos, audio and links: "Download this video with Segmentum" (an unknown link goes the "Download from URL" way), "Download all videos on this page", "Open Segmentum list" (also on the toolbar button), can be switched off; keyboard shortcuts (table below) |
 | Options | folder inside the download folder, ask where to save, file name template (`{title}` `{name}` `{host}` `{date}`), output format (MP4/MKV), separate video and audio tracks (merge or keep separate), parallel downloads, connections per download, live recordings from the window start, minimum size, media links on/off, toolbar click, context menu on/off, theme |
 | DRM | **never circumvented.** Certain: the manifest shows protection (DASH ContentProtection, HLS SAMPLE-AES / FairPlay / Widevine / PlayReady key formats): the track has the tag "DRM" with a tooltip, nothing is fetched, and the Download button stays usable: the click shows "Protected by DRM, cannot be downloaded". A guess: the page uses EME (MediaKeys or an `encrypted` event) but the manifest shows no protection: the stream of a page with EME (HLS or DASH, not plain files) has the soft tag "may be DRM", and the download is tried. When it fails, the error says that the page uses DRM, so the stream may be protected. The guess is per tab (a blob player hides which manifest it plays), so it can mark a clear stream |
 | Privacy | no data collection, no telemetry, no requests except to the media servers of the page (see [PRIVACY.md](PRIVACY.md)) |
@@ -69,7 +75,7 @@ has a button for these settings.
 - Sites that build their streams in script (JSON player configs, `data:` URLs) are only found when the player
   requests a playlist or file over the network.
 - "Download all videos on this page" uses only media links that the page itself shows. List pages that link to
-  video pages (channels, playlists, search results) get a section "Videos on this page" in the popup. StreamDL reads
+  video pages (channels, playlists, search results) get a section "Videos on this page" in the popup. Segmentum reads
   a linked page only when you click "Find video", "Find all videos" or "Find and download all" (2 at a time, same
   site). A page that has no media in its text is opened in a background tab (it runs its scripts for at most 15 s,
   then the tab closes; option "Open list page links in a background tab when needed"). Players that start only on
@@ -94,9 +100,9 @@ has a button for these settings.
 ```bash
 corepack enable
 pnpm install --frozen-lockfile
-pnpm zip            # Firefox: .output/firefox-mv2, streamdl-<version>-firefox.zip, streamdl-<version>-sources.zip
+pnpm zip            # Firefox: .output/firefox-mv2, segmentum-<version>-firefox.zip, segmentum-<version>-sources.zip
 pnpm build:chrome   # Chromium: .output/chrome-mv3
-pnpm zip:firefox-mv3  # Firefox MV3: .output/firefox-mv3, streamdl-<version>-firefox-mv3.zip
+pnpm zip:firefox-mv3  # Firefox MV3: .output/firefox-mv3, segmentum-<version>-firefox-mv3.zip
 ```
 
 Node.js 22 and pnpm 10 (pinned in `package.json`). Details, reproducibility check and the AMO source upload:
@@ -145,7 +151,7 @@ results and the gaps to Video DownloadHelper are in [docs/REALSITES.md](docs/REA
 
 ## License
 
-StreamDL as a whole is distributed under the **GNU Affero General Public License, version 3 or later**
+Segmentum as a whole is distributed under the **GNU Affero General Public License, version 3 or later**
 ([COPYING](COPYING)). Files from the original StreamDL keep Hari Saksena's copyright and their GNU GPL v3-or-later
 notice (text in [LICENSES/GPL-3.0-or-later.txt](LICENSES/GPL-3.0-or-later.txt)); our modifications to them and our
 own files are AGPL-3.0-or-later. Combining GPLv3 and AGPLv3 code is permitted by section 13 of both licences. Each
@@ -158,7 +164,7 @@ extension as `THIRD-PARTY-NOTICES.txt`.
 ## Credits
 
 - **Hari Saksena (Antiquete)** wrote StreamDL, on which this is based: detection, loaders, the download/segment
-  worker design and the original UI and icon. Upstream: <https://gitlab.com/Antiquete/streamdl>.
+  worker design and the original UI. The upstream icon is no longer used. Upstream: <https://gitlab.com/Antiquete/streamdl>.
 - Video DownloadHelper served as the model for the feature set and user experience. No Video DownloadHelper code is
   included; code from the former CC0-licensed Video DownloadHelper repository may be reused in the future, with a
   provenance note in the file.

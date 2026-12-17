@@ -9,11 +9,17 @@ First release of the fork. Licence: AGPL-3.0-or-later for the whole (upstream pa
 
 ### Release notes (for AMO "Release notes")
 
-First release of this StreamDL fork. Downloads HLS (.m3u8) and DASH (.mpd) streams and plain video/audio files from
+First release of Segmentum, a fork of StreamDL. Downloads HLS (.m3u8) and DASH (.mpd) streams and plain video/audio files from
 web pages and saves them as MP4 or MKV, or as audio only (.m4a, .mp3, .mka), also long videos, without holding them
 in memory. Picks quality, audio track and subtitles (embedded in the file); AES-128 encrypted HLS (key in the playlist) and live recording (HLS and DASH)
 supported. Download history is kept on your device, and downloads interrupted by a restart continue where they stopped. DRM-protected streams are only marked, never downloaded. No data collection, no remote requests besides
 the media you download.
+
+### Renamed
+- The project is now called Segmentum (before: Libre StreamDL). New repository address
+  https://github.com/muelli/segmentum, new add-on id `segmentum@muelli.github.io`, new zip names (`segmentum-<version>-*.zip`),
+  new icon (the upstream logo is no longer used). The rules export file is now `segmentum-rules.json`; files exported
+  earlier still import. Origin: a fork of StreamDL by Hari Saksena (Antiquete), GPL-3.0-or-later.
 
 ### Added
 - DASH (`.mpd`): SegmentTemplate (`$Number$`, `$Time$`, `$Bandwidth$`), SegmentTimeline, SegmentList, SegmentBase
