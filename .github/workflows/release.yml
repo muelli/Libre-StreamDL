@@ -150,8 +150,10 @@ jobs:
         run: |
           node scripts/seed.mjs check
           node scripts/seed.mjs amo-decrypt
+      # A listed version waits for human review at Mozilla, so the job must not wait for the approval (timeout 0).
       - name: Submit to AMO (listed)
         run: |
           npx --yes web-ext@8 sign --channel=listed --source-dir firefox-mv2 \
             --amo-metadata "$RUNNER_TEMP/amo-metadata.json" \
-            --upload-source-code "$(ls dist/*-sources.zip)" --artifacts-dir web-ext-artifacts
+            --upload-source-code "$(ls dist/*-sources.zip)" --artifacts-dir web-ext-artifacts \
+            --approval-timeout 0
