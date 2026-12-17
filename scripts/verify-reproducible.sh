@@ -11,14 +11,14 @@ export COREPACK_HOME="${COREPACK_HOME:-$HOME/.cache/corepack-streamdl}" COREPACK
 here=$PWD
 ver=$(node -p 'require("./package.json").version')
 pm=$(node -p 'require("./package.json").packageManager')
-w="${1:-$HOME/.cache/streamdl-repro}"
+w="${1:-$HOME/.cache/segmentum-repro}"
 # Default: the Firefox MV2 build (the AMO file). "firefox-mv3": the Firefox MV3 build.
 target="${2:-firefox-mv2}"
 if [ "$target" = firefox-mv3 ]; then zipname="firefox-mv3"; zipcmd="zip:firefox-mv3"; else zipname="firefox"; zipcmd="zip"; fi
 rm -rf "$w"; mkdir -p "$w/build" "$w/zip"
-(cd "$w/build" && unzip -q "$here/.output/streamdl-$ver-sources.zip" \
+(cd "$w/build" && unzip -q "$here/.output/segmentum-$ver-sources.zip" \
   && corepack "$pm" install --frozen-lockfile >/dev/null && corepack "$pm" "$zipcmd" >/dev/null)
-(cd "$w/zip" && unzip -q "$here/.output/streamdl-$ver-$zipname.zip")
+(cd "$w/zip" && unzip -q "$here/.output/segmentum-$ver-$zipname.zip")
 sums() { (cd "$1" && find . -type f -exec sha256sum {} + | sort -k2); }
 sums "$here/.output/$target" > "$w/local.sha"
 sums "$w/build/.output/$target" > "$w/rebuilt.sha"

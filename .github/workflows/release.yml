@@ -65,7 +65,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           gh release create "$GITHUB_REF_NAME" dist/* \
-            --title "Libre StreamDL ${GITHUB_REF_NAME#v}" \
+            --title "Segmentum ${GITHUB_REF_NAME#v}" \
             --notes "See CHANGELOG.md. Verify the files with: sha256sum -c SHA256SUMS" \
             --verify-tag
 

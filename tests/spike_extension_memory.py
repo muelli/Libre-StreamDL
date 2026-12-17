@@ -167,7 +167,7 @@ def _cdp(ws_url, expr, timeout):
 
 
 def sw_eval(expr, timeout=30):
-    """Evaluate in the StreamDL service worker. Other workers have no __streamdl."""
+    """Evaluate in the Segmentum service worker. Other workers have no __streamdl."""
     for _ in range(60):
         try:
             tg = json.load(urllib.request.urlopen(f"http://127.0.0.1:{DEBUG}/json/list", timeout=3))
@@ -180,7 +180,7 @@ def sw_eval(expr, timeout=30):
         except Exception:
             pass
         time.sleep(0.5)
-    raise RuntimeError("no StreamDL service worker target")
+    raise RuntimeError("no Segmentum service worker target")
 
 
 try:

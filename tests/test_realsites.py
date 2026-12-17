@@ -21,7 +21,7 @@
 #
 # You should have received a copy of the GNU Affero General Public License
 # along with StreamDL.  If not, see <https://www.gnu.org/licenses/>.
-"""StreamDL on real public sites (Chromium test build, .output/chrome-mv3). Needs the network: not run in CI.
+"""Segmentum on real public sites (Chromium test build, .output/chrome-mv3). Needs the network: not run in CI.
 
 Only free or public test content. One page load and one short download for each site: no login, no DRM.
 For each site: play, wait for the item (15 s), check the choices, download the lowest quality

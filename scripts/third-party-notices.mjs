@@ -66,10 +66,10 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.`;
 
-let out = `Third-party software in StreamDL
+let out = `Third-party software in Segmentum
 ================================
 
-StreamDL itself is distributed under the GNU Affero General Public License,
+Segmentum itself is distributed under the GNU Affero General Public License,
 version 3 or later (COPYING); parts from the original StreamDL by Hari Saksena
 are under the GNU GPL, version 3 or later. The packages below are included in
 the built extension under their own licences, reproduced here.

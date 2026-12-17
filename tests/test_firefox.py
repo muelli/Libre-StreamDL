@@ -758,7 +758,7 @@ try:
         # Toolbar button, context menu, shortcuts (MV2: browserAction, contextMenus, commands). The test API calls the handlers.
         menus = ok_(api("menus")) or []
         chk([m["id"] for m in menus] == ["streamdl-this", "streamdl-all", "streamdl-list"] and ("action" if args.mv3 else "browser_action") in menus[-1]["contexts"],
-            "menu (Firefox): three entries, 'Open StreamDL list' also on the toolbar button", str(menus))
+            "menu (Firefox): three entries, 'Open Segmentum list' also on the toolbar button", str(menus))
         cmds = {c["name"]: c.get("shortcut") for c in ok_(api("commands")) or []}
         chk(cmds == {("_execute_action" if args.mv3 else "_execute_browser_action"): "Alt+Shift+S", "open-list": "Alt+Shift+L", "download-first": "Alt+Shift+D", "download-all": "Alt+Shift+P"},
             "commands (Firefox): four shortcuts with the default keys", str(cmds))

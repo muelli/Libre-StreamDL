@@ -3,7 +3,7 @@
 # requires-python = ">=3.10"
 # dependencies = ["playwright==1.65.3"]
 # ///
-"""End-to-end test of the StreamDL build (.output/chrome-mv3) in Chromium. No user action.
+"""End-to-end test of the Segmentum build (.output/chrome-mv3) in Chromium. No user action.
 
 It makes HLS and DASH fixtures with ffmpeg (cache: tests/.fixtures).
 The media origin refuses requests without the page Referer.
@@ -3768,12 +3768,12 @@ with sync_playwright() as p:
         menus = {m["id"]: m for m in api("menus")}
         check(list(menus) == ["streamdl-this", "streamdl-all", "streamdl-list"], "menu: three entries registered", str(list(menus)))
         if len(menus) == 3:
-            check(menus["streamdl-this"]["title"] == "Download this video with StreamDL" and menus["streamdl-this"]["contexts"] == ["video", "audio", "link"],
-                  "menu: 'Download this video with StreamDL' on video, audio and links", str(menus["streamdl-this"]))
+            check(menus["streamdl-this"]["title"] == "Download this video with Segmentum" and menus["streamdl-this"]["contexts"] == ["video", "audio", "link"],
+                  "menu: 'Download this video with Segmentum' on video, audio and links", str(menus["streamdl-this"]))
             check(menus["streamdl-all"]["title"] == "Download all videos on this page" and "page" in menus["streamdl-all"]["contexts"],
                   "menu: 'Download all videos on this page' on the page", str(menus["streamdl-all"]))
-            check(menus["streamdl-list"]["title"] == "Open StreamDL list" and "action" in menus["streamdl-list"]["contexts"],
-                  "menu: 'Open StreamDL list' on the page and on the toolbar button", str(menus["streamdl-list"]))
+            check(menus["streamdl-list"]["title"] == "Open Segmentum list" and "action" in menus["streamdl-list"]["contexts"],
+                  "menu: 'Open Segmentum list' on the page and on the toolbar button", str(menus["streamdl-list"]))
         cmds = {c["name"]: c for c in api("commands")}
         check(set(cmds) == {"_execute_action", "open-list", "download-first", "download-all"}, "commands: four shortcuts declared", str(sorted(cmds)))
         keys = {n: c.get("shortcut", "") for n, c in cmds.items()}
@@ -3827,7 +3827,7 @@ with sync_playwright() as p:
         p3, t3, g3 = det("plain")
         check(bool(wait_for(lambda: api("popup", t3) == "", 5)), "open list: the quick tab has no popup")
         r = api("menuClick", {"menuItemId": "streamdl-list", "pageUrl": p3.url}, t3)
-        list_opened(r, t3, "menu 'Open StreamDL list' on a quick tab")
+        list_opened(r, t3, "menu 'Open Segmentum list' on a quick tab")
         check(api("popup", t3).endswith("/popup.html"), "open list: the popup is on while the list is open", api("popup", t3))
         close_lists()
         check(bool(wait_for(lambda: api("popup", t3) == "", 5)), "open list: the quick download comes back when the list closes", repr(api("popup", t3)))
@@ -4237,7 +4237,7 @@ with sync_playwright() as p:
         path = os.path.join(dl_dir, "mobile-rules.json")
         d.save_as(path)
         exported = json.load(open(path))
-        check(d.suggested_filename == "libre-streamdl-rules.json" and isinstance(exported, dict),
+        check(d.suggested_filename == "segmentum-rules.json" and isinstance(exported, dict),
               "options: rules export without the downloads API (a link download)", f"{d.suggested_filename} {str(exported)[:80]}")
         check_layout(op, "options without the Android-missing parts", "mobile-options-android.png")
         op.close()
@@ -5019,7 +5019,7 @@ with sync_playwright() as p:
     op.wait_for_selector("#subfolder")
     time.sleep(0.5)
     check(op.locator("#threads").input_value() == "4" and op.locator("#minFileSizeKiB").input_value() == "64", "options: defaults shown (4 threads, 64 KiB)")
-    op.locator("#subfolder").fill("StreamDL Test")
+    op.locator("#subfolder").fill("Segmentum Test")
     op.locator("#filenameTemplate").fill("{title}-{name}-x")
     op.locator("#maxDownloads").fill("1")
     op.locator("#threads").fill("2")
@@ -5028,9 +5028,9 @@ with sync_playwright() as p:
     op.locator("#threads").dispatch_event("change")
     time.sleep(0.5)
     cfg = api("settings")
-    check(cfg["subfolder"] == "StreamDL Test" and cfg["filenameTemplate"] == "{title}-{name}-x" and cfg["maxDownloads"] == 1 and cfg["threads"] == 2,
+    check(cfg["subfolder"] == "Segmentum Test" and cfg["filenameTemplate"] == "{title}-{name}-x" and cfg["maxDownloads"] == 1 and cfg["threads"] == 2,
           "options: settings stored", str(cfg))
-    check("StreamDL Test/" in op.locator("#example").inner_text(), "options: example file name shown", op.locator("#example").inner_text())
+    check("Segmentum Test/" in op.locator("#example").inner_text(), "options: example file name shown", op.locator("#example").inner_text())
     pg = ctx.new_page()
     t2, got = det_page(pg, "plain", {"det/a.mp4"})
     a2 = got.get("det/a.mp4")
@@ -5049,7 +5049,7 @@ with sync_playwright() as p:
             check(scratch_empty() == [], "queue: no scratch left", str(api("scratch")))
             api("remove", b2["id"])
         dl = max(api("downloads"), key=lambda d: d["id"])
-        check("/StreamDL Test/" in dl["filename"] or os.path.basename(os.path.dirname(dl["filename"])) == "StreamDL Test" or "StreamDL Test/OG_Plain_Title-a-x.mp4" in " ".join(api("logs", 300)),
+        check("/Segmentum Test/" in dl["filename"] or os.path.basename(os.path.dirname(dl["filename"])) == "Segmentum Test" or "Segmentum Test/OG_Plain_Title-a-x.mp4" in " ".join(api("logs", 300)),
               "options: saved into the subfolder", dl["filename"])
     pg.close()
     # plain.mp4 is smaller than 1000 KiB.

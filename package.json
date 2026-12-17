@@ -1,5 +1,5 @@
 {
-  "name": "streamdl",
+  "name": "segmentum",
   "description": "Download videos and streams (HLS, DASH, files) from web pages. Fork of StreamDL by Hari Saksena.",
   "private": true,
   "version": "0.1.0",
@@ -25,7 +25,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/muelli/Libre-StreamDL.git"
+    "url": "git+https://github.com/muelli/segmentum.git"
   },
   "keywords": [
     "stream",
@@ -43,9 +43,9 @@
   ],
   "license": "AGPL-3.0-or-later",
   "bugs": {
-    "url": "https://github.com/muelli/Libre-StreamDL/issues"
+    "url": "https://github.com/muelli/segmentum/issues"
   },
-  "homepage": "https://github.com/muelli/Libre-StreamDL",
+  "homepage": "https://github.com/muelli/segmentum",
   "devDependencies": {
     "@types/m3u8-parser": "^7.2.6",
     "@typescript-eslint/eslint-plugin": "^8.69.0",
