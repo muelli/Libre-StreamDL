@@ -385,7 +385,9 @@ if args.fmt == "suspend":
     # Firefox stops an idle event page after this time (default 30 s). Short, so that the test does not wait long.
     opts.set_preference("extensions.background.idle.timeout", IDLE_MS)
 # The suspend test calls Extension.terminateBackground in the parent process (marionette chrome context). That needs system access.
-svc = Service(executable_path=GECKODRIVER, log_output=os.path.join(work, "gecko.log"),
+# The profile goes below the work directory. In /tmp (often a small tmpfs) Firefox cuts its storage quota with the free space.
+os.makedirs(os.path.join(work, "profiles"))
+svc = Service(executable_path=GECKODRIVER, log_output=os.path.join(work, "gecko.log"), service_args=["--profile-root", os.path.join(work, "profiles")],
               env={**os.environ, **({"MOZ_REMOTE_ALLOW_SYSTEM_ACCESS": "1"} if args.fmt == "suspend" else {})})
 drv = None
 ok = True
