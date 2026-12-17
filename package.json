@@ -21,6 +21,7 @@
     "release-check": "node scripts/release-check.mjs",
     "notices": "node scripts/third-party-notices.mjs",
     "compile": "tsc --noEmit",
+    "test:node": "node --test 'tests/node/*.test.mjs'",
     "postinstall": "wxt prepare"
   },
   "repository": {
