@@ -114,6 +114,10 @@ The tests are in `tests/` (`uv` scripts; need ffmpeg/ffprobe). They generate HLS
 servers (media on a different origin that checks the Referer), drive the extension and check every output with
 `ffprobe` and a full decode. They need a test build: only it has the control API `globalThis.__streamdl`
 (`STREAMDL_TEST=1`, see [BUILD.md](BUILD.md)); release builds do not.
+The release scripts have tests that need only Node.js: `pnpm test:node`.
+
+Releases are made by a git tag. [docs/RELEASING.md](docs/RELEASING.md) has the steps and [docs/SIGNING.md](docs/SIGNING.md)
+shows how to check the signature of a release.
 
 ```bash
 ./build-chrome.sh && tests/test_streamdl.py                    # Chromium (Playwright), all scenarios

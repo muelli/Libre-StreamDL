@@ -84,7 +84,7 @@ sources (see `LICENSES/THIRD-PARTY.md`). No package is used only as minified cod
 - AMO linter: `pnpm dlx web-ext@8 lint -s .output/firefox-mv2`.
 - Before a release: `pnpm release-check` (fails while the add-on id/homepage placeholders in `wxt.config.ts` or
   TODOs in `package.json` are left, the version has no CHANGELOG entry, or a build in `.output` has the test control
-  API).
+  API, or the AMO listing data `store/amo-metadata.json` is not valid).
 - Licence notices shipped in the extension: `pnpm notices` regenerates `public/THIRD-PARTY-NOTICES.txt`;
   `public/COPYING.txt` is a copy of `COPYING`.
 
@@ -95,17 +95,19 @@ GitHub Actions (`.github/`), Node.js 22 and pnpm from `packageManager` through c
 - `ci.yml` (every push and pull request):
   - `build`: `pnpm install --frozen-lockfile`, `pnpm compile`, `pnpm zip`, `pnpm zip:chrome`, `pnpm release-check`,
     `web-ext lint --warnings-as-errors`, `pnpm notices` must not change `public/THIRD-PARTY-NOTICES.txt`,
-    `scripts/verify-reproducible.sh`. Artifacts: the Firefox zip, the sources zip, the Chromium zip.
+    `scripts/verify-reproducible.sh`, `pnpm test:node` (tests of the release scripts, no network). Artifacts: the Firefox zip, the sources zip, the Chromium zip.
   - `e2e-chromium`: ffmpeg (apt), uv, Playwright Chromium, `./build-chrome.sh` (test build),
     `tests/test_streamdl.py` (headless).
   - `e2e-firefox` (may fail without failing the run): the runner's Firefox and geckodriver (path in `$GECKODRIVER`),
     `./build-chrome.sh firefox` (test build), `tests/test_firefox.py --fmt ts` and `--fmt control`.
   - `e2e-firefox-mv3` (same: may fail without failing the run): `./build-chrome.sh firefox-mv3`,
     `tests/test_firefox.py --mv3` with `--fmt ts`, `control`, `detect`, `dash` and `suspend`.
-- `release.yml` (tag `v<version>`, must equal `package.json` version): the same build and checks, then a GitHub
-  Release with the three zips and `SHA256SUMS`. The job `amo` submits to AMO (`web-ext sign --channel=listed`) only
-  when the repository variable `AMO_PUBLISH` is `true`; it needs the secrets `AMO_JWT_ISSUER` and `AMO_JWT_SECRET`
-  (environment `amo`).
+- `release.yml` (tag `v<version>`, must equal `package.json` version): the same build and checks (also the Firefox MV3
+  build), then a GitHub Release with the four zips, `SHA256SUMS` and its signature `SHA256SUMS.sig`. The text of the
+  release is the CHANGELOG section of the version. The job `sign` signs with a key derived from the one secret
+  `SEGMENTUM_SEED` (see docs/SIGNING.md). The job `amo` submits to AMO (`web-ext sign --channel=listed --amo-metadata`)
+  only when the repository variable `AMO_PUBLISH` is `true`; it decrypts the AMO key from `store/amo-credentials.enc` with
+  the same seed. `sign` and `amo` run only for tags, in the environment `amo`. Steps: docs/RELEASING.md.
 - `dependabot.yml`: weekly updates for the actions and the npm dependencies.
 
 ## Tests

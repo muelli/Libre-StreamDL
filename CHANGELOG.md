@@ -15,6 +15,12 @@ in memory. Picks quality, audio track and subtitles (embedded in the file); AES-
 supported. Download history is kept on your device, and downloads interrupted by a restart continue where they stopped. DRM-protected streams are only marked, never downloaded. No data collection, no remote requests besides
 the media you download.
 
+### Release automation
+- A tag `v<version>` builds, checks, signs and publishes: the GitHub Release has the Firefox, Firefox MV3, Chromium and
+  sources zips, `SHA256SUMS` and the signature `SHA256SUMS.sig`; its text is this CHANGELOG section. Submission to AMO
+  is optional. One secret, `SEGMENTUM_SEED`, gives the signing key and the key for the encrypted AMO credentials. The
+  AMO listing text is data in `store/amo-metadata.json`. See docs/RELEASING.md and docs/SIGNING.md.
+
 ### Renamed
 - The project is now called Segmentum (before: Libre StreamDL). New repository address
   https://github.com/muelli/segmentum, new add-on id `segmentum@muelli.github.io`, new zip names (`segmentum-<version>-*.zip`),
