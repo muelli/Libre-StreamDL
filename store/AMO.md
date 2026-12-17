@@ -14,9 +14,9 @@ Text to paste into the AMO developer hub when submitting. Fields marked TODO nee
 | Tags | download, video, stream, hls, m3u8, dash, mpd, downloader, media, mp4, mkv |
 | Licence | GNU Affero General Public License v3.0 (AGPL-3.0-or-later) |
 | Privacy policy | paste PRIVACY.md (AMO wants a policy text when an add-on makes network requests; it collects nothing) |
-| Homepage | TODO (repository of this fork) |
-| Support site | TODO (issue tracker) |
-| Support e-mail | TODO (optional) |
+| Homepage | https://github.com/muelli/segmentum |
+| Support site | https://github.com/muelli/segmentum/issues |
+| Support e-mail | leave empty (optional; the issue tracker is the support channel) |
 | Firefox for Android | tick only after the phone checklist in docs/ANDROID.md passed (code is prepared, not tried on a phone) |
 | Requires payment / experimental | no / no |
 | Source code upload | yes: `.output/segmentum-0.1.0-sources.zip` (Vite/WXT bundling; see BUILD.md) |
