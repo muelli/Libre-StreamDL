@@ -1,0 +1,61 @@
+{
+  "default_locale": "en-US",
+  "slug": "segmentum",
+  "name": {
+    "en-US": "Segmentum",
+    "de": "Segmentum"
+  },
+  "summary": {
+    "en-US": "Find the videos and streams a page plays and save them as MP4, MKV or audio only: HLS (.m3u8), DASH (.mpd) and plain files. Choose quality, audio and subtitles, record live streams. No tracking, no DRM circumvention. Free software (AGPL).",
+    "de": "Findet Videos und Streams einer Seite und speichert sie als MP4, MKV oder nur den Ton: HLS (.m3u8), DASH (.mpd) und Dateien. Qualität, Tonspur und Untertitel wählbar, Live-Aufnahme. Kein Tracking, keine DRM-Umgehung. Freie Software (AGPL)."
+  },
+  "description": {
+    "en-US": "Segmentum detects the media a web page loads (HLS playlists, DASH manifests, MP4/WebM/MP3 and other files, also\n`<video>` and `<audio>` elements and links to media files) and lists them per tab in the toolbar popup. One click\nsaves a video as a single MP4 or MKV file, or only its sound.\n\n**What it does**\n- HLS (.m3u8): all qualities and audio tracks of a master playlist as one entry; MPEG-TS and fMP4; AES-128\n  encrypted streams whose key is an ordinary URL in the playlist; byte ranges; discontinuities.\n- DASH (.mpd): SegmentTemplate, SegmentTimeline, SegmentList, SegmentBase; several periods; separate audio.\n- Live streams (HLS and DASH): recorded until the stream ends or you press Stop.\n- Subtitles (HLS WebVTT; DASH WebVTT and TTML) embedded as a text track (VLC, mpv, QuickTime).\n- Output as MP4 or MKV (MKV holds all codecs, e.g. VP9 and Opus), or audio only (.m4a, .mp3, .mka): a separate audio\n  track is downloaded without the video. Nothing is re-encoded.\n- Long videos: segments are stored temporarily and remuxed in pieces, so memory use does not grow with the length.\n- Progress in bytes and time with speed and time left; pause, resume, cancel, retry with the error cause.\n- Rename, copy or open the media URL (e.g. for yt-dlp or ffmpeg), download all, parallel downloads queue.\n- Options: sub-folder, ask where to save, file name template, output format, number of parallel downloads, minimum\n  file size.\n- Thumbnails (from what the page already loaded, never fetched again) and a short preview of the chosen quality in\n  the popup.\n- Context menu, keyboard shortcuts (Alt+Shift+S/L/D/P) and an optional quick download: a click on the toolbar\n  button downloads the only video of the tab.\n- Light and dark theme; English and German.\n\n**What it does not do**\n- No DRM: streams protected with Widevine, PlayReady, FairPlay or SAMPLE-AES are marked \"DRM\" and not downloaded.\n  Nothing is circumvented.\n- No data collection, no telemetry, no ads. The extension only talks to the media servers of the pages you visit\n  (to read playlists and download what you choose).\n\n**Permissions**\n- Access your data for all websites: to see which media files pages load and to download them from their servers.\n- Downloads: to save the finished file and show it.\n- Context menu (no prompt): \"Download this video\", \"Download all videos on this page\" and \"Open Segmentum list\" when\n  you right-click a page, a video or a link. Can be switched off in the options.\n\nPlease respect copyright and the terms of the sites you use; download only what you are allowed to.\n\nOrigin: a fork of StreamDL by Hari Saksena (Antiquete), GPL-3.0-or-later, https://gitlab.com/Antiquete/streamdl.\nSource code and bug reports: https://github.com/muelli/segmentum.",
+    "de": "Segmentum erkennt die Medien, die eine Webseite lädt (HLS-Playlists, DASH-Manifeste, MP4/WebM/MP3 und andere Dateien,\nauch `<video>`- und `<audio>`-Elemente und Links auf Mediendateien) und listet sie pro Tab im Popup der\nSymbolleiste. Ein Klick speichert ein Video als eine MP4- oder MKV-Datei oder nur seinen Ton.\n\n**Was es kann**\n- HLS (.m3u8): alle Qualitäten und Tonspuren einer Master-Playlist als ein Eintrag; MPEG-TS und fMP4; mit AES-128\n  verschlüsselte Streams, deren Schlüssel eine normale URL in der Playlist ist; Byte-Ranges; Diskontinuitäten.\n- DASH (.mpd): SegmentTemplate, SegmentTimeline, SegmentList, SegmentBase; mehrere Perioden; getrennter Ton.\n- Live-Streams (HLS und DASH): Aufnahme bis zum Ende des Streams oder bis „Stopp“.\n- Untertitel (HLS WebVTT; DASH WebVTT und TTML) als Textspur in der Datei (VLC, mpv, QuickTime).\n- Ausgabe als MP4 oder MKV (MKV nimmt alle Codecs auf, z. B. VP9 und Opus) oder nur Ton (.m4a, .mp3, .mka): eine\n  getrennte Tonspur wird ohne das Video heruntergeladen. Nichts wird neu kodiert.\n- Lange Videos: Segmente werden zwischengespeichert und stückweise zu einer Datei zusammengesetzt; der Speicherbedarf wächst\n  nicht mit der Länge.\n- Fortschritt in Bytes und Zeit mit Geschwindigkeit und Restzeit; Pause, Fortsetzen, Abbrechen, Wiederholen mit\n  Fehlerursache.\n- Umbenennen, Medien-URL kopieren oder öffnen (z. B. für yt-dlp oder ffmpeg), alle herunterladen, Warteschlange.\n- Einstellungen: Unterordner, Speicherort erfragen, Dateinamen-Vorlage, Ausgabeformat, parallele Downloads,\n  Mindestgröße.\n- Vorschaubilder (aus dem, was die Seite schon geladen hat, nie neu abgerufen) und eine kurze Vorschau der gewählten\n  Qualität im Popup.\n- Kontextmenü, Tastenkürzel (Alt+Umschalt+S/L/D/P) und ein optionaler Schnell-Download: ein Klick auf die\n  Schaltfläche lädt das einzige Video des Tabs herunter.\n- Helles und dunkles Design; Deutsch und Englisch.\n\n**Was es nicht tut**\n- Kein DRM: mit Widevine, PlayReady, FairPlay oder SAMPLE-AES geschützte Streams werden als „DRM“ markiert und nicht\n  heruntergeladen. Es wird nichts umgangen.\n- Keine Datensammlung, keine Telemetrie, keine Werbung. Die Erweiterung spricht nur mit den Medienservern der\n  besuchten Seiten (Playlists lesen, Ausgewähltes herunterladen).\n\n**Berechtigungen**\n- Auf Ihre Daten für alle Websites zugreifen: um zu sehen, welche Mediendateien Seiten laden, und sie von deren\n  Servern herunterzuladen.\n- Downloads: um die fertige Datei zu speichern und anzuzeigen.\n- Kontextmenü (ohne Abfrage): „Dieses Video herunterladen“, „Alle Videos dieser Seite herunterladen“ und\n  „Segmentum-Liste öffnen“ beim Rechtsklick auf eine Seite, ein Video oder einen Link. In den Einstellungen abschaltbar.\n\nBitte beachten Sie Urheberrecht und Nutzungsbedingungen der Seiten; laden Sie nur herunter, was Sie dürfen.\n\nHerkunft: ein Fork von StreamDL von Hari Saksena (Antiquete), GPL-3.0-or-later, https://gitlab.com/Antiquete/streamdl.\nQuellcode und Fehlermeldungen: https://github.com/muelli/segmentum."
+  },
+  "categories": {
+    "firefox": [
+      "download-management",
+      "photos-music-videos"
+    ]
+  },
+  "tags": [
+    "download",
+    "video",
+    "stream",
+    "hls",
+    "m3u8",
+    "dash",
+    "mpd",
+    "downloader",
+    "media",
+    "mp4",
+    "mkv"
+  ],
+  "homepage": {
+    "en-US": "https://github.com/muelli/segmentum",
+    "de": "https://github.com/muelli/segmentum"
+  },
+  "support_url": {
+    "en-US": "https://github.com/muelli/segmentum/issues",
+    "de": "https://github.com/muelli/segmentum/issues"
+  },
+  "requires_payment": false,
+  "is_experimental": false,
+  "version": {
+    "custom_license": {
+      "name": {
+        "en-US": "GNU Affero General Public License v3.0 or later",
+        "de": "GNU Affero General Public License v3.0 or later"
+      },
+      "text": {
+        "en-US": "Segmentum is free software under the GNU Affero General Public License, version 3 or (at your option) any later version. Full text: https://www.gnu.org/licenses/agpl-3.0.html and the file COPYING in the source code. Parts from StreamDL stay under GPL-3.0-or-later.",
+        "de": "Segmentum ist freie Software unter der GNU Affero General Public License, Version 3 oder (nach Ihrer Wahl) jeder späteren Version. Volltext: https://www.gnu.org/licenses/agpl-3.0.html und die Datei COPYING im Quellcode. Teile aus StreamDL bleiben unter GPL-3.0-or-later."
+      }
+    },
+    "approval_notes": "Build: Node.js 22, pnpm 10.34.9 via corepack. In the unpacked sources zip:\n  corepack enable && pnpm install --frozen-lockfile && pnpm zip\nOutput: .output/firefox-mv2 (identical to the uploaded zip's files). Details in BUILD.md.\nThe sources also build a Firefox MV3 variant (pnpm zip:firefox-mv3, an event page). It is not part of this upload;\nthe listed add-on is the MV2 build.\nThe code is bundled with Vite (WXT) but not minified. Third-party code: npm packages from\npnpm-lock.yaml only (mediabunny MPL-2.0 for MP4 muxing, m3u8-parser Apache-2.0, ...),\nlisted in LICENSES/THIRD-PARTY.md.\nPermissions are explained in PERMISSIONS.md. contextMenus only adds three entries to the\ncontext menu (download this video or link, download all of the page, open the list); the\nclick gives the element/link URL, nothing else is read. No remote code, no data collection;\nnetwork requests only to media URLs referenced by the visited page (PRIVACY.md).\nDRM-protected streams (EME, Widevine/PlayReady/FairPlay, SAMPLE-AES, DASH ContentProtection)\nare detected and refused; nothing is circumvented.\nsave.html is used only when the browser has no downloads API (Firefox for Android): it shows\na link to the finished file (a blob: URL of the extension), the user taps it to save the file.\nThe automated tests use a control API (globalThis.__streamdl) that exists only in test builds\n(STREAMDL_TEST=1); this release build does not contain it (pnpm release-check verifies this).\nTo test: open a page with an HLS stream, e.g. a test stream from https://test-streams.mux.dev/\n(public HLS test streams by Mux), click the toolbar icon, press Download.",
+    "compatibility": [
+      "firefox"
+    ]
+  }
+}
