@@ -27,15 +27,8 @@ You set it up once, and then make a release with three commands.
 4. In GitHub, create the environment `amo` (Settings, Environments). Limit it to tags `v*` (deployment tag rule).
    Add the secret `SEGMENTUM_SEED` to this environment (or as a repository secret).
    Add the repository variable `AMO_PUBLISH` with the value `true` when the workflow shall submit to AMO.
-5. In a shell (the values stay out of the process list and the history; `read -rs` is a shell builtin):
-
-```
-read -rs SEGMENTUM_SEED; export SEGMENTUM_SEED
-read -rs AMO_JWT_ISSUER; read -rs AMO_JWT_SECRET; export AMO_JWT_ISSUER AMO_JWT_SECRET
-node scripts/seed.mjs pubkey > docs/release-signing.pub.pem
-node scripts/seed.mjs amo-encrypt
-unset SEGMENTUM_SEED AMO_JWT_ISSUER AMO_JWT_SECRET
-```
+5. Run `scripts/setup-release.sh` in a terminal. It asks for the seed, the AMO issuer and the AMO secret (hidden
+   paste), writes `docs/release-signing.pub.pem` and `store/amo-credentials.enc`, checks them, and sets the GitHub secret.
 
 6. Commit `docs/release-signing.pub.pem` and `store/amo-credentials.enc`. Write the fingerprint, which `pubkey` prints,
    into `docs/SIGNING.md`.
