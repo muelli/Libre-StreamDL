@@ -3,10 +3,12 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Make AMO screenshots (1280x800 PNG) from the Chromium test screenshots.
 
-    STREAMDL_SHOTS=$HOME/.cache/streamdl-shots tests/test_streamdl.py
-    scripts/store-screenshots.py $HOME/.cache/streamdl-shots
+    STREAMDL_SHOTS=$HOME/.cache/segmentum-shots tests/isolated.sh uv run tests/test_streamdl.py --only-shots
+    scripts/store-screenshots.py $HOME/.cache/segmentum-shots
 
-Needs Pillow. Firefox shows the same popup HTML and CSS."""
+The test mode makes the scenes against local fixtures with neutral host names and titles. The popup files are
+already enlarged 1.5 times, so this script only adds the background and the caption. Needs Pillow.
+Firefox shows the same popup HTML and CSS."""
 import os
 import sys
 
@@ -14,11 +16,11 @@ from PIL import Image, ImageDraw, ImageFont
 
 W, H = 1280, 800
 SHOTS = [  # (output, input, caption, dark background)
-    ("1-popup-streams.png", "popup-all-light.png", "Found streams with quality and audio choice; DRM is only marked", False),
-    ("2-popup-progress.png", "popup-progress-light.png", "Progress in bytes and time, pause and cancel", False),
-    ("3-popup-dark.png", "popup-progress-dark.png", "Follows the system's dark mode", True),
-    ("4-popup-error.png", "popup-error.png", "Errors with the cause and a Retry button", False),
-    ("5-options.png", "options.png", "Options: folder, file name template, parallel downloads", False),
+    ("1-popup-streams.png", "popup-streams.png", "Found streams: choose quality and audio. DRM is marked.", False),
+    ("2-popup-progress.png", "popup-progress-light.png", "A download with speed and time left", False),
+    ("3-popup-dark.png", "popup-progress-dark.png", "Dark mode follows your system", True),
+    ("4-popup-error.png", "popup-error.png", "A clear error message and a Retry button", False),
+    ("5-options.png", "options.png", "Options: folder, file name, output format", False),
 ]
 
 
@@ -40,15 +42,7 @@ def main(src: str) -> None:
             continue
         shot = Image.open(p).convert("RGB")
         top, room = 90, H - 90 - 30
-        if inp.startswith("popup"):
-            # The popup is a 460 px strip at the left of a page-sized screenshot.
-            bgc = shot.getpixel((shot.width - 5, shot.height - 5))
-            px = shot.load()
-            bottom = max((y for y in range(min(shot.height, int(room / 1.5))) for x in range(0, 472, 4) if px[x, y] != bgc), default=shot.height)
-            shot = shot.crop((0, 0, 472, bottom + 10))
-            scale = min(1.5, room / shot.height)
-        else:
-            scale = min(1.0 if shot.height <= room else room / shot.height, (W - 80) / shot.width)
+        scale = min(1.0, room / shot.height, (W - 80) / shot.width)
         if scale != 1.0:
             shot = shot.resize((round(shot.width * scale), round(shot.height * scale)), Image.LANCZOS)
         bg, fg = ((30, 33, 40), (235, 238, 243)) if dark else ((228, 232, 240), (30, 33, 40))
@@ -56,10 +50,12 @@ def main(src: str) -> None:
         d = ImageDraw.Draw(img)
         tw = d.textlength(caption, font=f)
         d.text(((W - tw) / 2, 30), caption, fill=fg, font=f)
-        img.paste(shot, ((W - shot.width) // 2, top))
+        x, y = (W - shot.width) // 2, top
+        d.rectangle((x - 1, y - 1, x + shot.width, y + shot.height), outline=(150, 158, 175) if not dark else (80, 86, 100))
+        img.paste(shot, (x, y))
         img.quantize(colors=256, method=Image.Quantize.MEDIANCUT).save(os.path.join(out, name), optimize=True)
         print(name, shot.size, os.path.getsize(os.path.join(out, name)))
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser("~/.cache/streamdl-shots"))
+    main(sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser("~/.cache/segmentum-shots"))

@@ -36,17 +36,22 @@ version: `node scripts/amo-metadata.mjs v0.1.0`.
 
 ## Screenshots
 
-In `store/screenshots/` (PNG, 1280x800). Made from the Chromium test run against local fixtures (hence the test file
-names) and composed by `scripts/store-screenshots.py`:
-`STREAMDL_SHOTS=$HOME/.cache/streamdl-shots tests/test_streamdl.py && scripts/store-screenshots.py`. The popup is the
-same HTML/CSS in Firefox.
+In `store/screenshots/` (PNG, 1280x800). The Chromium test makes the scenes against local fixtures. It uses neutral host
+names (`videos.example.test`, `cdn.example.test`) and page titles, so the file names are clean. The script
+`scripts/store-screenshots.py` adds the background and the caption. Steps (run in the repository, after
+`./build-chrome.sh`):
+
+1. `STREAMDL_SHOTS=$HOME/.cache/segmentum-shots tests/isolated.sh uv run tests/test_streamdl.py --only-shots`
+2. `scripts/store-screenshots.py $HOME/.cache/segmentum-shots` (needs Pillow)
+3. Look at each PNG. Check the logo, the HLS/DASH/MP4 badges, the file names and that no text is cut.
+
+The test mode makes the big fixture (about 300 MB, deleted at exit) for the download in progress. The popup is the same
+HTML/CSS in Firefox. The scenes need no other fixture.
 
 | File | Caption (EN) | Caption (DE) |
 |---|---|---|
-| `1-popup-streams.png` | Found streams with quality and audio choice; DRM is only marked | Gefundene Streams mit Qualitäts- und Tonauswahl; DRM wird nur markiert |
-| `2-popup-progress.png` | Progress in bytes and time, pause and cancel | Fortschritt in Bytes und Zeit, Pause und Abbrechen |
-| `3-popup-dark.png` | Follows the system's dark mode | Folgt dem dunklen Design des Systems |
-| `4-popup-error.png` | Errors with the cause and a Retry button | Fehler mit Ursache und „Wiederholen“ |
-| `5-options.png` | Options: folder, file name template, parallel downloads | Einstellungen: Ordner, Dateinamen-Vorlage, parallele Downloads |
-
-Optional improvement before submitting: screenshots on a real (freely licensed) video page with realistic names.
+| `1-popup-streams.png` | Found streams: choose quality and audio. DRM is marked. | Gefundene Streams: Qualität und Ton wählen. DRM wird markiert. |
+| `2-popup-progress.png` | A download with speed and time left | Ein Download mit Geschwindigkeit und Restzeit |
+| `3-popup-dark.png` | Dark mode follows your system | Das dunkle Design folgt dem System |
+| `4-popup-error.png` | A clear error message and a Retry button | Eine klare Fehlermeldung und „Wiederholen“ |
+| `5-options.png` | Options: folder, file name, output format | Einstellungen: Ordner, Dateiname, Ausgabeformat |

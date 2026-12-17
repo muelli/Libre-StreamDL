@@ -51,13 +51,17 @@ ap.add_argument("--only-preview", action="store_true", help="only the thumbnails
 ap.add_argument("--only-separate", action="store_true", help="only video and audio kept separate (two files); implies --quick")
 ap.add_argument("--only-streams3", action="store_true", help="only WebM DASH, WebVTT as MKV, closed captions and PeerTube captions; implies --quick")
 ap.add_argument("--only-live-subs", action="store_true", help="only live recordings with subtitles (HLS WebVTT rendition); implies --quick")
+ap.add_argument("--only-shots", action="store_true",
+                help="only the store screenshots into $STREAMDL_SHOTS (see store/AMO.md); neutral host names, clean titles; implies --quick")
 ap.add_argument("--only-mobile", action="store_true",
                 help="only Firefox for Android readiness: layout at 360 px with touch, guards for missing APIs; implies --quick")
 args = ap.parse_args()
 args.quick = args.quick or args.only_output or args.only_sites or args.only_rules or args.only_actions or args.only_preview or args.only_separate \
-    or args.only_mobile or args.only_streams3 or args.only_live_subs or args.only_listing
+    or args.only_mobile or args.only_shots or args.only_streams3 or args.only_live_subs or args.only_listing
 
 FAILURES: list[str] = []
+# Host names of the two origins. The store screenshots show them, so they use neutral names (mapped to 127.0.0.1 in the browser).
+PAGE_HOST, MEDIA_HOST = ("videos.example.test", "cdn.example.test") if args.only_shots else ("127.0.0.1", "127.0.0.1")
 
 
 def check(cond: bool, what: str, detail: str = "") -> bool:
@@ -1144,6 +1148,11 @@ DET_PAGES["yt4"] = '<title>YouTube</title>' + _YT + '<meta property="og:title" c
 # An EME page whose playlist cannot be loaded (404 segments): a download that fails on such a page says that the page uses DRM.
 DET_PAGES["drmfail"] = DET_PAGES["drm"].replace('%M%disc/index.m3u8', '%M%flaky/disc/index.m3u8')
 DET_FRAME = '<title>frame</title><video src="%M%det/d.mp4" preload="none"></video>'
+# Pages of the store screenshots (--only-shots): only a title. The items are added with the control API.
+SHOT_TITLES = {"lake": "Mountain lake timelapse", "tram": "City tram ride", "piano": "Piano concert in the park", "market": "Street market walk",
+               "birds": "Forest birds at dawn", "harbour": "Harbour at sunrise"}
+for _k, _t in SHOT_TITLES.items():
+    DET_PAGES["shot-" + _k] = f'<meta property="og:title" content="{_t}"><title>{_t} - Example Videos</title><h1>{_t}</h1>'
 
 TYPES = {".mpd": "application/dash+xml", ".m3u8": "application/x-mpegURL", ".ts": "video/MP2T", ".aac": "audio/aac", ".m4s": "video/iso.segment",
          ".mp4": "video/mp4", ".mp3": "audio/mpeg", ".vtt": "text/vtt", ".html": "text/html; charset=utf-8", ".jpg": "image/jpeg", ".png": "image/png"}
@@ -1452,7 +1461,7 @@ def serve_file(h, method, rel):
 
 def media_extra(h, method):
     ref = h.headers.get("Referer", "")
-    if not ref.startswith(f"http://127.0.0.1:{page_port}/"):
+    if not ref.startswith(f"http://{PAGE_HOST}:{page_port}/"):
         media_log["denied"] += 1
         media_log["denied_urls"].append(f"{method} {h.path} referer={ref!r}")
         h.send_response(403)
@@ -1536,7 +1545,7 @@ def page_extra(h, method):
         return True
     if u.path in ("/det.html", "/detframe.html"):
         html = DET_FRAME if u.path == "/detframe.html" else DET_PAGES[parse_qs(u.query)["k"][0]]
-        body = ("<!doctype html><meta charset=utf-8>" + html.replace("%M%", f"http://127.0.0.1:{media_port}/")).encode()
+        body = ("<!doctype html><meta charset=utf-8>" + html.replace("%M%", f"http://{MEDIA_HOST}:{media_port}/")).encode()
         h.send_response(200)
         h.send_header("Content-Type", "text/html; charset=utf-8")
         h.send_header("Content-Length", str(len(body)))
@@ -1564,7 +1573,7 @@ def page_extra(h, method):
             h.end_headers()
             return True
         html = LISTING_PAGES.get(name, "<title>About</title><p>about</p>")
-        body = ("<!doctype html><meta charset=utf-8>" + html.replace("%M%", f"http://127.0.0.1:{media_port}/").replace("%P%", str(media_port))).encode()
+        body = ("<!doctype html><meta charset=utf-8>" + html.replace("%M%", f"http://{MEDIA_HOST}:{media_port}/").replace("%P%", str(media_port))).encode()
         h.send_response(200)
         h.send_header("Content-Type", "text/html; charset=utf-8")
         h.send_header("Content-Length", str(len(body)))
@@ -1573,7 +1582,7 @@ def page_extra(h, method):
             h.wfile.write(body)
         return True
     if u.path.startswith("/sites/") and u.path.endswith(".html") and u.path[7:-5] in SITE_PAGES:
-        body = ("<!doctype html><meta charset=utf-8>" + SITE_PAGES[u.path[7:-5]].replace("%M%", f"http://127.0.0.1:{media_port}/")).encode()
+        body = ("<!doctype html><meta charset=utf-8>" + SITE_PAGES[u.path[7:-5]].replace("%M%", f"http://{MEDIA_HOST}:{media_port}/")).encode()
         h.send_response(200)
         h.send_header("Content-Type", "text/html; charset=utf-8")
         h.send_header("Content-Length", str(len(body)))
@@ -1615,7 +1624,7 @@ def page_extra(h, method):
         q = parse_qs(u.query)
         lang = re.sub(r"[^A-Za-z-]", "", q.get("lang", [""])[0])
         peertube = '<meta property="og:platform" content="PeerTube">' if u.path.startswith("/w/") else ""
-        body = (PAGE.replace("<!doctype html>", "<!doctype html>" + (f'<html lang="{lang}">' if lang else "") + peertube).replace("%TITLE%", q["title"][0]).replace("%MEDIA%", json.dumps(f"http://127.0.0.1:{media_port}/"))
+        body = (PAGE.replace("<!doctype html>", "<!doctype html>" + (f'<html lang="{lang}">' if lang else "") + peertube).replace("%TITLE%", q["title"][0]).replace("%MEDIA%", json.dumps(f"http://{MEDIA_HOST}:{media_port}/"))
                 .replace("%ENTRY%", json.dumps(q["u"]))).encode()
         h.send_response(200)
         h.send_header("Content-Type", "text/html; charset=utf-8")
@@ -1633,7 +1642,7 @@ _orig = Quiet.end_headers
 
 def _cors(self):
     if getattr(self.server, "cors", False):
-        self.send_header("Access-Control-Allow-Origin", f"http://127.0.0.1:{page_port}")
+        self.send_header("Access-Control-Allow-Origin", f"http://{PAGE_HOST}:{page_port}")
     _orig(self)
 
 
@@ -1642,7 +1651,7 @@ Quiet.end_headers = _cors
 media_srv, media_port = serve(args.fixtures, media_extra)
 media_srv.cors = True
 page_srv, page_port = serve(args.fixtures, page_extra)
-print(f"page origin http://127.0.0.1:{page_port}, media origin http://127.0.0.1:{media_port} (403 without the page as Referer)")
+print(f"page origin http://{PAGE_HOST}:{page_port}, media origin http://{MEDIA_HOST}:{media_port} (403 without the page as Referer)")
 
 # The big fixtures make files of more than 1 GB, and the browser keeps a scratch copy. A full /tmp (tmpfs) makes
 # the browser fail with FILE_FAILED, and the recovery checks then fail with no clear reason. Stop at once instead.
@@ -1651,7 +1660,7 @@ if _free_gb < 4:
     sys.exit(f"only {_free_gb:.1f} GB free in {tempfile.gettempdir()}; free space or set TMPDIR to a larger disk (tests/isolated.sh passes it on)")
 profile = tempfile.mkdtemp(prefix="streamdl-test-profile-")
 dl_dir = tempfile.mkdtemp(prefix="streamdl-test-downloads-")
-M = f"http://127.0.0.1:{media_port}/"
+M = f"http://{MEDIA_HOST}:{media_port}/"
 
 SCENARIOS = [
     # name, entry URLs, number of new items
@@ -1691,7 +1700,8 @@ with sync_playwright() as p:
     pw = p   # later code reuses the name p
     ctx = p.chromium.launch_persistent_context(
         profile, channel="chromium", headless=not args.headed,
-        args=[f"--disable-extensions-except={args.ext}", f"--load-extension={args.ext}"],
+        args=[f"--disable-extensions-except={args.ext}", f"--load-extension={args.ext}"]
+        + (["--host-resolver-rules=MAP *.example.test 127.0.0.1"] if args.only_shots else []),
         ignore_default_args=["--disable-extensions"], downloads_path=dl_dir, accept_downloads=True)
 
     print("\n=== extension")
@@ -1704,7 +1714,8 @@ with sync_playwright() as p:
     def listing():
         return sw.evaluate("() => globalThis.__streamdl.list()")
 
-    if args.quick and not args.only_sites and not args.only_rules and not args.only_actions and not args.only_streams3 and not args.only_live_subs and not args.only_listing:
+    if args.quick and not args.only_sites and not args.only_rules and not args.only_actions and not args.only_streams3 and not args.only_live_subs and not args.only_listing \
+            and not args.only_shots:
         # Later sections need std and the DRM-marked MPD.
         for name, entry, n in [x for x in SCENARIOS if x[0] in ("std", "dashdrm")]:
             pg = ctx.new_page()
@@ -1949,6 +1960,171 @@ with sync_playwright() as p:
               f"{media_log['denied']} denied, e.g. {media_log['denied_urls'][:3]}")
         print(f"  media origin served {media_log['ok']} requests with the right Referer; trace has {len(logs)} lines")
 
+    # ------------------------------------------------------------------------------------------ step 5: usability
+    def api(fn: str, *a):
+        global sw
+        try:
+            return sw.evaluate(f"(a) => globalThis.__streamdl.{fn}(...a)", list(a))
+        except Exception as e:
+            # Chromium can stop an idle service worker (seen after a browser restart). Wake it and call again.
+            if "has been closed" not in str(e):
+                raise
+            waker = ctx.new_page()
+            waker.goto(f"chrome-extension://{ext_id}/popup.html")
+            time.sleep(1.0)
+            sw = [w for w in ctx.service_workers if w.url.startswith(f"chrome-extension://{ext_id}/")][-1]
+            waker.close()
+            print(f"  (service worker woken again for {fn})", flush=True)
+            return sw.evaluate(f"(a) => globalThis.__streamdl.{fn}(...a)", list(a))
+
+    def wait_state(iid: int, state: str, timeout_ms: int = 30_000) -> bool:
+        try:
+            api("waitFor", iid, state, timeout_ms)
+            return True
+        except Exception:
+            return False
+
+    def scratch_empty(timeout: float = 6.0) -> list:
+        deadline = time.time() + timeout
+        sc = api("scratch")
+        while sc and time.time() < deadline:
+            time.sleep(0.2)
+            sc = api("scratch")
+        return sc
+
+    def quiet_network(label: str):
+        """Nothing of the throttled download is transferred any more: no transfer open, no byte sent for 2 s."""
+        time.sleep(1.0)   # Aborted requests can need time to close.
+        b0, r0 = slow["bytes"], slow["requests"]
+        time.sleep(2.0)
+        check(slow["active"] == 0 and slow["bytes"] == b0 and slow["requests"] == r0, f"{label}: no request left running, nothing transferred afterwards",
+              f"active {slow['active']}, {slow['bytes'] - b0} bytes and {slow['requests'] - r0} requests in 2 s")
+
+    def wait_for(cond, timeout: float, step: float = 0.2):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            v = cond()
+            if v:
+                return v
+            time.sleep(step)
+        return cond()
+
+    def popup(tab_id: int):
+        page = ctx.new_page()
+        page.on("pageerror", lambda e: FAILURES.append("popup page error: " + str(e)))
+        page.goto(f"chrome-extension://{ext_id}/popup.html?tab={tab_id}")
+        page.wait_for_selector("#dl-entries")
+        time.sleep(0.8)
+        return page
+
+    def entry(page, iid: int):
+        return page.locator(f'.entry[data-id="{iid}"]')
+
+    def shots_sections():
+        """Scenes of the store screenshots (store/AMO.md). Writes PNG files into $STREAMDL_SHOTS. Popups are drawn 1.5 times larger."""
+        out = os.environ.get("STREAMDL_SHOTS", "")
+        if not out:
+            sys.exit("--only-shots needs STREAMDL_SHOTS=<directory>")
+        os.makedirs(out, exist_ok=True)
+        # The audio rendition of the standard master has a test name. A copy with real names shows in the picker.
+        txt = open(os.path.join(args.fixtures, "std", "master.m3u8")).read()
+        open(os.path.join(args.fixtures, "std", "master_shot.m3u8"), "w").write(re.sub(r'(TYPE=AUDIO[^\n]*?NAME=")[^"]*', r"\1English", txt))
+        Z = 1.5
+
+        def add(key: str, rel: str, mime: str, name: str):
+            """A page with a title, and a stream on it. The file name must come from the title; then it is renamed (spaces)."""
+            pg = ctx.new_page()
+            url = f"http://{PAGE_HOST}:{page_port}/det.html?k=shot-{key}"
+            pg.goto(url)
+            tab = api("tabIdOf", f"k=shot-{key}")
+            time.sleep(1.0)
+            api("detect", M + rel, mime, tab, url)
+            it = wait_for(lambda: next((i for i in listing() if i["url"] == M + rel and i["tabId"] == tab and i["state"] == 1), None), 15)
+            if not check(it is not None, f"shots {key}: listed"):
+                return pg, tab, None
+            check(it["fileName"].startswith(SHOT_TITLES[key].replace(" ", "_")), f"shots {key}: file name comes from the page title", it["fileName"])
+            api("rename", it["id"], name)
+            return pg, tab, it
+
+        def shot(pp, name: str, scheme: str, keep: int):
+            """Screenshot of the popup with its first `keep` items. The popup is zoomed, so the text stays sharp."""
+            pp.set_viewport_size({"width": round(460 * Z), "height": 1100})
+            pp.emulate_media(color_scheme=scheme)
+            pp.evaluate(f"() => {{ document.documentElement.style.zoom = {Z}; }}")
+            time.sleep(0.3)
+            boxes_ = [pp.locator(".entry:visible").nth(i).bounding_box() for i in range(min(keep, pp.locator(".entry:visible").count()))]
+            h = max(b["y"] + b["height"] for b in boxes_) + 12
+            pp.screenshot(path=os.path.join(out, name), clip={"x": 0, "y": 0, "width": round(460 * Z), "height": round(h)})
+
+        pages = {}
+        # The list shows the newest item first: the HLS item with the pickers is added last.
+        for key, rel, mime, name in (("birds", "plain.mp4", "video/mp4", "Forest birds at dawn.mp4"),
+                                     ("piano", DRM_URL, "application/dash+xml", "Piano concert in the park.mp4"),
+                                     ("tram", "dashnum/manifest.mpd", "application/dash+xml", "City tram ride.mp4"),
+                                     ("lake", "std/master_shot.m3u8", "application/x-mpegURL", "Mountain lake timelapse.mp4")):
+            pages[key] = add(key, rel, mime, name)
+        pg_l, tab_l, lake = pages["lake"]
+        pp = popup(tab_l)
+        pp.locator("#view-all").click()
+        time.sleep(0.5)
+        print("  list:", pp.locator(".entry:visible .title").all_inner_texts())
+        shot(pp, "popup-streams.png", "light", 4)
+        pp.close()
+
+        # Progress: the throttled big playlist, started from its popup entry.
+        pg_h, tab_h, big = add("harbour", "slow/" + BIG_URL, "application/x-mpegURL", "Harbour at sunrise.mp4")
+        if big:
+            pp = popup(tab_h)
+            pp.locator("#view-all").click()
+            entry(pp, big["id"]).locator('[data-action="start"]').click()
+            wait_for(lambda: (api("get", big["id"])["progress"]["percent"] or 0) >= 0.35, 90)
+            time.sleep(0.6)
+            check(re.search(r"\d+% .* MB/s", entry(pp, big["id"]).locator(".progress-text").inner_text()) is not None, "shots: progress line with speed",
+                  entry(pp, big["id"]).locator(".progress-text").inner_text())
+            print("  list:", pp.locator(".entry:visible .title").all_inner_texts())
+            shot(pp, "popup-progress-light.png", "light", 3)
+            shot(pp, "popup-progress-dark.png", "dark", 3)
+            api("cancel", big["id"])
+            wait_state(big["id"], "IDLE", 10_000)
+            pp.close()
+            api("remove", big["id"])
+            check(scratch_empty() == [], "shots: scratch directory removed")
+            quiet_network("shots")
+
+        # Error: segments that answer 404.
+        flaky["fail"] = True
+        pg_m, tab_m, mk = add("market", "flaky/" + HLS3["disc"], "application/x-mpegURL", "Street market walk.mp4")
+        if mk:
+            pp = popup(tab_m)
+            pp.locator("#view-all").click()
+            entry(pp, mk["id"]).locator('[data-action="start"]').click()
+            check(wait_state(mk["id"], "FAILED", 20_000), "shots: segments answering 404 -> FAILED")
+            time.sleep(0.6)
+            # The message has the test address of the segment. The screenshot shows a plain one.
+            pp.evaluate("() => { const e = document.querySelector('.entry .error'); const n = e.textContent.match(/Segment (\\d+)/)[1]; e.textContent = e.textContent.replace(/\\(http[^)]*\\)/, `(https://cdn.example.test/video/segment-${n.padStart(3, '0')}.ts)`); }")
+            shot(pp, "popup-error.png", "light", 3)
+            pp.close()
+        flaky["fail"] = False
+
+        op = ctx.new_page()
+        op.set_viewport_size({"width": 700, "height": 900})
+        op.goto(f"chrome-extension://{ext_id}/options.html")
+        time.sleep(0.8)
+        # The top of the page: the saving and download settings (the rest is long lists).
+        op.screenshot(path=os.path.join(out, "options.png"), clip={"x": 0, "y": 0, "width": 700, "height": op.locator("fieldset").nth(1).bounding_box()["y"]
+                                                                  + op.locator("fieldset").nth(1).bounding_box()["height"] + 16})
+        op.close()
+        for pg_ in (pg_l, pg_h, pg_m):
+            pg_.close()
+
+    if args.only_shots:
+        shots_sections()
+        ctx.close()
+        shutil.rmtree(profile, ignore_errors=True)
+        shutil.rmtree(dl_dir, ignore_errors=True)
+        print("\n" + ("ALL PASSED" if not FAILURES else f"{len(FAILURES)} FAILED:\n  - " + "\n  - ".join(FAILURES)))
+        sys.exit(1 if FAILURES else 0)
+
     print("\n=== detection beyond network requests (content script, per tab)")
     sw.evaluate("() => globalThis.__streamdl.clearLogs()")
     denied0 = media_log["denied"]
@@ -2042,66 +2218,6 @@ with sync_playwright() as p:
         time.sleep(2)
         check(not any(i["url"] == M + "std/iframes.m3u8" for i in listing()), "master3: the I-frame playlist of the master is no item")
     m3pg.close()
-
-    # ------------------------------------------------------------------------------------------ step 5: usability
-    def api(fn: str, *a):
-        global sw
-        try:
-            return sw.evaluate(f"(a) => globalThis.__streamdl.{fn}(...a)", list(a))
-        except Exception as e:
-            # Chromium can stop an idle service worker (seen after a browser restart). Wake it and call again.
-            if "has been closed" not in str(e):
-                raise
-            waker = ctx.new_page()
-            waker.goto(f"chrome-extension://{ext_id}/popup.html")
-            time.sleep(1.0)
-            sw = [w for w in ctx.service_workers if w.url.startswith(f"chrome-extension://{ext_id}/")][-1]
-            waker.close()
-            print(f"  (service worker woken again for {fn})", flush=True)
-            return sw.evaluate(f"(a) => globalThis.__streamdl.{fn}(...a)", list(a))
-
-    def wait_state(iid: int, state: str, timeout_ms: int = 30_000) -> bool:
-        try:
-            api("waitFor", iid, state, timeout_ms)
-            return True
-        except Exception:
-            return False
-
-    def scratch_empty(timeout: float = 6.0) -> list:
-        deadline = time.time() + timeout
-        sc = api("scratch")
-        while sc and time.time() < deadline:
-            time.sleep(0.2)
-            sc = api("scratch")
-        return sc
-
-    def quiet_network(label: str):
-        """Nothing of the throttled download is transferred any more: no transfer open, no byte sent for 2 s."""
-        time.sleep(1.0)   # Aborted requests can need time to close.
-        b0, r0 = slow["bytes"], slow["requests"]
-        time.sleep(2.0)
-        check(slow["active"] == 0 and slow["bytes"] == b0 and slow["requests"] == r0, f"{label}: no request left running, nothing transferred afterwards",
-              f"active {slow['active']}, {slow['bytes'] - b0} bytes and {slow['requests'] - r0} requests in 2 s")
-
-    def wait_for(cond, timeout: float, step: float = 0.2):
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            v = cond()
-            if v:
-                return v
-            time.sleep(step)
-        return cond()
-
-    def popup(tab_id: int):
-        page = ctx.new_page()
-        page.on("pageerror", lambda e: FAILURES.append("popup page error: " + str(e)))
-        page.goto(f"chrome-extension://{ext_id}/popup.html?tab={tab_id}")
-        page.wait_for_selector("#dl-entries")
-        time.sleep(0.8)
-        return page
-
-    def entry(page, iid: int):
-        return page.locator(f'.entry[data-id="{iid}"]')
 
     # ------------------------------------------------------------- step 5: history and recovery after a restart
     def ext_worker_targets(cdp):
