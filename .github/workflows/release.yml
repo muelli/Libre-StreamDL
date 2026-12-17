@@ -14,7 +14,7 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,17 +25,26 @@ jobs:
           ver=$(node -p 'require("./package.json").version')
           test "$GITHUB_REF_NAME" = "v$ver" || { echo "tag $GITHUB_REF_NAME != v$ver"; exit 1; }
       - run: pnpm compile
+      - run: pnpm test:node
       - run: pnpm zip
       - run: pnpm zip:chrome
+      - run: pnpm zip:firefox-mv3
       - run: pnpm release-check
       - run: pnpm dlx web-ext@8 lint --warnings-as-errors -s .output/firefox-mv2
+      - run: pnpm dlx web-ext@8 lint --warnings-as-errors -s .output/firefox-mv3
       - name: Reproducible build
         run: scripts/verify-reproducible.sh "$RUNNER_TEMP/repro"
-      - name: SHA256SUMS
+      - name: Reproducible build (Firefox MV3)
+        run: scripts/verify-reproducible.sh "$RUNNER_TEMP/repro-mv3" firefox-mv3
+      - name: SHA256SUMS and release notes
         run: |
           mkdir dist
-          cp .output/*-firefox.zip .output/*-sources.zip .output/*-chrome.zip dist/
+          cp .output/*-firefox.zip .output/*-firefox-mv3.zip .output/*-sources.zip .output/*-chrome.zip dist/
           (cd dist && sha256sum -- *.zip > SHA256SUMS && cat SHA256SUMS)
+          {
+            node scripts/changelog-section.mjs "$GITHUB_REF_NAME"
+            printf '\n---\n\nVerify the files with `sha256sum -c SHA256SUMS`. The file `SHA256SUMS.sig` is the signature of `SHA256SUMS`: see docs/SIGNING.md.\n'
+          } > dist/RELEASE-NOTES.md
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist
@@ -48,8 +57,43 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
 
-  github-release:
+  # Signs SHA256SUMS with the key derived from the secret SEGMENTUM_SEED (docs/SIGNING.md).
+  # Runs only for tags (this workflow has no other trigger) and only in the environment "amo", where the secret is.
+  sign:
     needs: build
+    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: amo
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - name: Seed matches the committed public key
+        env:
+          SEGMENTUM_SEED: ${{ secrets.SEGMENTUM_SEED }}
+        run: node scripts/seed.mjs check
+      - name: Sign SHA256SUMS
+        env:
+          SEGMENTUM_SEED: ${{ secrets.SEGMENTUM_SEED }}
+        run: |
+          node scripts/seed.mjs sign dist/SHA256SUMS
+          node scripts/seed.mjs verify dist/SHA256SUMS dist/SHA256SUMS.sig
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signature
+          path: dist/SHA256SUMS.sig
+          if-no-files-found: error
+
+  github-release:
+    needs: [build, sign]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -59,24 +103,32 @@ jobs:
         with:
           name: dist
           path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signature
+          path: dist
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/* \
+          gh release create "$GITHUB_REF_NAME" dist/*.zip dist/SHA256SUMS dist/SHA256SUMS.sig \
             --title "Segmentum ${GITHUB_REF_NAME#v}" \
-            --notes "See CHANGELOG.md. Verify the files with: sha256sum -c SHA256SUMS" \
+            --notes-file dist/RELEASE-NOTES.md \
             --verify-tag
 
-  # AMO submission: off by default; set repository variable AMO_PUBLISH=true and the two secrets to enable it
+  # AMO submission: off by default; set the repository variable AMO_PUBLISH=true to enable it.
+  # The AMO key and secret are in the committed file store/amo-credentials.enc, encrypted with the key from SEGMENTUM_SEED.
   amo:
-    needs: build
-    if: ${{ vars.AMO_PUBLISH == 'true' }}
+    needs: [build, sign]
+    if: ${{ startsWith(github.ref, 'refs/tags/v') && vars.AMO_PUBLISH == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: amo
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
@@ -88,13 +140,18 @@ jobs:
         with:
           name: firefox-mv2
           path: firefox-mv2
-      - name: Submit to AMO (listed)
+      - name: Listing metadata for this tag
+        run: node scripts/amo-metadata.mjs "$GITHUB_REF_NAME" > "$RUNNER_TEMP/amo-metadata.json"
+      # Fails with a plain message when the seed or store/amo-credentials.enc is missing, or the key does not match.
+      # The values go to the job environment only, after ::add-mask::.
+      - name: AMO credentials from the seed
         env:
-          WEB_EXT_API_KEY: ${{ secrets.AMO_JWT_ISSUER }}
-          WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+          SEGMENTUM_SEED: ${{ secrets.SEGMENTUM_SEED }}
         run: |
-          if [ -z "$WEB_EXT_API_KEY" ] || [ -z "$WEB_EXT_API_SECRET" ]; then
-            echo "AMO_JWT_ISSUER or AMO_JWT_SECRET is not set"; exit 1
-          fi
+          node scripts/seed.mjs check
+          node scripts/seed.mjs amo-decrypt
+      - name: Submit to AMO (listed)
+        run: |
           npx --yes web-ext@8 sign --channel=listed --source-dir firefox-mv2 \
+            --amo-metadata "$RUNNER_TEMP/amo-metadata.json" \
             --upload-source-code "$(ls dist/*-sources.zip)" --artifacts-dir web-ext-artifacts
