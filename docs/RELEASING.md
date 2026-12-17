@@ -40,6 +40,12 @@ You set it up once, and then make a release with three commands.
 2. Commit, then `git tag v<version>` and `git push github v<version>`.
 3. Watch the run. When `amo` is on, the new version goes to the review queue of Mozilla.
 
+## Tag names are used once
+
+This repository has immutable releases. When a release exists, its tag name can never be used again, also after you
+delete the release. If a tag run fails after the GitHub Release was made (for example in the `amo` job), fix the cause
+and release the next version number. Do not delete the release.
+
 ## The first AMO submission
 
 The first submission of a new add-on creates the listing, with the data from `store/amo-metadata.json`

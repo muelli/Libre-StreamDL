@@ -1,11 +1,12 @@
 # Changelog
 
-This fork restarts versioning at 0.1.0 (new add-on id; upstream StreamDL by Hari Saksena was at 1.3.1 when it was
+This fork restarts versioning at 0.1 (new add-on id; upstream StreamDL by Hari Saksena was at 1.3.1 when it was
 forked). Dates are release-preparation dates.
 
-## 0.1.0 (2026-12-17)
+## 0.1.1 (2026-12-17)
 
-First release of the fork. Licence: AGPL-3.0-or-later for the whole (upstream parts stay GPL-3.0-or-later).
+First release of the fork. The tag 0.1.0 was made on the same day, but it never reached AMO, and its release was withdrawn.
+GitHub does not allow the name of a tag of a deleted release to be used again, so this is 0.1.1. Licence: AGPL-3.0-or-later for the whole (upstream parts stay GPL-3.0-or-later).
 
 ### Release notes (for AMO "Release notes")
 
