@@ -4,8 +4,11 @@ Each GitHub Release has the files `SHA256SUMS` and `SHA256SUMS.sig`. `SHA256SUMS
 `SHA256SUMS.sig` is an Ed25519 signature of `SHA256SUMS`. The public key is in
 [release-signing.pub.pem](release-signing.pub.pem).
 
-Public key fingerprint (SHA-256 of the DER public key): not set yet. The maintainer adds it here when the first signed
-release is made. Compare it with the output of `node scripts/seed.mjs verify`.
+Public key fingerprint (SHA-256 of the DER public key):
+
+`1d05 b7d7 ba51 c960 4aa7 2b34 16b4 bf45 c490 00ad ce62 0db1 f260 5cd2 08f3 7680`
+
+Compare it with the output of `node scripts/seed.mjs verify`.
 
 ## Check a download
 
